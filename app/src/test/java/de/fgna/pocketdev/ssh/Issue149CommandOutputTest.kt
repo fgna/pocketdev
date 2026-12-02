@@ -166,6 +166,7 @@ class Issue149CommandOutputTest {
     @Test fun ingestionRunsOffCollectorThreadWhileInputStopAndOtherTabCanProgress() = runBlocking {
         Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "synthetic-ui") }
             .asCoroutineDispatcher().use { ui ->
+                val uiThread = withContext(ui) { Thread.currentThread() }
                 withContext(ui) {
                     withTimeout(10_000) {
                         val ready = CompletableDeferred<Unit>()
@@ -175,7 +176,7 @@ class Issue149CommandOutputTest {
                         val tabs = mutableMapOf<String, CommandUiState>()
                         val command = launch {
                             flow {
-                                assertNotEquals("synthetic-ui", Thread.currentThread().name)
+                                assertNotSame(uiThread, Thread.currentThread())
                                 emit(CommandEvent.Connecting)
                                 repeat(256) { emit(CommandEvent.Output(OutputStreamKind.STDOUT, "x".repeat(8192))) }
                                 emit(CommandEvent.Output(OutputStreamKind.STDOUT, "\nEnter reply: "))
@@ -187,7 +188,7 @@ class Issue149CommandOutputTest {
                                 }
                                 emit(CommandEvent.Completed(130))
                             }.commandOutputUpdates(CommandUiState(command = "synthetic"), "first").collect {
-                                assertEquals("synthetic-ui", Thread.currentThread().name)
+                                assertSame(uiThread, Thread.currentThread())
                                 tabs["first"] = it.command
                                 firstPublished.complete(Unit)
                             }
