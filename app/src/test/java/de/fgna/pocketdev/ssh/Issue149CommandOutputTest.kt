@@ -1,8 +1,16 @@
 package de.fgna.pocketdev.ssh
 
+import de.fgna.pocketdev.PocketDevState
+import de.fgna.pocketdev.ProjectSessionState
+import de.fgna.pocketdev.project.ProjectConfig
+import de.fgna.pocketdev.project.WorkspaceTab
+import de.fgna.pocketdev.project.WorkspaceTabSelection
+import java.io.StringWriter
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
@@ -138,6 +146,162 @@ class Issue149CommandOutputTest {
         assertFalse(state.outputTruncated)
         state = CommandStateReducer.reduce(state, CommandEvent.Completed(127))
         assertTrue(state.combinedOutput.contains("PocketDev hint: command not found"))
+    }
+
+    @Test(timeout = 10_000) fun normalOutputThroughBatchedPipelinePreservesStreamsAndCompletion() = runBlocking {
+        val result = flow {
+            emit(CommandEvent.Connecting)
+            emit(CommandEvent.Connected)
+            emit(CommandEvent.Output(OutputStreamKind.STDOUT, "Grüße 👋\n"))
+            emit(CommandEvent.Output(OutputStreamKind.STDERR, "warning\n"))
+            emit(CommandEvent.Output(OutputStreamKind.STDOUT, "done without newline"))
+            emit(CommandEvent.Completed(0))
+        }.commandOutputUpdates(CommandUiState(command = "synthetic"), "first").toList().last().command
+
+        assertEquals("Grüße 👋\ndone without newline", result.stdout)
+        assertEquals("warning\n", result.stderr)
+        assertEquals("Grüße 👋\nwarning\ndone without newline", result.combinedOutput)
+        assertFalse(result.outputTruncated)
+        assertTrue(result.succeeded)
+        assertNull(result.inputPrompt)
+        assertFalse(result.awaitingSudoPassword)
+    }
+
+    @Test(timeout = 10_000) fun interactiveInputAndSudoRepliesSurviveBatchedPipeline() = runBlocking {
+        val stdin = StringWriter()
+        val replies = Channel<Unit>(Channel.UNLIMITED)
+        var active = true
+        val handle = CommandInputHandle(stdin.buffered(), { active }, { check(replies.trySend(Unit).isSuccess) })
+        var inputGeneration = 0L
+        var sudoGeneration = 0L
+        val states = mutableListOf<CommandUiState>()
+        flow {
+            emit(CommandEvent.Connecting)
+            emit(CommandEvent.Connected)
+            // Each prompt waits for a real stdin write, so coalescing cannot hide it
+            // behind completion as it could in a pre-recorded event list.
+            emit(CommandEvent.Output(OutputStreamKind.STDOUT, "Ent"))
+            emit(CommandEvent.Output(OutputStreamKind.STDOUT, "er reply: "))
+            replies.receive()
+            emit(CommandEvent.Output(OutputStreamKind.STDOUT, "\nEnter reply: "))
+            replies.receive()
+            emit(CommandEvent.Output(OutputStreamKind.STDOUT, "\n"))
+
+            val events = mutableListOf<CommandEvent>()
+            val parser = SudoPromptParser { events.add(it) }
+            repeat(2) { attempt ->
+                parser.accept(if (attempt == 0) "warning\n" else "Sorry, try again.\n")
+                SudoPromptParser.MARKER.chunked(3).forEach(parser::accept)
+                for (event in events) emit(event)
+                events.clear()
+                replies.receive()
+                emit(CommandEvent.SudoPasswordSubmitted(attempt + 1L))
+            }
+            parser.accept("sudo done\n")
+            parser.finish()
+            for (event in events) emit(event)
+            emit(CommandEvent.Completed(0))
+        }.commandOutputUpdates(CommandUiState(command = "synthetic interactive"), "first").collect { update ->
+            val state = update.command
+            states.add(state)
+            if (state.awaitingSudoPassword && state.sudoPromptGeneration > sudoGeneration) {
+                assertTrue(state.running)
+                assertEquals(sudoGeneration + 1, state.sudoPromptGeneration)
+                sudoGeneration = state.sudoPromptGeneration
+                assertTrue(withContext(Dispatchers.IO) { handle.sendLine("synthetic-password-$sudoGeneration") })
+            } else if (state.inputPrompt != null && state.inputPromptGeneration > inputGeneration) {
+                assertTrue(state.running)
+                assertEquals("Enter reply:", state.inputPrompt)
+                assertEquals(inputGeneration + 1, state.inputPromptGeneration)
+                inputGeneration = state.inputPromptGeneration
+                assertTrue(withContext(Dispatchers.IO) { handle.sendLine(if (inputGeneration == 1L) "Grüße 👋" else "") })
+            }
+        }
+
+        assertEquals(2L, inputGeneration)
+        assertEquals(2L, sudoGeneration)
+        assertEquals("Grüße 👋\n\nsynthetic-password-1\nsynthetic-password-2\n", stdin.toString())
+        val completed = states.last()
+        assertTrue(completed.succeeded)
+        assertNull(completed.inputPrompt)
+        assertFalse(completed.awaitingSudoPassword)
+        assertFalse(completed.combinedOutput.contains(SudoPromptParser.MARKER))
+        assertEquals("Enter reply: \nEnter reply: \nwarning\nSorry, try again.\nsudo done\n", completed.combinedOutput)
+        active = false
+        assertFalse(handle.sendLine("late reply"))
+        replies.close()
+        assertFalse(handle.isActive)
+    }
+
+    @Test(timeout = 10_000) fun concurrentBatchedPipelinesPreserveIndependentTabSelection() = runBlocking {
+        val project = ProjectConfig("Synthetic", "/srv/synthetic", "test", "build", id = "project")
+        var screen = PocketDevState(
+            project = project,
+            projects = listOf(project),
+            sessions = mapOf("first" to ProjectSessionState(), "second" to ProjectSessionState()),
+            tabSelection = WorkspaceTabSelection(
+                listOf(WorkspaceTab("first", project.id), WorkspaceTab("second", project.id)), "first",
+            ),
+        )
+        val inputReady = CompletableDeferred<Unit>()
+        val sudoReady = CompletableDeferred<Unit>()
+        val finishFirst = CompletableDeferred<Unit>()
+        val finishSecond = CompletableDeferred<Unit>()
+        fun apply(tabId: String, update: CommandOutputUpdate) {
+            screen = screen.copy(sessions = screen.sessions + (tabId to screen.sessions.getValue(tabId).copy(
+                command = update.command, workingDirectory = update.workingDirectory,
+            )))
+        }
+        val first = launch {
+            flow {
+                emit(CommandEvent.Connecting)
+                emit(CommandEvent.Output(OutputStreamKind.STDOUT, "first output\n__POCKETDEV_CWD__first:/srv/first\nEnter reply: "))
+                finishFirst.await()
+                emit(CommandEvent.Completed(130))
+            }.commandOutputUpdates(CommandUiState(command = "first command"), "first").collect {
+                apply("first", it)
+                if (it.command.inputPrompt != null) inputReady.complete(Unit)
+            }
+        }
+        val second = launch {
+            flow {
+                emit(CommandEvent.Connecting)
+                emit(CommandEvent.Output(OutputStreamKind.STDOUT, "second output\n__POCKETDEV_CWD__second:/srv/second\n"))
+                emit(CommandEvent.SudoPasswordRequired)
+                finishSecond.await()
+                emit(CommandEvent.Completed(0))
+            }.commandOutputUpdates(CommandUiState(command = "second command"), "second").collect {
+                apply("second", it)
+                if (it.command.awaitingSudoPassword) sudoReady.complete(Unit)
+            }
+        }
+        inputReady.await()
+        sudoReady.await()
+        val firstSession = screen.sessions.getValue("first")
+        assertEquals("first output\nEnter reply: ", screen.command.combinedOutput)
+        assertEquals("Enter reply:", screen.command.inputPrompt)
+        assertFalse(screen.command.awaitingSudoPassword)
+        assertEquals("/srv/first", screen.currentWorkingDirectory)
+        screen = screen.copy(tabSelection = screen.tabSelection.select("second"))
+        assertEquals("second command", screen.command.command)
+        assertEquals("second output\n", screen.command.combinedOutput)
+        assertNull(screen.command.inputPrompt)
+        assertTrue(screen.command.awaitingSudoPassword)
+        assertEquals("/srv/second", screen.currentWorkingDirectory)
+        finishSecond.complete(Unit)
+        second.join()
+        assertTrue(screen.command.succeeded)
+        assertEquals(firstSession, screen.sessions.getValue("first"))
+        screen = screen.copy(tabSelection = screen.tabSelection.select("first"))
+        assertTrue(screen.command.running)
+        assertEquals("first command", screen.command.command)
+        assertEquals("Enter reply:", screen.command.inputPrompt)
+        finishFirst.complete(Unit)
+        first.join()
+        assertEquals(130, screen.command.exitCode)
+        assertFalse(screen.command.running)
+        assertTrue(screen.sessions.getValue("second").command.succeeded)
+        assertEquals("second output\n", screen.sessions.getValue("second").command.combinedOutput)
     }
 
     @Test fun savedOutputRecreationKeepsTailAndExplicitTruncationAcrossManyTabs() {
