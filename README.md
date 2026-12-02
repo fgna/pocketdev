@@ -48,6 +48,43 @@ Command fields, favorites and project actions start a fresh SSH session for each
 
 Disable **Login shell** in the SSH profile to use the previous non-login execution behavior. The PTY terminal is an interactive shell and may load a different set of startup files. An exit code of 127 displays a PATH diagnostic hint. Login shells use Bash and require `bash` on the remote host.
 
+## Command output
+
+The output panel and **Copy** retain the latest 16,384 characters and at most 200
+newline separators, in the order stdout/stderr chunks arrive. Earlier output is
+explicitly marked as omitted. Display updates are batched while stream processing
+and protocol/prompt detection run independently. Command completion and Stop/Ctrl-C
+keep their existing command ownership.
+
+This bounded display tail survives normal activity recreation; each tab's saved
+output stays bounded. Complete generic command output is not archived by PocketDev.
+Redirect it to a server-side file when you need a full log. Codex JSON jobs keep
+their existing server-side logs.
+
+For device acceptance of #149, run bounded synthetic output first, for example:
+
+```bash
+python3 -u - <<'PY'
+import sys, time
+for i in range(4096):
+    print(f"synthetic stdout {i}: " + "x" * 256)
+    if i % 16 == 0:
+        print(f"synthetic stderr {i}", file=sys.stderr, flush=True)
+print('{"synthetic":"' + 'x' * 1048576 + '"}', flush=True)
+for i in range(60):
+    print(f"synthetic cancellable {i}", flush=True)
+    time.sleep(1)
+PY
+```
+
+Verify truncation, tab switching and a responsive **Stop · Ctrl-C** during the
+timed phase. Separately run `read -r -p 'Enter reply: ' reply; printf '%s\n' "$reply"`
+for ordinary input, plus the existing sudo flow. After merge, record device/model,
+Android version, app revision, PR/build evidence and the observed results in
+[acceptance register #141](https://github.com/fgna/pocketdev/issues/141). Only then
+repeat the original read-only diagnostic if needed; do not share its contents or
+credentials.
+
 ## Build and test
 
 ```bash
