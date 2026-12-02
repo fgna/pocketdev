@@ -128,7 +128,7 @@ class SshjCommandExecutor : SshCommandExecutor {
                 session = session!!,
                 remote = remote!!,
                 writer = writer!!,
-                emit = { event -> trySend(event); Unit },
+                emit = { event -> launch { send(event) }; Unit },
                 sudoGeneration = sudoGeneration,
             )
             if (commandId != null) {
@@ -147,16 +147,27 @@ class SshjCommandExecutor : SshCommandExecutor {
             }
 
             val stdoutJob = launch(Dispatchers.IO) {
-                stream(remote!!.inputStream) { text -> trySend(CommandEvent.Output(OutputStreamKind.STDOUT, text)) }
+                stream(remote!!.inputStream) { text -> send(CommandEvent.Output(OutputStreamKind.STDOUT, text)) }
             }
             val stderrJob = launch(Dispatchers.IO) {
                 if (interactiveSudo) {
-                    streamInteractiveStderr(remote!!.errorStream) { event ->
-                        if (event == CommandEvent.SudoPasswordRequired) sudoGeneration.incrementAndGet()
-                        trySend(event)
+                    val events = mutableListOf<CommandEvent>()
+                    val parser = SudoPromptParser { events.add(it) }
+                    suspend fun flushEvents() {
+                        for (event in events) {
+                            if (event == CommandEvent.SudoPasswordRequired) sudoGeneration.incrementAndGet()
+                            send(event)
+                        }
+                        events.clear()
                     }
+                    stream(remote!!.errorStream) { text ->
+                        parser.accept(text)
+                        flushEvents()
+                    }
+                    parser.finish()
+                    flushEvents()
                 } else {
-                    stream(remote!!.errorStream) { text -> trySend(CommandEvent.Output(OutputStreamKind.STDERR, text)) }
+                    stream(remote!!.errorStream) { text -> send(CommandEvent.Output(OutputStreamKind.STDERR, text)) }
                 }
             }
 
@@ -190,7 +201,7 @@ class SshjCommandExecutor : SshCommandExecutor {
         }
         // Publish the terminal state only after control handles and resources are retired.
         // A new run in the same project cannot be removed by the previous run's cleanup.
-        completion?.let { trySend(it) }
+        completion?.let { send(it) }
     }
 
     private fun createAndroidCompatibleClient(): SSHClient {
@@ -224,19 +235,15 @@ class SshjCommandExecutor : SshCommandExecutor {
         return addresses.sortedByDescending { it is Inet4Address }.mapNotNull { it.hostAddress }.distinct().ifEmpty { listOf(host) }
     }
 
-    private fun stream(input: InputStream, onChunk: (String) -> Unit) {
-        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+    private suspend fun stream(input: InputStream, onChunk: suspend (String) -> Unit) {
+        // A Reader preserves UTF-8 characters split across network reads.
+        val reader = input.reader(Charsets.UTF_8)
+        val buffer = CharArray(DEFAULT_BUFFER_SIZE)
         while (true) {
-            val count = input.read(buffer)
-            if (count <= 0) break
-            onChunk(buffer.decodeToString(0, count))
+            val count = reader.read(buffer)
+            if (count < 0) break
+            if (count > 0) onChunk(String(buffer, 0, count))
         }
-    }
-
-    private fun streamInteractiveStderr(input: InputStream, emit: (CommandEvent) -> Unit) {
-        val parser = SudoPromptParser(emit)
-        stream(input, parser::accept)
-        parser.finish()
     }
 
     companion object {

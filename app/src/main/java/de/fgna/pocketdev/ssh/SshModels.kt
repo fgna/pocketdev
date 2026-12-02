@@ -47,9 +47,17 @@ data class CommandUiState(
     val lastActivityAtMs: Long? = null,
     val pendingCodexLine: String = "",
     val remoteLogPrefix: String? = null,
+    val outputTail: String? = null,
+    val outputTruncated: Boolean = false,
+    val discardingCodexLine: Boolean = false,
 ) {
     val combinedOutput: String
         get() = buildString {
+            if (outputTruncated) append("[Earlier output omitted; showing retained tail.]\n")
+            if (outputTail != null) {
+                append(outputTail)
+                return@buildString
+            }
             append(stdout)
             if (stderr.isNotBlank()) {
                 if (isNotEmpty() && !endsWith("\n")) append('\n')
@@ -61,37 +69,86 @@ data class CommandUiState(
         get() = !running && connectionError == null && exitCode == 0
 }
 
+/** Keep Android saved-state bundles small even when many tabs have produced output. */
+internal fun CommandUiState.compactOutput(): CommandUiState {
+    val limit = CommandStateReducer.MAX_OUTPUT_TAIL
+    val tail = outputTail ?: buildString {
+        append(stdout.takeLast(limit))
+        if (stderr.isNotBlank()) {
+            if (isNotEmpty() && !endsWith("\n")) append('\n')
+            append(stderr.takeLast(limit))
+        }
+    }
+    val legacyTruncated = outputTail == null && stdout.length.toLong() + stderr.length > limit
+
+    val visible = CommandStateReducer.visibleTail(tail)
+    return copy(
+        stdout = stdout.takeLast(2048),
+        stderr = stderr.takeLast(2048),
+        outputTail = visible,
+        outputTruncated = outputTruncated || legacyTruncated || tail.length > visible.length,
+    )
+}
+
 object CommandStateReducer {
     fun reduce(current: CommandUiState, event: CommandEvent): CommandUiState = when (event) {
-        CommandEvent.Connecting -> current.copy(running = true, connectionError = null, awaitingSudoPassword = false, sudoPromptGeneration = 0, inputPrompt = null, inputPromptGeneration = 0, startedAtMs = System.currentTimeMillis(), lastActivityAtMs = null, codexAction = if (CodexProgress.enabled(current.command)) "Connecting" else null, codexNeedsInput = false, pendingCodexLine = "", remoteLogPrefix = null)
+        CommandEvent.Connecting -> current.copy(running = true, connectionError = null, awaitingSudoPassword = false, sudoPromptGeneration = 0, inputPrompt = null, inputPromptGeneration = 0, startedAtMs = System.currentTimeMillis(), lastActivityAtMs = null, codexAction = if (CodexProgress.enabled(current.command)) "Connecting" else null, codexNeedsInput = false, pendingCodexLine = "", discardingCodexLine = false, remoteLogPrefix = null)
         CommandEvent.Connected -> current.copy(running = true)
         CommandEvent.SudoPasswordRequired -> current.copy(running = true, awaitingSudoPassword = true, sudoPromptGeneration = current.sudoPromptGeneration + 1)
-        is CommandEvent.SudoPasswordSubmitted -> if (event.generation == current.sudoPromptGeneration) current.copy(running = true, awaitingSudoPassword = false) else current
+        is CommandEvent.SudoPasswordSubmitted -> if (event.generation == current.sudoPromptGeneration) current.copy(awaitingSudoPassword = false) else current
         is CommandEvent.HostKeyTrustRequired -> current.copy(running = false, awaitingSudoPassword = false, inputPrompt = null)
         is CommandEvent.Output -> appendOutput(current, event)
-        is CommandEvent.Completed -> current.copy(
-            running = false,
-            exitCode = event.exitCode,
-            awaitingSudoPassword = false,
-            inputPrompt = null,
-            stderr = if (event.exitCode == 127) current.stderr + "\nPocketDev hint: command not found. Check SSH profile > Login shell and the server PATH (~/.profile, ~/.local/bin).\n" else current.stderr,
-        )
+        is CommandEvent.Completed -> complete(current, event.exitCode)
         is CommandEvent.ConnectionFailed -> current.copy(running = false, connectionError = event.message, awaitingSudoPassword = false, inputPrompt = null)
     }
+
+    private fun complete(current: CommandUiState, exitCode: Int): CommandUiState {
+        val finished = if (exitCode == 127) appendOutput(current, CommandEvent.Output(OutputStreamKind.STDERR,
+            "\nPocketDev hint: command not found. Check SSH profile > Login shell and the server PATH (~/.profile, ~/.local/bin).\n")) else current
+        return finished.copy(
+            running = false,
+            exitCode = exitCode,
+            awaitingSudoPassword = false,
+            inputPrompt = null,
+        )
+    }
+    // Per-stream compatibility buffers are bounded, independently of the much smaller
+    // chronological tail used for Compose, Copy and saved state.
     private const val MAX_VISIBLE_OUTPUT = 128 * 1024
+    private const val MAX_GENERIC_OUTPUT = 160 * 1024
+    const val MAX_OUTPUT_TAIL = 16 * 1024
+
+    private fun tailAppend(previous: String, text: String, limit: Int): String =
+        if (text.length >= limit) text.takeLast(limit)
+        else previous.takeLast(limit - text.length) + text
+    internal fun visibleTail(value: String): String {
+        val tail = value.takeLast(MAX_OUTPUT_TAIL)
+        // Bound very short lines too: thousands of blank lines are expensive to lay out.
+        var lineCount = 0
+        for (index in tail.lastIndex downTo 0) {
+            if (tail[index] == '\n' && ++lineCount > 200) return tail.substring(index + 1)
+        }
+        return tail
+    }
+
     private const val MAX_PENDING_LINE = 64 * 1024
     private fun appendOutput(current: CommandUiState, event: CommandEvent.Output): CommandUiState {
         val now = System.currentTimeMillis()
         val prefix = "POCKETDEV_JOB_LOG:"
         val text = event.text
         val isCodex = CodexProgress.enabled(current.command)
-        // Generic SSH output retains its existing full-stream behavior.
-        // Only JSONL-heavy Codex jobs bound the visible output; complete logs remain remote.
-        fun visible(value: String) = if (isCodex) value.takeLast(MAX_VISIBLE_OUTPUT) else value
+        val streamLimit = if (isCodex) MAX_VISIBLE_OUTPUT else MAX_GENERIC_OUTPUT
+        val previousTail = current.outputTail ?: current.combinedOutput
+        val characterTail = tailAppend(previousTail, text, MAX_OUTPUT_TAIL)
+        val tail = visibleTail(characterTail)
         val updated = when (event.stream) {
-            OutputStreamKind.STDOUT -> current.copy(stdout = visible(current.stdout + text))
-            OutputStreamKind.STDERR -> current.copy(stderr = visible(current.stderr + text))
-        }.copy(lastActivityAtMs = now)
+            OutputStreamKind.STDOUT -> current.copy(stdout = tailAppend(current.stdout, text, streamLimit))
+            OutputStreamKind.STDERR -> current.copy(stderr = tailAppend(current.stderr, text, streamLimit))
+        }.copy(
+            lastActivityAtMs = now,
+            outputTail = tail,
+            outputTruncated = current.outputTruncated || previousTail.length.toLong() + text.length > tail.length,
+        )
         val previousStream = when (event.stream) {
             OutputStreamKind.STDOUT -> current.stdout
             OutputStreamKind.STDERR -> current.stderr
@@ -100,24 +157,39 @@ object CommandStateReducer {
             OutputStreamKind.STDOUT -> updated.stdout
             OutputStreamKind.STDERR -> updated.stderr
         }) else null
-        val prompted = if (prompt != null && (prompt != current.inputPrompt || previousStream.endsWith("\n"))) {
+        val newPromptLine = text.indexOfAny(charArrayOf('\n', '\r')) >= 0 ||
+            InputPromptDetector.detect(previousStream) != prompt
+        val prompted = if (prompt != null && (prompt != current.inputPrompt || newPromptLine)) {
             updated.copy(inputPrompt = prompt, inputPromptGeneration = current.inputPromptGeneration + 1)
         } else updated
         if (event.stream != OutputStreamKind.STDOUT || !isCodex) return prompted
-        val merged = current.pendingCodexLine + text
-        val lines = merged.split('\n')
-        val complete = lines.dropLast(1)
-        val pending = lines.last().takeLast(MAX_PENDING_LINE)
+        var pending = current.pendingCodexLine
+        var discarding = current.discardingCodexLine
         var action = updated.codexAction
         var input = updated.codexNeedsInput
         var log = updated.remoteLogPrefix
-        complete.forEach { line ->
-            if (line.startsWith(prefix)) log = line.removePrefix(prefix).trim()
-            CodexProgress.parse(line.trim())?.let { update ->
-                action = update.action
-                input = update.needsInput
+        var start = 0
+        while (start < text.length) {
+            val newline = text.indexOf('\n', start)
+            val end = if (newline < 0) text.length else newline
+            if (!discarding && pending.length + end - start <= MAX_PENDING_LINE) {
+                pending += text.substring(start, end)
+            } else {
+                pending = ""
+                discarding = true
             }
+            if (newline < 0) break
+            if (!discarding) {
+                if (pending.startsWith(prefix)) log = pending.removePrefix(prefix).trim()
+                CodexProgress.parse(pending.trim())?.let { update ->
+                    action = update.action
+                    input = update.needsInput
+                }
+            }
+            pending = ""
+            discarding = false
+            start = end + 1
         }
-        return prompted.copy(codexAction = action, codexNeedsInput = input, pendingCodexLine = pending, remoteLogPrefix = log)
+        return prompted.copy(codexAction = action, codexNeedsInput = input, pendingCodexLine = pending, discardingCodexLine = discarding, remoteLogPrefix = log)
     }
 }

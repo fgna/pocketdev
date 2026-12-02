@@ -463,6 +463,9 @@ private fun PocketDevHome(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            val visibleOutput = remember(execution.outputTail, execution.stdout, execution.stderr, execution.outputTruncated) {
+                execution.combinedOutput
+            }
             PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(modifier = Modifier.fillMaxWidth()) {
@@ -660,7 +663,7 @@ private fun PocketDevHome(
                             )
                         }
                         if (execution.exitCode != null && execution.exitCode != 0) TextButton(onClick = onIssueDraft) { Text("Git Issue") }
-                        TextButton(onClick = { onCopy(execution.combinedOutput) }, enabled = execution.combinedOutput.isNotBlank()) { Text("Copy") }
+                        TextButton(onClick = { onCopy(visibleOutput) }, enabled = visibleOutput.isNotBlank()) { Text("Copy") }
                     }
                     if (execution.codexAction != null) {
                         var now by remember(execution.startedAtMs) { mutableStateOf(System.currentTimeMillis()) }
@@ -685,7 +688,7 @@ private fun PocketDevHome(
                             TextButton(onClick = { onCopy("${prefix}.stdout\n${prefix}.stderr") }) { Text("Copy log paths") }
                         }
                     }
-                    Text(execution.combinedOutput.ifBlank { "No output yet." }, style = MaterialTheme.typography.bodySmall)
+                    Text(visibleOutput.ifBlank { "No output yet." }, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
