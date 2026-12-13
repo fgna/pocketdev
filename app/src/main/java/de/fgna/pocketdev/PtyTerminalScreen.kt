@@ -2,6 +2,7 @@ package de.fgna.pocketdev
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -102,6 +103,7 @@ fun PtyTerminalScreen(
                 vm.resizeToViewport(columns)
             }) {
             SelectionContainer(modifier = Modifier.fillMaxSize().verticalScroll(scroll).horizontalScroll(horizontalScroll).padding(8.dp)) {
+            val outputContent: @Composable () -> Unit = {
             Text(
                 text = (selectionSnapshot ?: state.output).ifEmpty { if (state.running) "Connecting to terminal..." else "Terminal closed" },
                 modifier = Modifier.fillMaxSize(),
@@ -111,6 +113,8 @@ fun PtyTerminalScreen(
                 lineHeight = 14.sp,
                 softWrap = false,
             )
+            }
+            if (selectionSnapshot == null) DisableSelection { outputContent() } else outputContent()
             }
         }
         PocketDevSectionLabel("Input")
