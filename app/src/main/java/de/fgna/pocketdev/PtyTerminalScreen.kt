@@ -1,6 +1,8 @@
 package de.fgna.pocketdev
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.runtime.remember
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -55,6 +57,7 @@ fun PtyTerminalScreen(
 ) {
     val state by vm.state.collectAsState()
     var input by rememberSaveable(tabId) { mutableStateOf("") }
+    var selectionSnapshot by remember(tabId, profile, projectPath) { mutableStateOf<String?>(null) }
     val scroll = rememberScrollState()
     val horizontalScroll = rememberScrollState()
     val textMeasurer = rememberTextMeasurer()
@@ -62,7 +65,9 @@ fun PtyTerminalScreen(
     val charWidthPx = textMeasurer.measure("M", style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp)).size.width.coerceAtLeast(1)
     val horizontalPaddingPx = with(density) { 16.dp.roundToPx() }
     LaunchedEffect(profile, projectPath, tabId) { vm.start(profile, projectPath) }
-    LaunchedEffect(state.output) { scroll.animateScrollTo(scroll.maxValue) }
+    LaunchedEffect(state.output, selectionSnapshot == null) {
+        if (selectionSnapshot == null) scroll.animateScrollTo(scroll.maxValue)
+    }
 
     Column(
         modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).navigationBarsPadding(),
@@ -82,7 +87,12 @@ fun PtyTerminalScreen(
                 Text(projectPath, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        PocketDevSectionLabel("Live output")
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            PocketDevSectionLabel(if (selectionSnapshot == null) "Live output" else "Frozen output · long-press text to select")
+            TextButton(enabled = selectionSnapshot != null || state.output.isNotEmpty(), onClick = {
+                selectionSnapshot = if (selectionSnapshot == null) state.output else null
+            }) { Text(if (selectionSnapshot == null) "Select text" else "Resume live") }
+        }
         state.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
         Box(modifier = Modifier.weight(1f).fillMaxWidth()
             .background(Color(0xFF171A1B), MaterialTheme.shapes.medium)
@@ -91,15 +101,17 @@ fun PtyTerminalScreen(
                 val columns = ((size.width - horizontalPaddingPx).coerceAtLeast(charWidthPx) / charWidthPx).coerceIn(20, 160)
                 vm.resizeToViewport(columns)
             }) {
+            SelectionContainer(modifier = Modifier.fillMaxSize().verticalScroll(scroll).horizontalScroll(horizontalScroll).padding(8.dp)) {
             Text(
-                text = state.output.ifEmpty { if (state.running) "Connecting to terminal..." else "Terminal closed" },
-                modifier = Modifier.fillMaxSize().verticalScroll(scroll).horizontalScroll(horizontalScroll).padding(8.dp),
+                text = (selectionSnapshot ?: state.output).ifEmpty { if (state.running) "Connecting to terminal..." else "Terminal closed" },
+                modifier = Modifier.fillMaxSize(),
                 color = Color(0xFFF0F2F2),
                 fontFamily = FontFamily.Monospace,
                 fontSize = 11.sp,
                 lineHeight = 14.sp,
                 softWrap = false,
             )
+            }
         }
         PocketDevSectionLabel("Input")
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
