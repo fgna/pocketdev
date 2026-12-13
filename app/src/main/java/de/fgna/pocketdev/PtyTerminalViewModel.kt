@@ -57,7 +57,8 @@ class PtyTerminalViewModel(application: Application) : AndroidViewModel(applicat
                 } ?: error("No SSH credentials stored")
                 if (token != generation) return@launch
                 current.run(profile, secret, directory, columns = { viewportColumns }) { chunk ->
-                    val rendered = currentScreen.accept(chunk)
+                    currentScreen.accept(chunk)
+                    val rendered = currentScreen.renderWithScrollback()
                     if (token == generation) _state.update { it.copy(output = rendered) }
                 }
                 if (token == generation) {
@@ -104,7 +105,7 @@ class PtyTerminalViewModel(application: Application) : AndroidViewModel(applicat
             if (token != generation) return@launch
             // The SSH channel may still be connecting; allocatePTY reads viewportColumns on start.
             if (resized || _state.value.running) {
-                _state.update { it.copy(columns = columns, rows = rows, output = currentScreen.resize(columns, rows)) }
+                _state.update { it.copy(columns = columns, rows = rows, output = currentScreen.run { resize(columns, rows); renderWithScrollback() }) }
             }
         }
     }
