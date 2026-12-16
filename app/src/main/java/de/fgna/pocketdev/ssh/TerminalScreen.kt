@@ -10,6 +10,7 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
     private var rows = rows
     init { require(columns in 20..500 && rows in 5..300) }
     private var cells = Array(rows) { CharArray(columns) { ' ' } }
+    private val scrollback = ArrayDeque<String>()
     private var savedMain: Array<CharArray>? = null
     private var row = 0
     private var col = 0
@@ -98,6 +99,10 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
     private fun newline() {
         if (row < rows - 1) row++
         else {
+            if (savedMain == null) {
+                if (scrollback.size >= 1000) scrollback.removeFirst()
+                scrollback.addLast(String(cells[0]).trimEnd())
+            }
             for (r in 0 until rows - 1) cells[r] = cells[r + 1]
             cells[rows - 1] = CharArray(columns) { ' ' }
         }
@@ -127,7 +132,8 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
             'J' -> when (values.firstOrNull() ?: 0) {
                 0 -> { for (c in col until columns) cells[row][c] = ' '; for (r in row + 1 until rows) cells[r].fill(' ') }
                 1 -> { for (r in 0 until row) cells[r].fill(' '); for (c in 0..col) cells[row][c] = ' ' }
-                2, 3 -> cells.forEach { it.fill(' ') }
+                2 -> cells.forEach { it.fill(' ') }
+                3 -> { cells.forEach { it.fill(' ') }; if (savedMain == null) scrollback.clear() }
             }
             'K' -> when (values.firstOrNull() ?: 0) {
                 0 -> for (c in col until columns) cells[row][c] = ' '
@@ -143,6 +149,11 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
             }
         }
     }
+
+    /** History belongs to the main screen, never to an alternate-screen application. */
+    @Synchronized fun renderWithScrollback(): String =
+        if (savedMain != null || scrollback.isEmpty()) render()
+        else scrollback.joinToString("\n") + "\n" + render()
 
     @Synchronized fun render(): String = cells.joinToString("\n") { String(it).trimEnd() }.trimEnd()
 }

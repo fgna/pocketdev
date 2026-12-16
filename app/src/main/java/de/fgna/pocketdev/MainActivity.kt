@@ -94,6 +94,8 @@ fun PocketDevApp(
     vm: PocketDevViewModel = viewModel(),
     onFiles: (() -> Unit)? = null,
     onTerminal: (() -> Unit)? = null,
+    navigationRequest: String? = null,
+    onNavigationHandled: () -> Unit = {},
 ) {
     val state by vm.state.collectAsState()
     val context = LocalContext.current
@@ -101,6 +103,14 @@ fun PocketDevApp(
     var projectSwitcherOpen by remember { mutableStateOf(false) }
     var tunnelOpen by rememberSaveable { mutableStateOf(false) }
     val tunnelState by LocalPortForwardRuntime.state.collectAsState()
+    LaunchedEffect(navigationRequest) {
+        when (navigationRequest) {
+            "Server" -> vm.openEditor()
+            "Projects" -> projectSwitcherOpen = true
+            else -> Unit
+        }
+        if (navigationRequest != null) onNavigationHandled()
+    }
     var pendingRunTabId by remember { mutableStateOf<String?>(null) }
 
     val nearbyPermissionLauncher = rememberLauncherForActivityResult(
@@ -169,6 +179,31 @@ fun PocketDevApp(
 
         if (tunnelOpen) {
             LocalPortForwardDialog(state.profile, state.hasStoredSecret, tunnelState) { tunnelOpen = false }
+        }
+
+        if (state.pendingApkChoices.isNotEmpty() && state.pendingApkTabId == state.activeTabId) {
+            AlertDialog(
+                onDismissRequest = vm::dismissApkChoices,
+                title = { Text("Choose APK") },
+                text = {
+                    Column(
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text("Multiple APKs were found. Select the one to download and remember for this project.")
+                        state.pendingApkChoices.forEach { path ->
+                            TextButton(
+                                onClick = { vm.chooseApk(path) },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text(path) }
+                        }
+                    }
+                },
+                confirmButton = {},
+                dismissButton = {
+                    TextButton(onClick = vm::dismissApkChoices) { Text("Cancel") }
+                },
+            )
         }
 
         if (state.editorOpen) {
@@ -459,6 +494,9 @@ private fun PocketDevHome(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            val visibleOutput = remember(execution.outputTail, execution.stdout, execution.stderr, execution.outputTruncated) {
+                execution.combinedOutput
+            }
             PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(modifier = Modifier.fillMaxWidth()) {
@@ -656,7 +694,7 @@ private fun PocketDevHome(
                             )
                         }
                         if (execution.exitCode != null && execution.exitCode != 0) TextButton(onClick = onIssueDraft) { Text("Git Issue") }
-                        TextButton(onClick = { onCopy(execution.combinedOutput) }, enabled = execution.combinedOutput.isNotBlank()) { Text("Copy") }
+                        TextButton(onClick = { onCopy(visibleOutput) }, enabled = visibleOutput.isNotBlank()) { Text("Copy") }
                     }
                     if (execution.codexAction != null) {
                         var now by remember(execution.startedAtMs) { mutableStateOf(System.currentTimeMillis()) }
@@ -681,7 +719,7 @@ private fun PocketDevHome(
                             TextButton(onClick = { onCopy("${prefix}.stdout\n${prefix}.stderr") }) { Text("Copy log paths") }
                         }
                     }
-                    Text(execution.combinedOutput.ifBlank { "No output yet." }, style = MaterialTheme.typography.bodySmall)
+                    Text(visibleOutput.ifBlank { "No output yet." }, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }

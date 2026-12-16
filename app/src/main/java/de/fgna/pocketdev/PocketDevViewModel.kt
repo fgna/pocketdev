@@ -9,6 +9,8 @@ import de.fgna.pocketdev.artifact.SshArtifactRetriever
 import de.fgna.pocketdev.data.ProjectConfigRepository
 import de.fgna.pocketdev.data.ActionProfileRepository
 import de.fgna.pocketdev.data.SshProfileRepository
+import de.fgna.pocketdev.project.MultipleApkCandidatesException
+import de.fgna.pocketdev.project.ApkArtifactPath
 import de.fgna.pocketdev.project.ProjectAction
 import de.fgna.pocketdev.project.ProjectCommandBuilder
 import de.fgna.pocketdev.project.ProjectConfig
@@ -23,7 +25,8 @@ import de.fgna.pocketdev.project.WorkspaceTabSelection
 import de.fgna.pocketdev.ssh.AuthMode
 import de.fgna.pocketdev.ssh.CommandEvent
 import de.fgna.pocketdev.ssh.CommandInputHandle
-import de.fgna.pocketdev.ssh.CommandStateReducer
+import de.fgna.pocketdev.ssh.commandOutputUpdates
+import de.fgna.pocketdev.ssh.compactOutput
 import de.fgna.pocketdev.ssh.CommandUiState
 import de.fgna.pocketdev.ssh.CodexProgress
 import de.fgna.pocketdev.ssh.GitSshAgent
@@ -89,6 +92,8 @@ data class PocketDevState(
     val project: ProjectConfig? = null,
     val sessions: Map<String, ProjectSessionState> = emptyMap(),
     val tabSelection: WorkspaceTabSelection = WorkspaceTabSelection(emptyList(), null),
+    val pendingApkChoices: List<String> = emptyList(),
+    val pendingApkTabId: String? = null,
     val projectEditorOpen: Boolean = false,
     val projectEditorId: String? = null,
     val projectEditor: ProjectEditorState = ProjectEditorState(),
@@ -515,6 +520,29 @@ class PocketDevViewModel(
         return true
     }
 
+    fun dismissApkChoices() = updateState {
+        it.copy(pendingApkChoices = emptyList(), pendingApkTabId = null)
+    }
+
+    fun chooseApk(path: String) {
+        val state = _state.value
+        val tabId = state.pendingApkTabId ?: return
+        if (tabId != state.activeTabId || path !in state.pendingApkChoices) return
+        val activeProjectId = state.tabSelection.activeTab?.projectId ?: return
+        val project = state.projects.firstOrNull { it.id == activeProjectId } ?: return
+        ApkArtifactPath.validateOptional(path)
+        val collection = projectRepository.upsert(project.copy(apkPath = path), makeActive = false)
+        updateState {
+            it.copy(
+                projects = collection.projects,
+                project = it.project?.takeIf { current -> current.id == project.id }?.copy(apkPath = path) ?: it.project,
+                pendingApkChoices = emptyList(),
+                pendingApkTabId = null,
+            )
+        }
+        downloadLatestApk()
+    }
+
     fun downloadLatestApk() {
         val profile = _state.value.profile ?: return
         val activeId = _state.value.project?.id ?: return
@@ -554,6 +582,9 @@ class PocketDevViewModel(
                     )
                 }
             }.onFailure { error ->
+                if (error is MultipleApkCandidatesException && _state.value.activeTabId == tabId) {
+                    updateState { it.copy(pendingApkChoices = error.candidates, pendingApkTabId = tabId) }
+                }
                 updateSession(tabId) {
                     it.copy(
                         artifact = ArtifactDownloadState(
@@ -737,42 +768,29 @@ class PocketDevViewModel(
 
         updateState { it.copy(pendingProjectCreate = null) }
         updateSession(request.tabId) {
-            it.copy(command = it.command.copy(running = true, stdout = "", stderr = "", exitCode = null, connectionError = null))
+            it.copy(command = it.command.copy(running = true, stdout = "", stderr = "", outputTail = "", outputTruncated = false, discardingCodexLine = false, exitCode = null, connectionError = null))
         }
         viewModelScope.launch {
-            var stdout = ""
-            var exitCode: Int? = null
-            var connectionError: String? = null
+            var result: CommandUiState? = null
             executor.execute(
                 profile = profile,
                 secret = secret,
                 command = GitSshAgent.wrap(command),
                 commandId = request.tabId,
-            ).collect { event ->
-                when (event) {
-                    is CommandEvent.Output -> {
-                        if (event.stream == OutputStreamKind.STDOUT) stdout += event.text
-                        updateSession(request.tabId) { session ->
-                            session.copy(command = CommandStateReducer.reduce(session.command, event))
-                        }
+            ).commandOutputUpdates(
+                initial = _state.value.sessions[request.tabId]?.command ?: return@launch,
+                commandId = request.tabId,
+            ).collect { update ->
+                result = update.command
+                update.trustFingerprint?.let { fingerprint ->
+                    updateState {
+                        it.copy(pendingHostKeyFingerprint = fingerprint, pendingHostKeyProjectId = request.tabId)
                     }
-                    is CommandEvent.Completed -> {
-                        exitCode = event.exitCode
-                        updateSession(request.tabId) { session ->
-                            session.copy(command = CommandStateReducer.reduce(session.command, event))
-                        }
-                    }
-                    is CommandEvent.ConnectionFailed -> {
-                        connectionError = event.message
-                        updateSession(request.tabId) { session ->
-                            session.copy(command = CommandStateReducer.reduce(session.command, event))
-                        }
-                    }
-                    else -> Unit
                 }
+                updateSession(request.tabId) { session -> session.copy(command = update.command) }
             }
             refreshGitKeyStatus()
-            if (connectionError == null && exitCode == 0 && stdout.contains(ProjectProvisioning.CREATED_MARKER)) {
+            if (result?.succeeded == true && result?.stdout?.contains(ProjectProvisioning.CREATED_MARKER) == true) {
                 updateSession(request.tabId) { session ->
                     session.copy(
                         workingDirectory = project.remotePath,
@@ -855,7 +873,7 @@ class PocketDevViewModel(
 
         if (!skipProjectCheck) {
             updateSession(tabId) {
-                it.copy(command = it.command.copy(running = true, stdout = "", stderr = "", exitCode = null, connectionError = null))
+                it.copy(command = it.command.copy(running = true, stdout = "", stderr = "", outputTail = "", outputTruncated = false, discardingCodexLine = false, exitCode = null, connectionError = null))
             }
             viewModelScope.launch {
                 var stdout = ""
@@ -925,7 +943,7 @@ class PocketDevViewModel(
         }
 
         updateSession(tabId) {
-            it.copy(command = it.command.copy(running = true, stdout = "", stderr = "", exitCode = null, connectionError = null))
+            it.copy(command = it.command.copy(running = true, stdout = "", stderr = "", outputTail = "", outputTruncated = false, discardingCodexLine = false, exitCode = null, connectionError = null))
         }
 
         val executedCommand = if (CodexProgress.enabled(commandText)) codexLoggedCommand(projectCommand) else projectCommand
@@ -935,31 +953,20 @@ class PocketDevViewModel(
                 secret = secret,
                 command = GitSshAgent.wrap(executedCommand),
                 commandId = tabId,
-            ).collect { event ->
-                if (event is CommandEvent.HostKeyTrustRequired) {
+            ).commandOutputUpdates(
+                initial = _state.value.sessions[tabId]?.command ?: return@launch,
+                commandId = tabId,
+            ).collect { update ->
+                update.trustFingerprint?.let { fingerprint ->
                     updateState {
-                        it.copy(
-                            pendingHostKeyFingerprint = event.fingerprint,
-                            pendingHostKeyProjectId = tabId,
-                        )
+                        it.copy(pendingHostKeyFingerprint = fingerprint, pendingHostKeyProjectId = tabId)
                     }
-                    updateSession(tabId) { sessionState ->
-                        sessionState.copy(command = sessionState.command.copy(running = false))
-                    }
-                } else if (event is CommandEvent.Completed) {
-                    updateSession(tabId) { sessionState ->
-                        val reportedCwd = ProjectCommandBuilder.extractWorkingDirectory(sessionState.command.stdout, tabId)
-                        val cleanedStdout = ProjectCommandBuilder.stripWorkingDirectoryMarker(sessionState.command.stdout, tabId)
-                        val cleanedCommand = sessionState.command.copy(stdout = cleanedStdout)
-                        sessionState.copy(
-                            workingDirectory = reportedCwd ?: sessionState.workingDirectory ?: project.remotePath,
-                            command = CommandStateReducer.reduce(cleanedCommand, event),
-                        )
-                    }
-                } else {
-                    updateSession(tabId) { sessionState ->
-                        sessionState.copy(command = CommandStateReducer.reduce(sessionState.command, event))
-                    }
+                }
+                updateSession(tabId) { current ->
+                    current.copy(
+                        command = update.command,
+                        workingDirectory = update.workingDirectory ?: current.workingDirectory ?: project.remotePath,
+                    )
                 }
             }
             refreshGitKeyStatus()
@@ -1029,18 +1036,21 @@ class PocketDevViewModel(
     }
 
     private fun persistSession(projectId: String, session: ProjectSessionState) {
+        val command = session.command.compactOutput()
         val prefix = "session.$projectId."
-        savedStateHandle[prefix + "command"] = session.command.command
-        savedStateHandle[prefix + "running"] = session.command.running
-        savedStateHandle[prefix + "stdout"] = session.command.stdout
-        savedStateHandle[prefix + "stderr"] = session.command.stderr
-        savedStateHandle[prefix + "codexAction"] = session.command.codexAction
-        savedStateHandle[prefix + "codexNeedsInput"] = session.command.codexNeedsInput
-        savedStateHandle[prefix + "startedAtMs"] = session.command.startedAtMs
-        savedStateHandle[prefix + "lastActivityAtMs"] = session.command.lastActivityAtMs
-        savedStateHandle[prefix + "remoteLogPrefix"] = session.command.remoteLogPrefix
-        savedStateHandle[prefix + "exitCode"] = session.command.exitCode
-        savedStateHandle[prefix + "connectionError"] = session.command.connectionError
+        savedStateHandle[prefix + "command"] = command.command
+        savedStateHandle[prefix + "running"] = command.running
+        savedStateHandle[prefix + "stdout"] = command.stdout
+        savedStateHandle[prefix + "outputTail"] = command.outputTail
+        savedStateHandle[prefix + "outputTruncated"] = command.outputTruncated
+        savedStateHandle[prefix + "stderr"] = command.stderr
+        savedStateHandle[prefix + "codexAction"] = command.codexAction
+        savedStateHandle[prefix + "codexNeedsInput"] = command.codexNeedsInput
+        savedStateHandle[prefix + "startedAtMs"] = command.startedAtMs
+        savedStateHandle[prefix + "lastActivityAtMs"] = command.lastActivityAtMs
+        savedStateHandle[prefix + "remoteLogPrefix"] = command.remoteLogPrefix
+        savedStateHandle[prefix + "exitCode"] = command.exitCode
+        savedStateHandle[prefix + "connectionError"] = command.connectionError
         savedStateHandle[prefix + "artifactRemote"] = session.artifact.remotePath
         savedStateHandle[prefix + "artifactLocal"] = session.artifact.localPath
         savedStateHandle[prefix + "artifactError"] = session.artifact.error
@@ -1056,6 +1066,8 @@ class PocketDevViewModel(
                 command = savedStateHandle.get<String>(prefix + "command") ?: "",
                 running = false,
                 stdout = savedStateHandle.get<String>(prefix + "stdout").orEmpty(),
+                outputTail = savedStateHandle.get<String>(prefix + "outputTail"),
+                outputTruncated = savedStateHandle.get<Boolean>(prefix + "outputTruncated") == true,
                 stderr = savedStateHandle.get<String>(prefix + "stderr").orEmpty(),
                 codexAction = savedStateHandle.get<String>(prefix + "codexAction"),
                 codexNeedsInput = savedStateHandle.get<Boolean>(prefix + "codexNeedsInput") == true,
@@ -1068,7 +1080,7 @@ class PocketDevViewModel(
                 } else {
                     savedStateHandle.get<String>(prefix + "connectionError")
                 },
-            ),
+            ).compactOutput(),
             artifact = ArtifactDownloadState(
                 downloading = false,
                 remotePath = savedStateHandle.get<String>(prefix + "artifactRemote"),
@@ -1085,7 +1097,7 @@ class PocketDevViewModel(
     private fun clearPersistedSession(projectId: String) {
         val prefix = "session.$projectId."
         listOf(
-            "command", "running", "stdout", "stderr", "exitCode", "connectionError",
+            "command", "running", "stdout", "stderr", "outputTail", "outputTruncated", "exitCode", "connectionError",
             "artifactRemote", "artifactLocal", "artifactError", "workingDirectory", "gitBranch",
             "codexAction", "codexNeedsInput", "startedAtMs", "lastActivityAtMs", "remoteLogPrefix",
         ).forEach { key -> savedStateHandle.remove<Any>(prefix + key) }
