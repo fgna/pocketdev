@@ -4,19 +4,34 @@ on:
   release:
     types:
       - published
+  # Releases created with GITHUB_TOKEN (e.g. publish-1.2.0.yml) do not trigger
+  # `release` events, so those workflows dispatch this one explicitly; it can
+  # also be started manually for an existing release tag.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to build, sign and attach (e.g. v1.2.0)
+        required: true
+        type: string
 
 permissions:
   contents: write
 
 jobs:
   build-sign-publish:
-    if: startsWith(github.event.release.tag_name, 'v')
+    if: startsWith(github.event.release.tag_name || inputs.tag, 'v')
     runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
     steps:
+      - name: Verify release exists for tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName
       - name: Check out release tag
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.release.tag_name }}
+          ref: refs/tags/${{ env.RELEASE_TAG }}
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -45,7 +60,7 @@ jobs:
           STORE_PASSWORD: ${{ secrets.POCKETDEV_RELEASE_STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.POCKETDEV_RELEASE_KEY_PASSWORD }}
           KEY_ALIAS: ${{ secrets.POCKETDEV_RELEASE_KEY_ALIAS }}
-          TAG: ${{ github.event.release.tag_name }}
+          TAG: ${{ env.RELEASE_TAG }}
         run: |
           set -euo pipefail
           test -n "$STORE_PASSWORD"
@@ -83,6 +98,6 @@ jobs:
       - name: Upload signed APK to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name }}
+          TAG: ${{ env.RELEASE_TAG }}
           APK: ${{ steps.sign.outputs.apk }}
         run: gh release upload "$TAG" "$APK"

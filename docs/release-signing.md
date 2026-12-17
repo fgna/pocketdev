@@ -53,7 +53,7 @@ The release workflow expects these repository secrets:
 
 ## Release behavior
 
-When a GitHub Release for a `v*` tag is published, `.github/workflows/publish-signed-release.yml`:
+When a GitHub Release for a `v*` tag is published, or when the workflow is dispatched with an existing release `tag` (required for releases created by workflows using `GITHUB_TOKEN`, such as `publish-1.2.0.yml`), `.github/workflows/publish-signed-release.yml`:
 
 1. checks out that exact release tag;
 2. runs the unit tests and builds the unsigned release APK;

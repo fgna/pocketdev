@@ -56,7 +56,7 @@ git push origin v1.1.0
 ```
 
 7. Create the GitHub Release from the same tag and use the changelog as the release notes basis.
-8. Publishing the GitHub Release triggers `.github/workflows/publish-signed-release.yml`, which builds, signs and attaches `PocketDev-<version>.apk`. Confirm that workflow succeeds before treating the release as complete.
+8. Publishing the GitHub Release triggers `.github/workflows/publish-signed-release.yml`, which builds, signs and attaches `PocketDev-<version>.apk`. Confirm that workflow succeeds before treating the release as complete. A release created by a workflow with `GITHUB_TOKEN` does not emit a `release` event; such workflows must dispatch it explicitly (`gh workflow run publish-signed-release.yml -f tag=v<version>`), which can also be done manually from the Actions tab.
 9. Verify that the release APK certificate fingerprint matches the expected long-lived PocketDev release key.
 10. For F-Droid, ensure the corresponding metadata points to that immutable tag and version code. For reproducible-build publishing, the versioned `Binaries` URL and `AllowedAPKSigningKeys` fingerprint must match the published developer-signed APK.
 
