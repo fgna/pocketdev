@@ -11,6 +11,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: pocketdev-release-1.2.0
@@ -65,3 +66,8 @@ jobs:
             --target "$GITHUB_SHA" \
             --title "PocketDev 1.2.0" \
             --notes-file fastlane/metadata/android/en-US/changelogs/5.txt
+      - name: Start signed APK publishing for v1.2.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # A release created with GITHUB_TOKEN does not emit a `release` event.
+        run: gh workflow run publish-signed-release.yml --repo "$GITHUB_REPOSITORY" --ref main -f tag=v1.2.0
