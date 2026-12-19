@@ -38,7 +38,7 @@ class Issue155ProjectEditorTest {
     )
 
     @Before fun seedProjects() {
-        application = RuntimeEnvironment.getApplication()
+        application = RuntimeEnvironment.getApplication() as Issue155Application
         application.saveFailure = Issue155Application.SaveFailure.NONE
         listOf("pocketdev-projects", "pocketdev-project", "pocketdev-profile",
             "pocketdev-secrets", "pocketdev-action-profiles").forEach {
