@@ -206,6 +206,32 @@ class Issue155ProjectEditorTest {
         }
     }
 
+    @Test fun aRejectedWriteNeverLeaksIntoTheNextSuccessfulOne() {
+        val vm = viewModel()
+        application.saveFailure = Issue155Application.SaveFailure.REJECT
+        vm.deleteCurrentProject()
+        assertEquals(listOf(project, other), repository.load().projects)
+        application.saveFailure = Issue155Application.SaveFailure.NONE
+        vm.setCommandFavorite(other.id, "./gradlew lint", saved = true)
+        assertEquals(listOf(project.id, other.id), repository.load().projects.map { it.id })
+        assertEquals(listOf(project.id, other.id), ProjectConfigRepository(application).load().projects.map { it.id })
+    }
+
+    @Test fun aRefusedLegacyMigrationStartsTheAppAndIsRetried() {
+        check(application.getSharedPreferences("pocketdev-projects", Context.MODE_PRIVATE).edit().clear().commit())
+        check(application.getSharedPreferences("pocketdev-project", Context.MODE_PRIVATE).edit()
+            .putString("name", "Legacy").putString("remotePath", "/srv/legacy").commit())
+        application.saveFailure = Issue155Application.SaveFailure.REJECT
+        assertEquals(listOf("Legacy"), viewModel().state.value.projects.map { it.name })
+        val stored = application.getSharedPreferences("pocketdev-projects", Context.MODE_PRIVATE)
+        assertFalse("a refused migration stays pending", stored.getBoolean("legacyMigrated", false))
+        assertEquals(listOf("Legacy"), ProjectConfigRepository(application).load().projects.map { it.name })
+        application.saveFailure = Issue155Application.SaveFailure.NONE
+        assertEquals(listOf("Legacy"), viewModel().state.value.projects.map { it.name })
+        assertTrue(stored.getBoolean("legacyMigrated", false))
+        assertEquals(listOf("/srv/legacy"), ProjectConfigRepository(application).load().projects.map { it.remotePath })
+    }
+
     @Test fun busyDuplicateTabRejectsSaveWithoutTouchingCommandOrDownload() {
         for (downloading in listOf(false, true)) {
             val vm = viewModel()
@@ -289,7 +315,8 @@ class Issue155Application : Application() {
 
                     override fun commit(): Boolean = when (saveFailure) {
                         SaveFailure.NONE -> editor.commit()
-                        SaveFailure.REJECT -> false
+                        // Like Android's SharedPreferencesImpl: memory changes first, then the disk write fails.
+                        SaveFailure.REJECT -> { editor.commit(); false }
                         SaveFailure.THROW -> throw IllegalStateException()
                     }
                 }
