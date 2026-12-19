@@ -222,11 +222,18 @@ class Issue155ProjectEditorTest {
         check(application.getSharedPreferences("pocketdev-project", Context.MODE_PRIVATE).edit()
             .putString("name", "Legacy").putString("remotePath", "/srv/legacy").commit())
         application.saveFailure = Issue155Application.SaveFailure.REJECT
-        assertEquals(listOf("Legacy"), viewModel().state.value.projects.map { it.name })
+        val vm = viewModel()
+        assertEquals(listOf("Legacy"), vm.state.value.projects.map { it.name })
+        val shownId = vm.state.value.projects.single().id
         val stored = application.getSharedPreferences("pocketdev-projects", Context.MODE_PRIVATE)
         assertFalse("a refused migration stays pending", stored.getBoolean("legacyMigrated", false))
-        assertEquals(listOf("Legacy"), ProjectConfigRepository(application).load().projects.map { it.name })
+        assertEquals(listOf(shownId), ProjectConfigRepository(application).load().projects.map { it.id })
+        // Once storage recovers, an edit of the shown project updates it instead of adding a second one.
         application.saveFailure = Issue155Application.SaveFailure.NONE
+        vm.setCommandFavorite(shownId, "./gradlew lint", saved = true)
+        assertEquals(listOf(shownId), repository.load().projects.map { it.id })
+        assertTrue("./gradlew lint" in repository.load().projects.single().commandFavorites)
+        vm.selectTab(vm.state.value.activeTabId!!)
         assertEquals(listOf("Legacy"), viewModel().state.value.projects.map { it.name })
         assertTrue(stored.getBoolean("legacyMigrated", false))
         assertEquals(listOf("/srv/legacy"), ProjectConfigRepository(application).load().projects.map { it.remotePath })

@@ -95,7 +95,9 @@ class ProjectConfigRepository(context: Context) {
                 testCommand = legacyPrefs.getString("testCommand", "").orEmpty(),
                 buildCommand = legacyPrefs.getString("buildCommand", "").orEmpty(),
                 githubRepository = legacyPrefs.getString("githubRepository", "").orEmpty(),
-                id = UUID.randomUUID().toString(),
+                // Derived from the legacy project, so a migration that storage refused and retries later
+                // keeps the id the app already shows and works with.
+                id = UUID.nameUUIDFromBytes("pocketdev-legacy\u0000$name\u0000$remotePath".toByteArray()).toString(),
             )
         } else {
             null
