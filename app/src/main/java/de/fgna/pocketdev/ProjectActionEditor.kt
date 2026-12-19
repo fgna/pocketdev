@@ -52,7 +52,8 @@ internal fun ProjectDialog(
         state.actions.forEach(ActionProfileResolver::validate)
         require(state.actions.map { it.id }.distinct().size == state.actions.size)
     }.isSuccess
-    val apkPathValid = runCatching { ApkArtifactPath.validateOptional(state.apkPath) }.isSuccess
+    val apkPathValid = runCatching { ApkArtifactPath.validateOptional(state.apkPath.trim()) }.isSuccess
+    val validationError = state.validationError(profiles)
     val repositoryValid = state.githubRepository.isBlank() || Regex("^[^/\\s]+/[^/\\s]+$").matches(state.githubRepository.trim())
 
     AlertDialog(
@@ -126,10 +127,14 @@ internal fun ProjectDialog(
                 if (selectedProfile != null && ActionProfileTemplates.find(selectedProfile.id) == null) {
                     OutlinedButton(enabled = profileName.isNotBlank() && actionsValid, onClick = { confirmProfileUpdate = true }) { Text("Update shared profile") }
                 }
-                state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         },
-        confirmButton = { TextButton(onClick = onSave, enabled = state.name.isNotBlank() && remotePathValid && repositoryValid && apkPathValid && selectedProfile != null && actionsValid) { Text("Save project") } },
+        confirmButton = {
+            Column {
+                (state.error ?: validationError)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                TextButton(onClick = onSave, enabled = validationError == null) { Text("Save project") }
+            }
+        },
         dismissButton = {
             Row {
                 if (editingExisting) TextButton(onClick = { confirmDelete = true }) { Text("Delete", color = MaterialTheme.colorScheme.error) }

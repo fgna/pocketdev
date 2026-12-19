@@ -37,6 +37,8 @@ data class CommandUiState(
     val stderr: String = "",
     val exitCode: Int? = null,
     val connectionError: String? = null,
+    /** A command favorite that could not be saved (device storage); the list keeps its last saved state. */
+    val favoriteError: String? = null,
     val awaitingSudoPassword: Boolean = false,
     val sudoPromptGeneration: Long = 0,
     val inputPrompt: String? = null,

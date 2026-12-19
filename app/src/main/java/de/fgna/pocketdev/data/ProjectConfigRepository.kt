@@ -17,7 +17,8 @@ class ProjectConfigRepository(context: Context) {
     private val legacyPrefs = context.getSharedPreferences("pocketdev-project", Context.MODE_PRIVATE)
 
     fun load(): ProjectCollection {
-        migrateLegacyIfNeeded()
+        // A migration that storage refused is shown from memory and tried again on the next load.
+        migrateLegacyIfNeeded()?.let { return it }
         val projects = ProjectConfigCodec.decode(prefs.getString(KEY_PROJECTS, "").orEmpty())
         val requestedActiveId = prefs.getString(KEY_ACTIVE_PROJECT_ID, null)
         val activeId = requestedActiveId
@@ -59,15 +60,32 @@ class ProjectConfigRepository(context: Context) {
     }
 
     private fun saveCollection(projects: List<ProjectConfig>, activeId: String?) {
-        prefs.edit()
-            .putString(KEY_PROJECTS, ProjectConfigCodec.encode(projects))
-            .putString(KEY_ACTIVE_PROJECT_ID, activeId)
-            .putBoolean(KEY_MIGRATED, true)
-            .apply()
+        // SharedPreferences applies a commit to its in-memory map before writing it out, even when the write
+        // then fails. Put the last confirmed values back so later loads never build on a rejected change.
+        val previousProjects = prefs.getString(KEY_PROJECTS, null)
+        val previousActiveId = prefs.getString(KEY_ACTIVE_PROJECT_ID, null)
+        val previousMigrated = prefs.getBoolean(KEY_MIGRATED, false)
+        val saved = runCatching {
+            prefs.edit()
+                .putString(KEY_PROJECTS, ProjectConfigCodec.encode(projects))
+                .putString(KEY_ACTIVE_PROJECT_ID, activeId)
+                .putBoolean(KEY_MIGRATED, true)
+                .commit()
+        }.getOrDefault(false)
+        if (saved) return
+        runCatching {
+            prefs.edit()
+                .putString(KEY_PROJECTS, previousProjects)
+                .putString(KEY_ACTIVE_PROJECT_ID, previousActiveId)
+                .putBoolean(KEY_MIGRATED, previousMigrated)
+                .commit()
+        }
+        error("Could not save project. Check device storage and try again.")
     }
 
-    private fun migrateLegacyIfNeeded() {
-        if (prefs.getBoolean(KEY_MIGRATED, false)) return
+    /** Null once the projects are stored; the unsaved collection while storage refuses the migration. */
+    private fun migrateLegacyIfNeeded(): ProjectCollection? {
+        if (prefs.getBoolean(KEY_MIGRATED, false)) return null
         val name = legacyPrefs.getString("name", null)
         val remotePath = legacyPrefs.getString("remotePath", null)
         val legacy = if (name != null && remotePath != null) {
@@ -77,12 +95,16 @@ class ProjectConfigRepository(context: Context) {
                 testCommand = legacyPrefs.getString("testCommand", "").orEmpty(),
                 buildCommand = legacyPrefs.getString("buildCommand", "").orEmpty(),
                 githubRepository = legacyPrefs.getString("githubRepository", "").orEmpty(),
-                id = UUID.randomUUID().toString(),
+                // Derived from the legacy project, so a migration that storage refused and retries later
+                // keeps the id the app already shows and works with.
+                id = UUID.nameUUIDFromBytes("pocketdev-legacy\u0000$name\u0000$remotePath".toByteArray()).toString(),
             )
         } else {
             null
         }
-        saveCollection(legacy?.let(::listOf).orEmpty(), legacy?.id)
+        val projects = legacy?.let(::listOf).orEmpty()
+        return runCatching { saveCollection(projects, legacy?.id); null }
+            .getOrElse { ProjectCollection(projects, legacy?.id) }
     }
 
     private companion object {
