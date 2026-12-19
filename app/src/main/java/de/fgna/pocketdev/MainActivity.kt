@@ -654,6 +654,9 @@ private fun PocketDevHome(
                             onFavoriteChange = onCommandFavoriteChange,
                             onLoad = onLoadCommandFavorite,
                         )
+                        execution.favoriteError?.let { message ->
+                            Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        }
                     }
                     OutlinedTextField(
                         value = execution.command,

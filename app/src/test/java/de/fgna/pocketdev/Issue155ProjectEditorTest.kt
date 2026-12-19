@@ -172,6 +172,40 @@ class Issue155ProjectEditorTest {
         }
     }
 
+    @Test fun failedWritesOutsideTheEditorKeepStateAndShowARetryableError() {
+        for (failure in listOf(Issue155Application.SaveFailure.REJECT, Issue155Application.SaveFailure.THROW)) {
+            val vm = viewModel()
+            val tabId = vm.state.value.activeTabId!!
+            val apk = "app/build/outputs/apk/release/app-release.apk"
+            setState(vm) { it.copy(pendingApkChoices = listOf(apk), pendingApkTabId = tabId) }
+            val projects = vm.state.value.projects
+            application.saveFailure = failure
+
+            vm.setCommandFavorite(project.id, "./gradlew lint", saved = true)
+            assertEquals(projects, vm.state.value.projects)
+            assertTrue(vm.state.value.command.favoriteError.orEmpty().contains("try again", ignoreCase = true))
+
+            vm.chooseApk(apk)
+            assertEquals(projects, vm.state.value.projects)
+            assertEquals(listOf(apk), vm.state.value.pendingApkChoices)
+            assertTrue(vm.state.value.artifact.error.orEmpty().contains("try again", ignoreCase = true))
+
+            vm.deleteCurrentProject()
+            assertEquals(projects, vm.state.value.projects)
+            assertEquals(project.id, vm.state.value.project?.id)
+            assertTrue(vm.state.value.projectEditor.error.orEmpty().contains("try again", ignoreCase = true))
+            assertEquals(projects, repository.load().projects)
+
+            application.saveFailure = Issue155Application.SaveFailure.NONE
+            vm.setCommandFavorite(project.id, "./gradlew lint", saved = true)
+            assertNull(vm.state.value.command.favoriteError)
+            assertTrue("./gradlew lint" in repository.load().projects.single { it.id == project.id }.commandFavorites)
+            vm.deleteCurrentProject()
+            assertEquals(listOf(other.id), repository.load().projects.map { it.id })
+            repository.upsert(project)
+        }
+    }
+
     @Test fun busyDuplicateTabRejectsSaveWithoutTouchingCommandOrDownload() {
         for (downloading in listOf(false, true)) {
             val vm = viewModel()
@@ -213,6 +247,13 @@ class Issue155ProjectEditorTest {
         assertEquals("/srv/scenes/android", vm.state.value.currentWorkingDirectory)
         assertEquals(project.remotePath, repository.load().projects.single { it.id == project.id }.remotePath)
         assertEquals(other, repository.load().projects.single { it.id == other.id })
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun setState(vm: PocketDevViewModel, transform: (PocketDevState) -> PocketDevState) {
+        val field = PocketDevViewModel::class.java.getDeclaredField("_state").apply { isAccessible = true }
+        val flow = field.get(vm) as MutableStateFlow<PocketDevState>
+        flow.value = transform(flow.value)
     }
 
     // Seed live execution state without making an SSH connection. Production state

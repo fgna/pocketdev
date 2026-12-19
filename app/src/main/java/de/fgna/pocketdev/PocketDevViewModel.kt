@@ -324,6 +324,9 @@ class PocketDevViewModel(
         }.onFailure { error -> updateState { it.copy(projectEditor = it.projectEditor.copy(error = error.message)) } }
     }
 
+    private fun saveFailureMessage(error: Throwable): String =
+        error.message?.takeIf(String::isNotBlank) ?: "Could not save project. Please try again."
+
     fun saveProjectEditor() {
         val state = _state.value
         val editor = state.projectEditor
@@ -342,10 +345,7 @@ class PocketDevViewModel(
             return
         }
         val collection = runCatching { projectRepository.upsert(project, makeActive = true) }.getOrElse { error ->
-            updateState {
-                it.copy(projectEditor = editor.copy(error = error.message?.takeIf(String::isNotBlank)
-                    ?: "Could not save project. Please try again."))
-            }
+            updateState { it.copy(projectEditor = editor.copy(error = saveFailureMessage(error))) }
             return
         }
         val existingTab = _state.value.tabSelection.tabs.firstOrNull { it.projectId == collection.activeProject?.id }
@@ -448,7 +448,10 @@ class PocketDevViewModel(
             updateState { it.copy(projectEditor = it.projectEditor.copy(error = "Stop the command or wait for the download before deleting this project.")) }
             return
         }
-        val collection = projectRepository.delete(projectId)
+        val collection = runCatching { projectRepository.delete(projectId) }.getOrElse { error ->
+            updateState { it.copy(projectEditor = it.projectEditor.copy(error = saveFailureMessage(error))) }
+            return
+        }
         val tabs = _state.value.tabSelection.retainProjects(collection.projects.map { it.id }.toSet())
         updateState {
             val sessions = ensureSessions(collection.projects, it.sessions, tabs)
@@ -510,7 +513,11 @@ class PocketDevViewModel(
         val activeProjectId = state.tabSelection.activeTab?.projectId ?: return
         val project = state.projects.firstOrNull { it.id == activeProjectId } ?: return
         ApkArtifactPath.validateOptional(path)
-        val collection = projectRepository.upsert(project.copy(apkPath = path), makeActive = false)
+        val collection = runCatching { projectRepository.upsert(project.copy(apkPath = path), makeActive = false) }.getOrElse { error ->
+            // Keep the choices open so the same APK can be chosen again once storage allows it.
+            updateSession(tabId) { it.copy(artifact = it.artifact.copy(error = saveFailureMessage(error))) }
+            return
+        }
         updateState {
             it.copy(
                 projects = collection.projects,
@@ -784,7 +791,12 @@ class PocketDevViewModel(
     fun setCommandFavorite(projectId: String, command: String, saved: Boolean) {
         val project = _state.value.projects.firstOrNull { it.id == projectId } ?: return
         if (command.isBlank()) return
-        val collection = projectRepository.upsert(project.withCommandFavorite(command, saved), makeActive = false)
+        val tabId = _state.value.activeTabId
+        val collection = runCatching { projectRepository.upsert(project.withCommandFavorite(command, saved), makeActive = false) }.getOrElse { error ->
+            tabId?.let { id -> updateSession(id) { it.copy(command = it.command.copy(favoriteError = saveFailureMessage(error))) } }
+            return
+        }
+        tabId?.let { id -> updateSession(id) { it.copy(command = it.command.copy(favoriteError = null)) } }
         updateState {
             it.copy(projects = collection.projects, project = displayProject(
                 collection.projects.firstOrNull { entry -> entry.id == it.tabSelection.activeTab?.projectId },
