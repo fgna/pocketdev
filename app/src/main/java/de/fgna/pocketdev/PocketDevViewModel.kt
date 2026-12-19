@@ -16,7 +16,6 @@ import de.fgna.pocketdev.project.ProjectCommandBuilder
 import de.fgna.pocketdev.project.ProjectConfig
 import de.fgna.pocketdev.project.ProjectProvisioning
 import de.fgna.pocketdev.project.GitHubQuickImport
-import de.fgna.pocketdev.project.ActionDefinition
 import de.fgna.pocketdev.project.ActionProfile
 import de.fgna.pocketdev.project.ActionProfileTemplates
 import de.fgna.pocketdev.project.ActionProfileResolver
@@ -48,18 +47,6 @@ data class ProfileEditorState(
     val authMode: AuthMode = AuthMode.PASSWORD,
     val loginShell: Boolean = true,
     val secret: String = "",
-)
-
-data class ProjectEditorState(
-    val name: String = "",
-    val remotePath: String = "",
-    val testCommand: String = "(cd android && ./gradlew test)",
-    val buildCommand: String = "(cd android && ./gradlew assembleDebug)",
-    val githubRepository: String = "",
-    val apkPath: String = "",
-    val actionProfileId: String = "android-gradle",
-    val actions: List<ActionDefinition> = ActionProfileTemplates.android.actions,
-    val error: String? = null,
 )
 
 data class ProjectSessionState(
@@ -337,22 +324,6 @@ class PocketDevViewModel(
         }.onFailure { error -> updateState { it.copy(projectEditor = it.projectEditor.copy(error = error.message)) } }
     }
 
-    private fun editedProject(editor: ProjectEditorState, id: String): ProjectConfig {
-        editor.actions.forEach(ActionProfileResolver::validate)
-        require(editor.actions.map { it.id }.distinct().size == editor.actions.size) { "Duplicate action IDs" }
-        val android = editor.actionProfileId == ActionProfileTemplates.android.id
-        val base = ProjectConfig(
-            id = id, name = editor.name.trim(), remotePath = editor.remotePath.trim(),
-            testCommand = if (android) editor.actions.firstOrNull { it.id == "test" }?.command ?: editor.testCommand else editor.testCommand,
-            buildCommand = if (android) editor.actions.firstOrNull { it.id == "build" }?.command ?: editor.buildCommand else editor.buildCommand,
-            githubRepository = editor.githubRepository.trim(), apkPath = editor.apkPath.trim(),
-            actionProfileId = editor.actionProfileId,
-            commandFavorites = _state.value.projects.firstOrNull { it.id == id }?.commandFavorites.orEmpty(),
-        )
-        return ProjectCommandBuilder.withEditedActions(base, editor.actions, _state.value.actionProfiles)
-            .also { ProjectCommandBuilder.validate(it, _state.value.actionProfiles) }
-    }
-
     fun saveProjectEditor() {
         val state = _state.value
         val editor = state.projectEditor
@@ -364,11 +335,19 @@ class PocketDevViewModel(
             updateState { it.copy(projectEditor = editor.copy(error = "Wait for this project's command or download to finish before saving.")) }
             return
         }
-        val project = runCatching { editedProject(editor, state.projectEditorId.orEmpty()) }.getOrElse { error ->
+        val project = runCatching {
+            editor.toProject(state.projectEditorId.orEmpty(), state.actionProfiles, previous?.commandFavorites.orEmpty())
+        }.getOrElse { error ->
             updateState { it.copy(projectEditor = editor.copy(error = error.message)) }
             return
         }
-        val collection = projectRepository.upsert(project, makeActive = true)
+        val collection = runCatching { projectRepository.upsert(project, makeActive = true) }.getOrElse { error ->
+            updateState {
+                it.copy(projectEditor = editor.copy(error = error.message?.takeIf(String::isNotBlank)
+                    ?: "Could not save project. Please try again."))
+            }
+            return
+        }
         val existingTab = _state.value.tabSelection.tabs.firstOrNull { it.projectId == collection.activeProject?.id }
         val tabs = if (existingTab != null) _state.value.tabSelection.select(existingTab.id)
             else _state.value.tabSelection.add(collection.activeProject!!.id, "tab-${UUID.randomUUID()}")

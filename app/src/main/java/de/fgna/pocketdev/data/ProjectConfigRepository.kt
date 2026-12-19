@@ -59,11 +59,12 @@ class ProjectConfigRepository(context: Context) {
     }
 
     private fun saveCollection(projects: List<ProjectConfig>, activeId: String?) {
-        prefs.edit()
+        val saved = prefs.edit()
             .putString(KEY_PROJECTS, ProjectConfigCodec.encode(projects))
             .putString(KEY_ACTIVE_PROJECT_ID, activeId)
             .putBoolean(KEY_MIGRATED, true)
-            .apply()
+            .commit()
+        check(saved) { "Could not save project. Check device storage and try again." }
     }
 
     private fun migrateLegacyIfNeeded() {

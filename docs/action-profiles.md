@@ -20,7 +20,14 @@ to reorder it. Additional actions can be removed. Inherited actions can be disab
 New actions request confirmation by default. Built-in Docker Stop also requests
 confirmation; cancelling that dialog executes nothing.
 
-**Save project** stores project-specific edits. **Save as new profile** creates a
+**Save project** stores project-specific edits and closes the editor after a
+successful save. Editing an existing project keeps its identity and other projects'
+settings; the changes remain after reopening the editor or restarting PocketDev.
+Invalid settings or a failed save keep the editor open with validation or an error
+beside **Save project**. Wait for this project's commands and downloads to finish
+before saving.
+
+**Save as new profile** creates a
 reusable copy of the current action list, including order, disabled actions, and
 confirmation flags. Select that profile in another project to reuse it. **Update
 shared profile** updates an existing custom profile after confirmation. Projects
