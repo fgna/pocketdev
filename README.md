@@ -14,34 +14,35 @@ PocketDev is useful when the real development environment already lives on a wor
 
 The project deliberately stays a control surface rather than becoming a miniature IDE. Source editing and heavy development tooling remain on the remote machine.
 
-## Current state
-
-PocketDev 1.x is functionally complete for its intended core workflow and is maintained through issues found during normal use. Future work is tracked through GitHub issues.
-
 ## Main capabilities
 
-- pinned-host SSH connection with stored credentials;
-- multiple saved remote projects and fast project switching;
-- remembered working directory and current Git branch display;
-- predefined Pull / Test / Build actions plus arbitrary multi-line commands;
-- reusable Android, Docker Compose and custom action profiles with editable, sortable project buttons;
-- streaming stdout/stderr, exit status, Copy, Stop/Ctrl-C and interactive sudo handling;
-- an Input dialog for replies to running commands, with optional hidden input;
-- persistent remote `ssh-agent` support for GitHub SSH keys;
-- opt-in loopback-only SSH TCP forwarding for remote CLI browser authentication;
-- automatic project bootstrap for missing remote folders;
-- SHA-256-verified APK retrieval and Android package installation;
-- retry and foreground keep-alive protection for APK/file transfers;
-- project-independent Files page with selectable phone/server transfer directories and two-way multi-file transfer;
-- reviewable `Git Issue` diagnostic flow after failed commands.
+- Direct SSH connection with pinned host keys and protected credentials.
+- Multiple saved projects, parallel workspace tabs and custom tab names.
+- GitHub repository import, reuse of existing remote checkouts and automatic cloning when needed.
+- Remembered working directory, Git branch display and project-specific multi-line command favorites.
+- Pull / Test / Build actions and reusable Android, Docker Compose and custom action profiles.
+- Streaming command output, exit status, Copy, Stop/Ctrl-C and automatic input dialogs for recognized prompts, including sudo.
+- Interactive SSH terminal (PTY) with a text selection and copy mode for retained terminal output.
+- Human-readable progress for Codex JSON jobs and server-side logs.
+- Persistent remote SSH agent for Git keys and optional loopback-only SSH forwarding for browser-based CLI authentication.
+- APK discovery, per-project artifact selection, SHA-256 verification and Android package installation.
+- Background execution protection and retry support for APK/file transfers.
+- Two-way multi-file transfer between phone and server through the Files page.
+- Reviewable GitHub issue drafts from failed commands.
 
-## Requirements
+## Getting started
 
-- JDK 17
-- Android SDK with API 37 available
-- Android device or emulator for installation/device testing
+You need an Android device running Android 8.0 (API 26) or newer and an existing SSH-accessible development machine with your development tools installed. PocketDev does not require a separate server daemon.
 
-The Gradle wrapper is checked into the repository, so no global Gradle installation is required.
+1. Install PocketDev using an available APK from the [releases page](https://github.com/fgna/pocketdev/releases), or build it using the instructions below.
+2. Configure the SSH profile with your server address, username and authentication details. Verify the server host-key fingerprint against a trusted source before accepting it.
+3. Add a project in Projects. Enter its remote directory manually or import a GitHub repository by identifier or URL. Repository cloning requires appropriate Git access on the server.
+4. Choose an action profile and adjust the project commands to match your build environment. Use the command field or saved favorites for other tasks.
+5. For Android projects, build the APK on the server and use **Get APK**. If multiple artifacts are discovered, select the intended file; PocketDev remembers the selection for the project and verifies its SHA-256 before installation.
+
+For interactive CLI tools, use the SSH terminal. The command runner opens an Input dialog for recognized prompts, but arbitrary or silent stdin waits may not be detected. Use the terminal for those cases.
+
+PocketDev 1.x is maintained through GitHub issues. Features described here reflect the development branch and may be newer than the latest published APK.
 
 ## Command shell environment
 
@@ -63,6 +64,8 @@ Redirect it to a server-side file when you need a full log. Codex JSON jobs keep
 their existing server-side logs.
 
 ## Build and test
+
+Building PocketDev itself requires JDK 17 and Android SDK API 37. The checked-in Gradle wrapper avoids a global Gradle installation. Use an Android device or emulator to install and test the app.
 
 ```bash
 ./gradlew testDebugUnitTest assembleDebug
@@ -129,8 +132,8 @@ PocketDev assumes the SSH server is infrastructure you already control. It is no
 - `docs/fdroid.md` — F-Droid readiness and submission workflow.
 - `docs/git-key-agent.md` — persistent Git SSH-agent behavior.
 - [Action profiles](docs/action-profiles.md) — configure, reuse and customize project buttons.
-- [SSH browser authentication](docs/ssh-browser-auth.md) — tunnel controls, Codex login and physical-device acceptance.
-- [Command input](docs/command-input.md) — replies to running commands and device acceptance checks.
+- [SSH browser authentication](docs/ssh-browser-auth.md) — tunnel controls and Codex login.
+- [Command input](docs/command-input.md) — replies to running commands.
 - [Codex CLI from PocketDev](docs/codex-remote-tmux.md) — tmux-backed remote agent runs that survive mobile SSH disconnects.
 - `docs/user-testing-apk-installer.md` — APK installer test notes.
 
