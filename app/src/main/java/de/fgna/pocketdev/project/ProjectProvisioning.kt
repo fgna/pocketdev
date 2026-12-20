@@ -10,7 +10,7 @@ object ProjectProvisioning {
         return "if [ -d ${ProjectCommandBuilder.shellQuote(path)} ]; then printf '$EXISTS_MARKER\\n'; else printf '$MISSING_MARKER\\n'; fi"
     }
 
-    fun createCommand(project: ProjectConfig): String {
+    fun createCommand(project: ProjectConfig, settings: RepositorySettings = RepositorySettings()): String {
         val path = validatedPath(project)
         val quotedPath = ProjectCommandBuilder.shellQuote(path)
         val parent = path.substringBeforeLast('/', missingDelimiterValue = "/").ifBlank { "/" }
@@ -18,10 +18,7 @@ object ProjectProvisioning {
         val create = if (repo.isBlank()) {
             "mkdir -p $quotedPath"
         } else {
-            require(Regex("^[^/\\s]+/[^/\\s]+$").matches(repo)) {
-                "GitHub repository must use owner/name format."
-            }
-            val sshUrl = "git@github.com:$repo.git"
+            val sshUrl = settings.endpoint(project.provider).cloneUrl(repo)
             "mkdir -p ${ProjectCommandBuilder.shellQuote(parent)} && git clone ${ProjectCommandBuilder.shellQuote(sshUrl)} $quotedPath"
         }
         return "$create && test -d $quotedPath && printf '$CREATED_MARKER %s\\n' $quotedPath"

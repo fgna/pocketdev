@@ -12,6 +12,7 @@ data class ProjectConfig(
     val actionOrder: List<String> = emptyList(),
     val commandFavorites: List<String> = emptyList(),
     val apkPath: String = "",
+    val provider: GitProvider = GitProvider.GitHub,
 ) {
     fun withCommandFavorite(command: String, saved: Boolean): ProjectConfig {
         if (command.isBlank()) return this
@@ -73,8 +74,8 @@ object ProjectCommandBuilder {
         require(project.remotePath.startsWith("/") && project.remotePath != "/" && '\u0000' !in project.remotePath) {
             "Use an absolute project directory other than /"
         }
-        require(project.githubRepository.isBlank() || Regex("^[^/\\s]+/[^/\\s]+$").matches(project.githubRepository)) {
-            "GitHub repository must use owner/name format"
+        require(project.githubRepository.isBlank() || RepositoryEndpoint.validName(project.githubRepository)) {
+            "Git repository must use owner/name format"
         }
         ApkArtifactPath.validateOptional(project.apkPath)
         configuredActions(project, profiles)
@@ -134,4 +135,3 @@ object ProjectCommandBuilder {
 
     fun shellQuote(value: String): String = "'" + value.replace("'", "'\"'\"'") + "'"
 }
-

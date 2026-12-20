@@ -1,38 +1,29 @@
 package de.fgna.pocketdev.project
 
 object GitHubQuickImport {
-    fun parse(input: String): String {
-        val value = input.trim().removeSuffix("/")
-        val repo = when {
-            value.startsWith("https://github.com/") -> value.removePrefix("https://github.com/")
-            else -> value
-        }.removeSuffix(".git")
-        require(repo.matches(Regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")) &&
-            repo.split("/").none { it == "." || it == ".." }) {
-            "Enter owner/name or https://github.com/owner/name"
-        }
-        return repo
-    }
+    fun parse(input: String) = RepositoryEndpoint().parse(input)
+    fun command(repository: String) = QuickImport.command(RepositoryEndpoint(), parse(repository))
+}
 
-    fun command(repository: String): String {
-        val repo = parse(repository)
+object QuickImport {
+    fun command(endpoint: RepositoryEndpoint, repo: String): String {
+        val ssh = ProjectCommandBuilder.shellQuote(endpoint.cloneUrl(repo))
         val name = repo.substringAfter('/')
-        val ssh = "git@github.com:$repo.git"
-        val https = "https://github.com/$repo"
+        val origins = endpoint.origins(repo).joinToString("|", transform = ProjectCommandBuilder::shellQuote)
         return """
             target="${'$'}HOME/Projects/$name"
             if [ -e "${'$'}target" ] || [ -L "${'$'}target" ]; then
-              if [ ! -d "${'$'}target/.git" ] && [ ! -f "${'$'}target/.git" ]; then
+              if [ -L "${'$'}target" ] || { [ ! -d "${'$'}target/.git" ] && [ ! -f "${'$'}target/.git" ]; }; then
                 printf 'POCKETDEV_IMPORT_CONFLICT\n'; exit 20
               fi
               origin=${'$'}(git -C "${'$'}target" remote get-url origin 2>/dev/null) || exit 21
               case "${'$'}origin" in
-                '$ssh'|'$https'|'$https.git'|'git://github.com/$repo.git'|'ssh://git@github.com/$repo.git') ;;
+                $origins) ;;
                 *) printf 'POCKETDEV_IMPORT_CONFLICT\n'; exit 20 ;;
               esac
             else
               mkdir -p "${'$'}HOME/Projects" || exit 22
-              git clone '$ssh' "${'$'}target" || exit 23
+              git clone $ssh "${'$'}target" || exit 23
             fi
             printf 'POCKETDEV_IMPORT_OK:%s\n' "${'$'}target"
         """.trimIndent()

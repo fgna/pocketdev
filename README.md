@@ -2,7 +2,7 @@
 
 PocketDev is a mobile-first Android control surface for a remote development server. It is designed for common development workflows from a phone without trying to turn the phone into a full IDE.
 
-PocketDev connects directly to an existing development machine over SSH. It can manage multiple projects, run remote commands with streaming output, keep long-running work alive in the background, retrieve and install APK artifacts, transfer files between phone and server, and prepare a reviewable GitHub issue draft from failed commands.
+PocketDev connects directly to an existing development machine over SSH. It can manage multiple projects, run remote commands with streaming output, keep long-running work alive in the background, retrieve and install APK artifacts, transfer files between phone and server, and prepare a reviewable GitHub or Forgejo issue draft from failed commands.
 
 <p align="center">
   <img src="docs/assets/pocketdev.webp" alt="PocketDev Android app showing project controls and remote build output" width="420">
@@ -27,7 +27,7 @@ PocketDev 1.x is functionally complete for its intended core workflow and is mai
 - reusable Android, Docker Compose and custom action profiles with editable, sortable project buttons;
 - streaming stdout/stderr, exit status, Copy, Stop/Ctrl-C and interactive sudo handling;
 - an Input dialog for replies to running commands, with optional hidden input;
-- persistent remote `ssh-agent` support for GitHub SSH keys;
+- persistent remote `ssh-agent` support for Git SSH keys;
 - opt-in loopback-only SSH TCP forwarding for remote CLI browser authentication;
 - automatic project bootstrap for missing remote folders;
 - SHA-256-verified APK retrieval and Android package installation;
@@ -42,6 +42,37 @@ PocketDev 1.x is functionally complete for its intended core workflow and is mai
 - Android device or emulator for installation/device testing
 
 The Gradle wrapper is checked into the repository, so no global Gradle installation is required.
+
+## GitHub and self-hosted Forgejo
+
+GitHub is the initial default. In **Settings**, enter the shared Forgejo base URL
+(e.g. `https://forge.example.org:3443/git`) and Git SSH port. Save, then reopen
+Settings to choose Forgejo as the default. **Projects** lets you override it for
+each import or edit. Existing projects keep their provider. Removing Forgejo
+disables its links and clones until you configure it again. Changing the shared
+URL changes all Forgejo links. Editing a project never changes an existing Git
+remote. Check that the selected directory points to the intended repository.
+
+- **Phone.** For private HTTPS, compare the public certificate’s SHA-256
+  fingerprint with the administrator over a separate trusted channel, then
+  paste the verified leaf or private CA in PEM format. Never paste a private key.
+  PocketDev checks TLS on save and before handing a link to the browser. After
+  rotation verify a replacement independently. HTTP requires explicit consent
+  and exposes authentication and draft content to network observers.
+- **Browser.** Use a browser that trusts the instance independently. Install
+  the verified CA there if needed. Do not bypass warnings. Review the destination
+  and redacted draft before opening it. The URL can appear in history and logs.
+  Submit only in the browser.
+- **Development server.** Clones use SSH on the Forgejo hostname. Verify the
+  fingerprint with the administrator before adding the host to known_hosts
+  (for example via `ssh -T -p 2222 git@forge.example.org`). For existing HTTPS
+  checkouts configure Git separately on that server, for example
+  `git config --global http.https://forge.example.org:3443/git/.sslCAInfo /path/to/verified-ca.pem`.
+  Keep certificate verification enabled. The phone never changes Git's trust store.
+
+Quick import accepts an owner/name or the corresponding web URL. It checks
+`~/Projects/name` and refuses a different origin. Use Advanced for a separate
+path if two repositories share a name.
 
 ## Command shell environment
 
@@ -141,7 +172,7 @@ PocketDev assumes the SSH server is infrastructure you already control. It is no
 - SSH host keys are pinned; host verification must not be disabled.
 - Credentials and private keys must never be logged or committed.
 - Stored authentication secrets use Android-side protected storage rather than ordinary plaintext preferences.
-- Diagnostic/GitHub flows remain reviewable; PocketDev does not silently upload source, diffs, credentials or arbitrary logs.
+- Diagnostic flows remain reviewable; PocketDev does not silently upload source, diffs, credentials or arbitrary logs.
 - APK installation requires the downloaded file to match the server-side SHA-256 digest.
 
 ## Documentation
