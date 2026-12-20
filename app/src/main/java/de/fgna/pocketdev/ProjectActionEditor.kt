@@ -26,6 +26,8 @@ import de.fgna.pocketdev.project.ActionProfile
 import de.fgna.pocketdev.project.ActionProfileResolver
 import de.fgna.pocketdev.project.ApkArtifactPath
 import de.fgna.pocketdev.project.ActionProfileTemplates
+import de.fgna.pocketdev.project.RepositoryHosting
+import de.fgna.pocketdev.project.RepositoryProvider
 import java.util.UUID
 
 @Composable
@@ -40,6 +42,7 @@ internal fun ProjectDialog(
     onDismiss: () -> Unit,
     onSave: () -> Unit,
     onDelete: () -> Unit,
+    hosting: RepositoryHosting = RepositoryHosting(),
 ) {
     var confirmDelete by remember { mutableStateOf(false) }
     var switchTo by remember { mutableStateOf<ActionProfile?>(null) }
@@ -54,7 +57,7 @@ internal fun ProjectDialog(
     }.isSuccess
     val apkPathValid = runCatching { ApkArtifactPath.validateOptional(state.apkPath.trim()) }.isSuccess
     val validationError = state.validationError(profiles)
-    val repositoryValid = state.githubRepository.isBlank() || Regex("^[^/\\s]+/[^/\\s]+$").matches(state.githubRepository.trim())
+    val repositoryValid = state.githubRepository.isBlank() || RepositoryHosting.validRepository(state.githubRepository.trim())
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -69,10 +72,17 @@ internal fun ProjectDialog(
                     supportingText = { Text("Absolute project directory on the SSH server, e.g. /srv/service") },
                     isError = state.remotePath.isNotBlank() && !remotePathValid,
                 )
+                RepositoryProviderPicker(state.repositoryProvider, hosting.forgejoConfigured, { provider ->
+                    onChange { it.copy(repositoryProvider = provider,
+                        forgejoInstance = if (provider == RepositoryProvider.FORGEJO) hosting.forgejoBase() else "") }
+                })
+                if (state.repositoryProvider == RepositoryProvider.FORGEJO && state.forgejoInstance != runCatching { hosting.forgejoBase() }.getOrNull()) {
+                    Text("Review the Forgejo server and select Forgejo again.", color = MaterialTheme.colorScheme.error)
+                }
                 OutlinedTextField(
                     value = state.githubRepository,
                     onValueChange = { value -> onChange { it.copy(githubRepository = value) } },
-                    label = { Text("GitHub repository (optional)") },
+                    label = { Text("${state.repositoryProvider.label} repository (optional)") },
                     supportingText = { Text("owner/name; leave empty for an existing directory") },
                     isError = !repositoryValid, singleLine = true,
                 )

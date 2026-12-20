@@ -15,7 +15,10 @@ import de.fgna.pocketdev.project.ProjectAction
 import de.fgna.pocketdev.project.ProjectCommandBuilder
 import de.fgna.pocketdev.project.ProjectConfig
 import de.fgna.pocketdev.project.ProjectProvisioning
-import de.fgna.pocketdev.project.GitHubQuickImport
+import de.fgna.pocketdev.project.RepositoryQuickImport
+import de.fgna.pocketdev.project.RepositoryHosting
+import de.fgna.pocketdev.project.RepositoryProvider
+import de.fgna.pocketdev.data.RepositoryHostingRepository
 import de.fgna.pocketdev.project.ActionProfile
 import de.fgna.pocketdev.project.ActionProfileTemplates
 import de.fgna.pocketdev.project.ActionProfileResolver
@@ -94,6 +97,7 @@ data class PocketDevState(
     val quickImportOpen: Boolean = false,
     val quickImportBusy: Boolean = false,
     val quickImportError: String? = null,
+    val hosting: RepositoryHosting = RepositoryHosting(),
 ) {
     val activeTabId: String?
         get() = tabSelection.activeTabId
@@ -117,6 +121,7 @@ class PocketDevViewModel(
 ) : AndroidViewModel(application) {
     private val repository = SshProfileRepository(application)
     private val projectRepository = ProjectConfigRepository(application)
+    private val hostingRepository = RepositoryHostingRepository(application)
     private val actionProfileRepository = ActionProfileRepository(application)
     private val executor = SshjCommandExecutor()
     private val artifactRetriever = SshArtifactRetriever()
@@ -199,6 +204,7 @@ class PocketDevViewModel(
                     testCommand = current.testCommand,
                     buildCommand = current.buildCommand,
                     githubRepository = current.githubRepository,
+                    repositoryProvider = current.repositoryProvider, forgejoInstance = current.forgejoInstance,
                     apkPath = current.apkPath,
                     actionProfileId = current.actionProfileId,
                     actions = runCatching { ProjectCommandBuilder.configuredActions(current, it.actionProfiles) }.getOrDefault(emptyList()),
@@ -208,19 +214,29 @@ class PocketDevViewModel(
     }
 
 
+    fun saveHosting(settings: RepositoryHosting): String? = runCatching {
+        hostingRepository.save(settings)
+        updateState { it.copy(hosting = settings) }
+    }.exceptionOrNull()?.let { it.message ?: "Could not save repository hosting." }
+
     fun openQuickImport() = updateState { it.copy(quickImportOpen = true, quickImportError = null) }
 
     fun closeQuickImport() {
         if (!_state.value.quickImportBusy) updateState { it.copy(quickImportOpen = false, quickImportError = null) }
     }
 
-    fun importFromGitHub(input: String) {
+    fun importFromRepository(input: String, provider: RepositoryProvider) {
         if (_state.value.quickImportBusy) return
-        val repo = runCatching { GitHubQuickImport.parse(input) }.getOrElse { error ->
+        val hosting = _state.value.hosting
+        val repo = runCatching { hosting.parse(provider, input) }.getOrElse { error ->
             updateState { it.copy(quickImportError = error.message) }
             return
         }
-        val existing = _state.value.projects.firstOrNull { it.githubRepository.equals(repo, ignoreCase = true) }
+        val instance = if (provider == RepositoryProvider.FORGEJO) hosting.forgejoBase() else ""
+        val existing = _state.value.projects.firstOrNull {
+            it.repositoryProvider == provider && it.forgejoInstance == instance &&
+                it.githubRepository.equals(repo, ignoreCase = provider == RepositoryProvider.GITHUB)
+        }
         if (existing != null) {
             selectProject(existing.id)
             updateState { it.copy(quickImportOpen = false, quickImportError = null) }
@@ -240,7 +256,7 @@ class PocketDevViewModel(
             var failure: String? = null
             val commandId = "quick-import"
             try {
-                executor.execute(profile = profile, secret = secret, command = GitSshAgent.wrap(GitHubQuickImport.command(repo)), commandId = commandId).collect { event ->
+                executor.execute(profile = profile, secret = secret, command = GitSshAgent.wrap(RepositoryQuickImport.command(repo, provider, hosting)), commandId = commandId).collect { event ->
                     when (event) {
                         is CommandEvent.Output -> if (event.stream == OutputStreamKind.STDOUT) output += event.text else errorOutput += event.text
                         is CommandEvent.Completed -> exitCode = event.exitCode
@@ -254,7 +270,7 @@ class PocketDevViewModel(
                 if (failure == null && exitCode == 0 && path != null && path.startsWith("/")) {
                     val project = ProjectConfig(
                         name = repo.substringAfter('/'), remotePath = path,
-                        githubRepository = repo, testCommand = "(cd android && ./gradlew test)",
+                        githubRepository = repo, repositoryProvider = provider, forgejoInstance = instance, testCommand = "(cd android && ./gradlew test)",
                         buildCommand = "(cd android && ./gradlew assembleDebug)",
                     )
                     val collection = projectRepository.upsert(project, makeActive = true)
@@ -272,7 +288,7 @@ class PocketDevViewModel(
                     val message = when {
                         output.contains("POCKETDEV_IMPORT_CONFLICT") -> "The Projects folder already contains a different checkout. Use Advanced to select another location."
                         failure != null -> failure!!
-                        exitCode == 23 -> "Git clone failed. Check GitHub SSH access and unlock your Git key."
+                        exitCode == 23 -> if (hosting.usesSsh(provider)) "Git clone failed. Check ${provider.label} SSH access (including the host key) and unlock your Git key." else "Git clone failed. Check the development server’s Git authentication and certificate trust."
                         else -> errorOutput.trim().take(250).ifBlank { "Could not import repository (exit $exitCode)." }
                     }
                     updateState { it.copy(quickImportBusy = false, quickImportError = message) }
@@ -283,11 +299,12 @@ class PocketDevViewModel(
         }
     }
 
-    fun openNewProjectEditor() = updateState {
+    fun openNewProjectEditor(provider: RepositoryProvider = _state.value.hosting.newProjectProvider) = updateState {
         it.copy(
             projectEditorOpen = true,
             projectEditorId = null,
-            projectEditor = ProjectEditorState(),
+            projectEditor = ProjectEditorState(repositoryProvider = provider,
+                forgejoInstance = if (provider == RepositoryProvider.FORGEJO && it.hosting.forgejoConfigured) it.hosting.forgejoBase() else ""),
         )
     }
 
@@ -339,7 +356,13 @@ class PocketDevViewModel(
             return
         }
         val project = runCatching {
-            editor.toProject(state.projectEditorId.orEmpty(), state.actionProfiles, previous?.commandFavorites.orEmpty())
+            editor.toProject(state.projectEditorId.orEmpty(), state.actionProfiles, previous?.commandFavorites.orEmpty()).also {
+                if (it.repositoryProvider == RepositoryProvider.FORGEJO) {
+                    require(state.hosting.forgejoConfigured && it.forgejoInstance == state.hosting.forgejoBase()) {
+                        "Configure Forgejo and select it again in project settings."
+                    }
+                }
+            }
         }.getOrElse { error ->
             updateState { it.copy(projectEditor = editor.copy(error = error.message)) }
             return
@@ -737,14 +760,14 @@ class PocketDevViewModel(
             dismissProjectCreate()
             return
         }
-        if (project.githubRepository.isNotBlank() && _state.value.gitKeyStatus != GitKeyStatus.READY) {
+        if (project.githubRepository.isNotBlank() && _state.value.hosting.usesSsh(project.repositoryProvider) && _state.value.gitKeyStatus != GitKeyStatus.READY) {
             updateState { it.copy(gitKeyUnlockOpen = true, gitKeyMessage = null) }
             return
         }
         val profile = _state.value.profile ?: return
         val secret = repository.loadSecret()
         if (secret.isNullOrBlank()) return
-        val command = runCatching { ProjectProvisioning.createCommand(project) }.getOrElse { error ->
+        val command = runCatching { ProjectProvisioning.createCommand(project, _state.value.hosting) }.getOrElse { error ->
             updateSession(request.tabId) { session ->
                 session.copy(command = session.command.copy(connectionError = error.message ?: "Project could not be created."))
             }
@@ -859,6 +882,12 @@ class PocketDevViewModel(
         }
         val session = _state.value.sessions[tabId] ?: return
         if (session.command.running) return
+        val hosting = _state.value.hosting
+        if (project.repositoryProvider == RepositoryProvider.FORGEJO &&
+            (!hosting.forgejoConfigured || project.forgejoInstance != hosting.forgejoBase())) {
+            updateSession(tabId) { it.copy(command = it.command.copy(connectionError = "Review the central Forgejo configuration and project provider.")) }
+            return
+        }
         val commandText = session.command.command.trim()
         if (commandText.isEmpty()) return
 
@@ -875,7 +904,7 @@ class PocketDevViewModel(
                 executor.execute(
                     profile = profile,
                     secret = secret,
-                    command = GitSshAgent.wrap(ProjectProvisioning.checkCommand(project)),
+                    command = GitSshAgent.wrap(ProjectProvisioning.checkCommand(project, hosting)),
                     commandId = tabId,
                 ).collect { event ->
                     when (event) {
@@ -942,7 +971,7 @@ class PocketDevViewModel(
             executor.execute(
                 profile = profile,
                 secret = secret,
-                command = GitSshAgent.wrap(executedCommand),
+                command = GitSshAgent.wrap(hosting.commandEnvironment(project, executedCommand)),
                 commandId = tabId,
             ).commandOutputUpdates(
                 initial = _state.value.sessions[tabId]?.command ?: return@launch,
@@ -1129,6 +1158,7 @@ class PocketDevViewModel(
         }
         return PocketDevState(
             actionProfiles = actionProfileRepository.load(),
+            hosting = hostingRepository.load(),
             profile = stored?.profile,
             hasStoredSecret = stored?.hasSecret == true,
             projects = projectCollection.projects,

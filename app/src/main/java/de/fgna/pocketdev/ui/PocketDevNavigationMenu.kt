@@ -31,7 +31,7 @@ fun PocketDevNavigationMenu(
             )
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            listOf("Workspace", "Server", "Projects", "Files", "Interactive SSH terminal").forEach { destination ->
+            listOf("Workspace", "Server", "Repository hosting", "Projects", "Files", "Interactive SSH terminal").forEach { destination ->
                 DropdownMenuItem(
                     text = { Text(destination) },
                     enabled = destination != "Interactive SSH terminal" || terminalEnabled,

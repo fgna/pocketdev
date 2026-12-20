@@ -6,6 +6,7 @@ import de.fgna.pocketdev.project.ActionProfileResolver
 import de.fgna.pocketdev.project.ActionProfileTemplates
 import de.fgna.pocketdev.project.ProjectCommandBuilder
 import de.fgna.pocketdev.project.ProjectConfig
+import de.fgna.pocketdev.project.RepositoryProvider
 
 data class ProjectEditorState(
     val name: String = "",
@@ -17,6 +18,8 @@ data class ProjectEditorState(
     val actionProfileId: String = "android-gradle",
     val actions: List<ActionDefinition> = ActionProfileTemplates.android.actions,
     val error: String? = null,
+    val repositoryProvider: RepositoryProvider = RepositoryProvider.GITHUB,
+    val forgejoInstance: String = "",
 ) {
     /** The dialog and save path must validate the same normalized configuration. */
     internal fun toProject(
@@ -33,6 +36,7 @@ data class ProjectEditorState(
             buildCommand = if (android) actions.firstOrNull { it.id == "build" }?.command ?: buildCommand else buildCommand,
             githubRepository = githubRepository.trim(), apkPath = apkPath.trim(),
             actionProfileId = actionProfileId, commandFavorites = commandFavorites,
+            repositoryProvider = repositoryProvider, forgejoInstance = forgejoInstance,
         )
         return ProjectCommandBuilder.withEditedActions(base, actions, profiles)
             .also { ProjectCommandBuilder.validate(it, profiles) }

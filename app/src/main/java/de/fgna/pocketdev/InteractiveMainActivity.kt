@@ -100,7 +100,7 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel) {
     fun navigate(destination: String) {
         when (destination) {
             "Workspace" -> { showFiles = false; showTerminal = false }
-            "Server", "Projects" -> {
+            "Server", "Projects", "Repository hosting" -> {
                 showFiles = false
                 showTerminal = false
                 navigationRequest = destination

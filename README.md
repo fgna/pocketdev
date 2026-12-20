@@ -161,3 +161,22 @@ PocketDev assumes the SSH server is infrastructure you already control. It is no
 ## License
 
 PocketDev is licensed under **GPL-3.0-or-later**. See `LICENSE`.
+
+### Self-hosted Forgejo projects
+
+Open **Repository hosting** from the navigation menu and enter the central Forgejo URL.
+Select GitHub or Forgejo as the default for new projects; individual projects can override
+it. Existing projects keep their provider. For SSH clones, optionally configure the
+Forgejo SSH hostname and port; ensure the development server has the Forgejo host key
+and appropriate Git SSH credentials.
+
+For installations without SSH clone access, select **Clone using HTTP(S) instead of SSH**.
+Git uses the development server's credential configuration. Plain HTTP requires explicitly
+enabling **Allow unencrypted HTTP**; use only on a trusted network. For private HTTPS CAs
+or self-signed certificates, place the verified PEM on the development server and enter
+its absolute path in Repository hosting. PocketDev applies URL-scoped Git TLS settings
+to its Forgejo Git clone and workspace commands; it never disables certificate verification.
+An external browser (including the Forgejo issue form) has independent certificate trust
+settings, and the interactive SSH terminal follows the development server's own Git settings.
+Forgejo diagnostic titles and bodies can be copied from the review dialog into the browser's
+issue form. Changing the central instance URL requires reviewing affected projects before use.

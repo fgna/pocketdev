@@ -5,12 +5,27 @@ object ProjectProvisioning {
     const val MISSING_MARKER = "POCKETDEV_PROJECT_MISSING"
     const val CREATED_MARKER = "POCKETDEV_PROJECT_CREATED"
 
-    fun checkCommand(project: ProjectConfig): String {
+    fun checkCommand(project: ProjectConfig, hosting: RepositoryHosting = RepositoryHosting()): String {
         val path = validatedPath(project)
-        return "if [ -d ${ProjectCommandBuilder.shellQuote(path)} ]; then printf '$EXISTS_MARKER\\n'; else printf '$MISSING_MARKER\\n'; fi"
+        val quoted = ProjectCommandBuilder.shellQuote(path)
+        if (project.repositoryProvider == RepositoryProvider.FORGEJO && project.githubRepository.isNotBlank()) {
+            hosting.repositoryUrl(project)
+            val origins = hosting.origins(project.repositoryProvider, project.githubRepository)
+                .joinToString("|", transform = ProjectCommandBuilder::shellQuote)
+            return """
+                if [ -d $quoted ]; then
+                  origin=${'$'}(git -C $quoted remote get-url origin 2>/dev/null) || exit 21
+                  case "${'$'}origin" in
+                    $origins) printf '$EXISTS_MARKER\n' ;;
+                    *) printf 'Configured Forgejo repository does not match the checkout origin.\n' >&2; exit 20 ;;
+                  esac
+                else printf '$MISSING_MARKER\n'; fi
+            """.trimIndent()
+        }
+        return "if [ -d $quoted ]; then printf '$EXISTS_MARKER\\n'; else printf '$MISSING_MARKER\\n'; fi"
     }
 
-    fun createCommand(project: ProjectConfig): String {
+    fun createCommand(project: ProjectConfig, hosting: RepositoryHosting = RepositoryHosting()): String {
         val path = validatedPath(project)
         val quotedPath = ProjectCommandBuilder.shellQuote(path)
         val parent = path.substringBeforeLast('/', missingDelimiterValue = "/").ifBlank { "/" }
@@ -19,10 +34,10 @@ object ProjectProvisioning {
             "mkdir -p $quotedPath"
         } else {
             require(Regex("^[^/\\s]+/[^/\\s]+$").matches(repo)) {
-                "GitHub repository must use owner/name format."
+                "Repository must use owner/name format."
             }
-            val sshUrl = "git@github.com:$repo.git"
-            "mkdir -p ${ProjectCommandBuilder.shellQuote(parent)} && git clone ${ProjectCommandBuilder.shellQuote(sshUrl)} $quotedPath"
+            if (project.repositoryProvider == RepositoryProvider.FORGEJO) hosting.repositoryUrl(project)
+            "mkdir -p ${ProjectCommandBuilder.shellQuote(parent)} && ${hosting.cloneCommand(project.repositoryProvider, repo, quotedPath)}"
         }
         return "$create && test -d $quotedPath && printf '$CREATED_MARKER %s\\n' $quotedPath"
     }
