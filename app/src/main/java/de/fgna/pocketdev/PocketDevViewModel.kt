@@ -70,6 +70,8 @@ enum class GitKeyStatus {
     ERROR,
 }
 
+internal const val SERVER_SESSION_ID = "ssh-server"
+
 data class PocketDevState(
     val profile: SshProfile? = null,
     val hasStoredSecret: Boolean = false,
@@ -97,15 +99,21 @@ data class PocketDevState(
 ) {
     val activeTabId: String?
         get() = tabSelection.activeTabId
+    val commandSessionId: String?
+        get() = activeTabId ?: SERVER_SESSION_ID.takeIf { profile != null }
+
+    val terminalAvailable: Boolean
+        get() = !command.running && hasStoredSecret && profile?.hostKeySha256?.isNotBlank() == true &&
+            currentWorkingDirectory != null
 
     val command: CommandUiState
-        get() = activeTabId?.let { sessions[it]?.command } ?: CommandUiState(command = "pwd")
+        get() = commandSessionId?.let { sessions[it]?.command } ?: CommandUiState(command = "pwd")
 
     val artifact: ArtifactDownloadState
         get() = activeTabId?.let { sessions[it]?.artifact } ?: ArtifactDownloadState()
 
     val currentWorkingDirectory: String?
-        get() = project?.let { configured -> activeTabId?.let { sessions[it]?.workingDirectory } ?: configured.remotePath }
+        get() = commandSessionId?.let { sessions[it]?.workingDirectory } ?: project?.remotePath
 
     val currentGitBranch: String?
         get() = activeTabId?.let { sessions[it]?.gitBranch }
@@ -605,6 +613,7 @@ class PocketDevViewModel(
     fun closeGitKeyUnlock() = updateState { it.copy(gitKeyUnlockOpen = false) }
 
     fun refreshGitKeyStatus() {
+        if (_state.value.projects.isEmpty()) return
         val profile = _state.value.profile ?: return
         val secret = repository.loadSecret() ?: return
         if (secret.isBlank() || profile.hostKeySha256.isBlank()) return
@@ -813,7 +822,7 @@ class PocketDevViewModel(
     }
 
     fun setCommand(command: String) {
-        val tabId = _state.value.activeTabId ?: return
+        val tabId = _state.value.commandSessionId ?: return
         updateSession(tabId) { it.copy(command = it.command.copy(command = command)) }
     }
 
@@ -843,15 +852,21 @@ class PocketDevViewModel(
         return true
     }
 
-    fun runCommand(tabId: String? = _state.value.activeTabId) {
+    fun runCommand(tabId: String? = _state.value.commandSessionId) {
         val selectedTabId = tabId ?: return
         runCommandFor(selectedTabId)
     }
 
     private fun runCommandFor(tabId: String, skipProjectCheck: Boolean = false) {
         val profile = _state.value.profile ?: return
-        val projectId = _state.value.tabSelection.tabs.firstOrNull { it.id == tabId }?.projectId ?: return
-        val project = _state.value.projects.firstOrNull { it.id == projectId } ?: return
+        val state = _state.value
+        val project = if (tabId == SERVER_SESSION_ID) {
+            if (state.commandSessionId != tabId) return
+            null
+        } else {
+            val projectId = state.tabSelection.tabs.firstOrNull { it.id == tabId }?.projectId ?: return
+            state.projects.firstOrNull { it.id == projectId } ?: return
+        }
         val secret = repository.loadSecret()
         if (secret.isNullOrBlank()) {
             updateSession(tabId) { it.copy(command = it.command.copy(connectionError = "No authentication secret is stored.")) }
@@ -862,7 +877,7 @@ class PocketDevViewModel(
         val commandText = session.command.command.trim()
         if (commandText.isEmpty()) return
 
-        if (!skipProjectCheck) {
+        if (project != null && !skipProjectCheck) {
             updateSession(tabId) {
                 it.copy(command = it.command.copy(running = true, stdout = "", stderr = "", outputTail = "", outputTruncated = false, discardingCodexLine = false, exitCode = null, connectionError = null))
             }
@@ -908,7 +923,7 @@ class PocketDevViewModel(
                     }
                     stdout.contains(ProjectProvisioning.MISSING_MARKER) -> updateState {
                         if (it.tabSelection.tabs.any { tab -> tab.id == tabId }) {
-                            it.copy(pendingProjectCreate = ProjectCreateRequest(projectId = projectId, command = commandText, tabId = tabId))
+                            it.copy(pendingProjectCreate = ProjectCreateRequest(projectId = project.id, command = commandText, tabId = tabId))
                         } else it
                     }
                     stdout.contains(ProjectProvisioning.EXISTS_MARKER) -> runCommandFor(tabId, skipProjectCheck = true)
@@ -923,7 +938,7 @@ class PocketDevViewModel(
         val workingDirectory = session.workingDirectory
             ?.trim()
             ?.takeIf { it.startsWith("/") }
-            ?: project.remotePath
+            ?: project?.remotePath
         val projectCommand = runCatching {
             ProjectCommandBuilder.trackedInDirectory(workingDirectory, commandText, tabId)
         }.getOrElse { error ->
@@ -942,7 +957,7 @@ class PocketDevViewModel(
             executor.execute(
                 profile = profile,
                 secret = secret,
-                command = GitSshAgent.wrap(executedCommand),
+                command = if (project == null) executedCommand else GitSshAgent.wrap(executedCommand),
                 commandId = tabId,
             ).commandOutputUpdates(
                 initial = _state.value.sessions[tabId]?.command ?: return@launch,
@@ -956,12 +971,14 @@ class PocketDevViewModel(
                 updateSession(tabId) { current ->
                     current.copy(
                         command = update.command,
-                        workingDirectory = update.workingDirectory ?: current.workingDirectory ?: project.remotePath,
+                        workingDirectory = update.workingDirectory ?: current.workingDirectory ?: project?.remotePath,
                     )
                 }
             }
-            refreshGitKeyStatus()
-            refreshGitBranch(tabId)
+            if (project != null) {
+                refreshGitKeyStatus()
+                refreshGitBranch(tabId)
+            }
         }
     }
 
@@ -987,7 +1004,7 @@ class PocketDevViewModel(
     private fun updateSession(tabId: String, transform: (ProjectSessionState) -> ProjectSessionState) {
         _state.update { state ->
             // Late callbacks from a closed tab must never recreate its session.
-            if (state.tabSelection.tabs.none { it.id == tabId }) return@update state
+            if (tabId != SERVER_SESSION_ID && state.tabSelection.tabs.none { it.id == tabId }) return@update state
             val current = state.sessions[tabId] ?: ProjectSessionState()
             val updated = transform(current)
             val sessions = state.sessions + (tabId to updated)
@@ -1013,7 +1030,7 @@ class PocketDevViewModel(
             } else {
                 existing
             }
-        }
+        } + current.filterKeys { it == SERVER_SESSION_ID }
     }
 
     private fun displayProject(
@@ -1049,12 +1066,12 @@ class PocketDevViewModel(
         savedStateHandle[prefix + "gitBranch"] = session.gitBranch
     }
 
-    private fun restoreSession(projectId: String, fallbackWorkingDirectory: String): ProjectSessionState {
+    private fun restoreSession(projectId: String, fallbackWorkingDirectory: String?): ProjectSessionState {
         val prefix = "session.$projectId."
         val wasRunning = savedStateHandle.get<Boolean>(prefix + "running") == true
         return ProjectSessionState(
             command = CommandUiState(
-                command = savedStateHandle.get<String>(prefix + "command") ?: "",
+                command = savedStateHandle.get<String>(prefix + "command") ?: if (projectId == SERVER_SESSION_ID) "pwd" else "",
                 running = false,
                 stdout = savedStateHandle.get<String>(prefix + "stdout").orEmpty(),
                 outputTail = savedStateHandle.get<String>(prefix + "outputTail"),
@@ -1126,7 +1143,7 @@ class PocketDevViewModel(
         val sessions = tabs.tabs.associate { tab ->
             val project = projectCollection.projects.first { it.id == tab.projectId }
             tab.id to restoreSession(tab.id, project.remotePath)
-        }
+        } + (SERVER_SESSION_ID to restoreSession(SERVER_SESSION_ID, null))
         return PocketDevState(
             actionProfiles = actionProfileRepository.load(),
             profile = stored?.profile,
