@@ -123,7 +123,7 @@ fun PocketDevApp(
     }
 
     val runWithLanPermission = {
-        val originalTab = state.activeTabId
+        val originalTab = state.commandSessionId
         if (originalTab != null) {
             if (
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -398,7 +398,7 @@ private fun PocketDevHome(
     val headerState = when {
         artifact.error != null || execution.connectionError != null || (execution.exitCode != null && execution.exitCode != 0) -> PocketDevIndicatorState.Warning
         busy -> PocketDevIndicatorState.Neutral
-        profile != null && project != null && profile.hostKeySha256.isNotBlank() && state.hasStoredSecret -> PocketDevIndicatorState.Positive
+        profile != null && profile.hostKeySha256.isNotBlank() && state.hasStoredSecret -> PocketDevIndicatorState.Positive
         else -> PocketDevIndicatorState.Neutral
     }
     val headerLabel = when {
@@ -408,7 +408,8 @@ private fun PocketDevHome(
         execution.exitCode != null && execution.exitCode != 0 -> "Exit ${execution.exitCode}"
         execution.exitCode == 0 -> "Last command passed"
         profile == null -> "SSH setup required"
-        project == null -> "Project setup required"
+        !state.hasStoredSecret -> "SSH credentials required"
+        project == null -> "Server only"
         else -> "Ready"
     }
 
@@ -464,7 +465,7 @@ private fun PocketDevHome(
                                 if (onTerminal != null) {
                                     DropdownMenuItem(
                                         text = { Text("Interactive SSH terminal") },
-                                        enabled = !execution.running && profile != null && project != null && state.hasStoredSecret,
+                                        enabled = state.terminalAvailable,
                                         onClick = { navigationMenuOpen = false; onTerminal() },
                                     )
                                 }
@@ -520,8 +521,14 @@ private fun PocketDevHome(
                         profile == null -> Text("Configure an SSH server to start.", style = MaterialTheme.typography.bodyMedium)
                         project == null -> {
                             PocketDevCompactMeta("Server", "${profile.username}@${profile.host}:${profile.port}")
-                            Text("Add a remote project to enable one-tap actions.", style = MaterialTheme.typography.bodyMedium)
-                            OutlinedButton(onClick = onProjects) { Text("Add first project") }
+                            Text("Git hosting is optional. Add a project later for one-tap actions.", style = MaterialTheme.typography.bodyMedium)
+                            if (state.hasStoredSecret && !state.terminalAvailable && !busy) {
+                                Text("Run pwd below to verify the server and enable the terminal.", style = MaterialTheme.typography.bodySmall)
+                            }
+                            if (onTerminal != null && state.terminalAvailable) {
+                                OutlinedButton(onClick = onTerminal) { Text("Open SSH terminal") }
+                            }
+                            OutlinedButton(onClick = onProjects, enabled = !busy) { Text("Projects") }
                         }
                         else -> {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -696,7 +703,7 @@ private fun PocketDevHome(
                                 },
                             )
                         }
-                        if (execution.exitCode != null && execution.exitCode != 0) TextButton(onClick = onIssueDraft) { Text("Git Issue") }
+                        if (project != null && execution.exitCode != null && execution.exitCode != 0) TextButton(onClick = onIssueDraft) { Text("Git Issue") }
                         TextButton(onClick = { onCopy(visibleOutput) }, enabled = visibleOutput.isNotBlank()) { Text("Copy") }
                     }
                     if (execution.codexAction != null) {
@@ -911,6 +918,7 @@ private fun ProfileDialog(
                 OutlinedTextField(value = state.host, onValueChange = { value -> onChange { it.copy(host = value) } }, label = { Text("Host") }, singleLine = true)
                 OutlinedTextField(value = state.port, onValueChange = { value -> onChange { it.copy(port = value.filter(Char::isDigit)) } }, label = { Text("Port") }, singleLine = true)
                 OutlinedTextField(value = state.username, onValueChange = { value -> onChange { it.copy(username = value) } }, label = { Text("Username") }, singleLine = true)
+                Text("Save to use SSH on its own. You can add a repository later in Projects.", style = MaterialTheme.typography.bodySmall)
                 Text("The first connection asks you to confirm the server fingerprint.", style = MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { onChange { it.copy(authMode = AuthMode.PASSWORD) } }, enabled = state.authMode != AuthMode.PASSWORD) { Text("Password") }
