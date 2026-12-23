@@ -6,6 +6,8 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ActivityScenario
+import de.fgna.pocketdev.ssh.SshProfile
+import de.fgna.pocketdev.ssh.AuthMode
 import de.fgna.pocketdev.data.ProjectConfigRepository
 import de.fgna.pocketdev.data.SshProfileRepository
 import de.fgna.pocketdev.project.ForgejoConfig
@@ -111,6 +113,23 @@ class WorkspaceFlowTest {
         assertTrue(problem { it.copy(host = "server") }.contains("username"))
         assertTrue(problem { it.copy(username = "me", port = "70000") }.contains("port"))
         assertTrue(problem { it.copy(port = "22") }.contains("password"))
+    }
+
+    @Test fun storedPasswordIsNotSentToAnotherServer() {
+        fun edit(mode: AuthMode, change: (ProfileEditorState) -> ProfileEditorState): Pair<Boolean, String?> {
+            SshProfileRepository(app).save(SshProfile("127.0.0.1", 1, "me", "SHA256:x", mode), "stored")
+            val vm = PocketDevViewModel(app, SavedStateHandle())
+            vm.openSetup()
+            vm.updateEditor(change)
+            return vm.saveEditor() to vm.state.value.editor.error
+        }
+        assertEquals(false to "Enter the password.", edit(AuthMode.PASSWORD) { it.copy(host = "127.0.0.2") })
+        assertEquals(false to "Enter the password.", edit(AuthMode.PASSWORD) { it.copy(port = "2") })
+        assertEquals("127.0.0.1", SshProfileRepository(app).load()!!.profile.host)
+        assertTrue(edit(AuthMode.PASSWORD) { it.copy(username = "other") }.first)
+        assertTrue(edit(AuthMode.PASSWORD) { it.copy(host = "127.0.0.2", secret = "new") }.first)
+        // A private key only signs; it never leaves the device.
+        assertTrue(edit(AuthMode.PRIVATE_KEY) { it.copy(host = "127.0.0.2") }.first)
     }
 
     @Test fun forgejoTokenStaysWithItsInstance() {

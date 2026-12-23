@@ -10,9 +10,8 @@
         android:usesPermissionFlags="neverForLocation" />
 
     <application
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
-        android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="PocketDev"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -41,15 +40,5 @@
         <receiver
             android:name=".artifact.ApkInstallResultReceiver"
             android:exported="false" />
-
-        <provider
-            android:name="androidx.core.content.FileProvider"
-            android:authorities="${applicationId}.files"
-            android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data
-                android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/pocketdev_file_paths" />
-        </provider>
     </application>
 </manifest>

@@ -53,7 +53,7 @@ The release workflow expects these repository secrets:
 
 ## Release behavior
 
-When a GitHub Release for a `v*` tag is published, or when the workflow is dispatched with an existing release `tag` (required for releases created by workflows using `GITHUB_TOKEN`, such as `publish-1.2.0.yml`), `.github/workflows/publish-signed-release.yml`:
+When a GitHub Release for a `v*` tag is published, or when the workflow is dispatched with an existing release `tag` (required for releases created by workflows using `GITHUB_TOKEN`), `.github/workflows/publish-signed-release.yml`:
 
 1. checks out that exact release tag;
 2. runs the unit tests and builds the unsigned release APK;
@@ -61,6 +61,9 @@ When a GitHub Release for a `v*` tag is published, or when the workflow is dispa
 4. signs it with Android SDK `apksigner`, keeping every byte outside the signature unchanged;
 5. verifies the APK and prints the signing certificate SHA-256 fingerprint;
 6. uploads `PocketDev-<version>.apk` to the existing GitHub Release.
+
+Building (steps 1–2) and signing (steps 3–6) are separate jobs. Only the signing job can read the secrets, and it runs
+no code from the repository or its dependencies. Keep it that way when changing the workflow.
 
 The workflow intentionally does not overwrite an existing release asset. A duplicate asset therefore fails rather than silently replacing a binary that F-Droid may already have verified.
 

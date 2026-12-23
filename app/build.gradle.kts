@@ -34,6 +34,11 @@ android {
         compose = true
     }
 
+    packaging {
+        // Every Bouncy Castle archive carries the same license file.
+        resources.excludes += "META-INF/LICENSE.md"
+    }
+
     testOptions {
         unitTests.isIncludeAndroidResources = true
     }
@@ -58,6 +63,10 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("com.hierynomus:sshj:0.40.0")
+    constraints {
+        // SSHJ still asks for 1.80, which has known vulnerabilities.
+        for (module in listOf("bcprov", "bcpkix", "bcutil")) implementation("org.bouncycastle:$module-jdk18on:1.87")
+    }
     implementation("com.google.code.gson:gson:2.13.2")
 
     debugImplementation("androidx.compose.ui:ui-tooling")

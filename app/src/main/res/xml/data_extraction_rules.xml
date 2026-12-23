@@ -1,8 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Secrets are encrypted with a key that never leaves the device, so copies elsewhere are useless. -->
+<!-- Nothing goes to a cloud backup: server details and saved commands may be sensitive. A direct transfer to a
+     new phone keeps them, except for secrets, whose encryption key never leaves the device. -->
 <data-extraction-rules>
     <cloud-backup>
-        <exclude domain="sharedpref" path="pocketdev-secrets.xml" />
+        <exclude domain="root" />
+        <exclude domain="file" />
+        <exclude domain="database" />
+        <exclude domain="sharedpref" />
+        <exclude domain="external" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="pocketdev-secrets.xml" />
