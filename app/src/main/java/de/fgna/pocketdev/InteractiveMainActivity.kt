@@ -88,7 +88,7 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val command = state.command
-    val activeTabId = state.activeTabId.orEmpty()
+    val activeTabId = state.commandSessionId.orEmpty()
     var inputTarget by remember(activeTabId) { mutableStateOf<CommandInputHandle?>(null) }
     var promptedText by remember(activeTabId) { mutableStateOf<String?>(null) }
     val anyCommandRunning = state.sessions.values.any { it.command.running }
@@ -106,7 +106,7 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel) {
                 navigationRequest = destination
             }
             "Files" -> { showTerminal = false; showFiles = true }
-            "Interactive SSH terminal" -> if (!command.running && state.profile != null && state.project != null && state.hasStoredSecret) {
+            "Interactive SSH terminal" -> if (state.terminalAvailable) {
                 showFiles = false
                 showTerminal = true
             }
@@ -139,20 +139,20 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel) {
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        if (showTerminal && state.profile != null && state.project != null) {
+        if (showTerminal && state.terminalAvailable) {
             // Key the PTY to this exact tab. Project identity alone is not sufficient.
             key(activeTabId) {
                 PtyTerminalScreen(
                     tabId = activeTabId,
                     profile = state.profile!!,
-                    projectPath = state.currentWorkingDirectory ?: state.project!!.remotePath,
+                    projectPath = requireNotNull(state.currentWorkingDirectory),
                     onNavigate = ::navigate,
                 )
             }
         } else if (showFiles) {
             FileTransferScreen(
                 onNavigate = ::navigate,
-                terminalEnabled = !command.running && state.profile != null && state.project != null && state.hasStoredSecret,
+                terminalEnabled = state.terminalAvailable,
             )
         } else {
             PocketDevApp(

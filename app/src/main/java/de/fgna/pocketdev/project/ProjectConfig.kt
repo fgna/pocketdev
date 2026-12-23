@@ -103,16 +103,18 @@ object ProjectCommandBuilder {
         return "cd ${shellQuote(path)} && $trimmedCommand"
     }
 
-    fun trackedInDirectory(directory: String, command: String, token: String): String {
-        val path = directory.trim()
-        require(path.startsWith("/")) { "Working directory must be absolute." }
+    // A server-only session starts in the SSH user's home until it reports a cwd.
+    fun trackedInDirectory(directory: String?, command: String, token: String): String {
+        val path = directory?.trim()
+        require(path == null || path.startsWith("/")) { "Working directory must be absolute." }
+        val changeDirectory = if (path == null) "cd" else "cd ${shellQuote(path)}"
         val trimmedCommand = command.trim()
         require(trimmedCommand.isNotBlank()) { "Project command is blank." }
         require(token.matches(Regex("^[A-Za-z0-9._-]+$"))) { "Working-directory token is invalid." }
         val marker = "$CWD_MARKER_PREFIX$token:"
         return """
-            cd ${shellQuote(path)} && {
-              trap 'rc=${'$'}?; printf "\\n$marker%s\\n" "${'$'}PWD"; exit "${'$'}rc"' EXIT
+            $changeDirectory && {
+              trap 'rc=${'$'}?; printf "\n$marker%s\n" "${'$'}PWD"; exit "${'$'}rc"' EXIT
               $trimmedCommand
             }
         """.trimIndent()

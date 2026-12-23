@@ -36,9 +36,10 @@ You need an Android device running Android 8.0 (API 26) or newer and an existing
 
 1. Install PocketDev using an available APK from the [releases page](https://github.com/fgna/pocketdev/releases), or build it using the instructions below.
 2. Configure the SSH profile with your server address, username and authentication details. Verify the server host-key fingerprint against a trusted source before accepting it.
-3. Add a project in Projects. Enter its remote directory manually or import a GitHub repository by identifier or URL. Repository cloning requires appropriate Git access on the server.
-4. Choose an action profile and adjust the project commands to match your build environment. Use the command field or saved favorites for other tasks.
-5. For Android projects, build the APK on the server and use **Get APK**. If multiple artifacts are discovered, select the intended file; PocketDev remembers the selection for the project and verifies its SHA-256 before installation.
+3. For SSH only, run the prefilled `pwd` command. Once the server is trusted and the working directory is known, choose **Open SSH terminal** or keep using the command field. No Git account or project is required.
+4. Optionally add a project in Projects. Enter its remote directory manually or import a GitHub repository by identifier or URL. Repository cloning requires appropriate Git access on the server.
+5. Choose an action profile and adjust the project commands to match your build environment. Use the command field or saved favorites for other tasks.
+6. For Android projects, build the APK on the server and use **Get APK**. If multiple artifacts are discovered, select the intended file; PocketDev remembers the selection for the project and verifies its SHA-256 before installation.
 
 For interactive CLI tools, use the SSH terminal. The command runner opens an Input dialog for recognized prompts, but arbitrary or silent stdin waits may not be detected. Use the terminal for those cases.
 

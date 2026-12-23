@@ -6,6 +6,7 @@ import de.fgna.pocketdev.project.ProjectCommandBuilder
 import de.fgna.pocketdev.project.WorkspaceTab
 import de.fgna.pocketdev.project.WorkspaceTabSelection
 import de.fgna.pocketdev.ssh.CommandUiState
+import de.fgna.pocketdev.ssh.SshProfile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -75,5 +76,40 @@ class PocketDevTabStateTest {
         )
         assertEquals("first output", state.command.stdout)
         assertEquals("tab-first", state.activeTabId)
+    }
+
+    @Test fun serverSessionWorksWithoutProjectAndRequiresTrustForTerminal() {
+        val profile = SshProfile(host = "dev", username = "user")
+        val session = ProjectSessionState(
+            command = CommandUiState(command = "ls"),
+            workingDirectory = "/home/user",
+        )
+        val state = PocketDevState(
+            profile = profile, hasStoredSecret = true,
+            sessions = sessions + (SERVER_SESSION_ID to session),
+        )
+        assertEquals(SERVER_SESSION_ID, state.commandSessionId)
+        assertEquals("ls", state.command.command)
+        assertEquals("/home/user", state.currentWorkingDirectory)
+        assertFalse(state.terminalAvailable)
+        val trusted = state.copy(profile = profile.copy(hostKeySha256 = "pinned"))
+        assertTrue(trusted.terminalAvailable)
+        assertFalse(trusted.copy(hasStoredSecret = false).terminalAvailable)
+        assertFalse(trusted.copy(sessions = emptyMap()).terminalAvailable)
+        val selected = trusted.copy(project = project, tabSelection = WorkspaceTabSelection(tabs, "tab-first"))
+        assertEquals("tab-first", selected.commandSessionId)
+        assertEquals("first output", selected.command.stdout)
+        assertFalse(selected.terminalAvailable)
+    }
+
+    @Test fun firstServerCommandStartsAtHomeAndTracksDirectoryAndExitCode() {
+        val script = ProjectCommandBuilder.trackedInDirectory(null, "pwd; cd /; false", SERVER_SESSION_ID)
+        val process = ProcessBuilder("sh", "-c", script).apply {
+            environment()["HOME"] = "/tmp"
+        }.start()
+        val output = process.inputStream.bufferedReader().use { it.readText() }
+        assertEquals(1, process.waitFor())
+        assertEquals("/tmp", ProjectCommandBuilder.stripWorkingDirectoryMarker(output, SERVER_SESSION_ID))
+        assertEquals("/", ProjectCommandBuilder.extractWorkingDirectory(output, SERVER_SESSION_ID))
     }
 }
