@@ -38,10 +38,13 @@ The screenshots show the real screens with sample data. Replace them when the in
 
 An earlier merge request, [fdroiddata !47713](https://gitlab.com/fdroid/fdroiddata/-/merge_requests/47713), was closed for inactivity and can be reopened.
 
-1. Complete the one-time signing setup in [release-signing.md](release-signing.md), then follow the checklist in `RELEASING.md` for 1.3.0.
-2. Confirm that `v1.3.0` points to a commit containing versionName 1.3.0 and versionCode 6, and that the signed APK is attached to the GitHub release.
-3. Add `Binaries` and `AllowedAPKSigningKeys` as described in [release-signing.md](release-signing.md). F-Droid then publishes the developer-signed APK, so users can switch between both sources without reinstalling. **This cannot be changed after the first F-Droid release.**
-4. Run `fdroid lint` and `fdroid build` locally if the packaging toolchain is available.
-5. Update the merge request with the YAML.
+1. Complete the one-time signing setup in [release-signing.md](release-signing.md), including a backup of the key. Do this before creating the GitHub release, because the release starts the signing workflow.
+2. Follow the checklist in `RELEASING.md` for 1.3.0. Confirm that `v1.3.0` points to a commit containing versionName 1.3.0 and versionCode 6, and that `PocketDev-1.3.0.apk` is attached to the GitHub release.
+3. Compare the published APK with a local build as described under "Reproducibility check" in [release-signing.md](release-signing.md).
+4. Complete the YAML for fdroiddata:
+   - Replace `commit: v1.3.0` with the full commit hash, printed by `git rev-parse 'v1.3.0^{commit}'`.
+   - Add `Binaries` and `AllowedAPKSigningKeys` as described in [release-signing.md](release-signing.md). F-Droid then publishes the developer-signed APK, so users can switch between both sources without reinstalling. **This cannot be changed after the first F-Droid release.**
+5. Run `fdroid rewritemeta`, `fdroid lint` and `fdroid build` for `de.fgna.pocketdev` in a checkout of fdroiddata if the packaging toolchain is available. The merge request pipeline runs them too.
+6. Update the YAML on the branch of the merge request, reopen it, and answer the reviewer: reproducible builds are set up, and the signing key is backed up. Tick "Enable Reproducible Builds" and replace the version named in the description.
 
 If F-Droid flags a transitive dependency, inspect the dependency tree with `./gradlew :app:dependencies` and document or remove the dependency before submission.
