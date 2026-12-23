@@ -4,6 +4,9 @@ import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.clickable
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
@@ -245,6 +248,10 @@ fun PocketDevApp(
                 saved = state.repositories,
                 hasToken = state.hasForgejoToken,
                 dismiss = { settingsOpen = false },
+                sshStatus = state.sshStatus,
+                forgejoStatus = state.forgejoStatus,
+                testSsh = { withLanPermission { vm.testSsh() } },
+                testForgejo = { withLanPermission { vm.testForgejo() } },
                 openSetup = {
                     settingsOpen = false
                     vm.openSetup()
@@ -431,7 +438,8 @@ private fun PocketDevHome(
 
     val headerState = when {
         artifact.error != null || execution.connectionError != null || (execution.exitCode != null && execution.exitCode != 0) -> PocketDevIndicatorState.Warning
-        busy -> PocketDevIndicatorState.Neutral
+        state.sshStatus.state == CheckState.FAILED -> PocketDevIndicatorState.Warning
+        busy || state.sshStatus.state == CheckState.CHECKING -> PocketDevIndicatorState.Neutral
         profile != null && profile.hostKeySha256.isNotBlank() && state.hasStoredSecret -> PocketDevIndicatorState.Positive
         else -> PocketDevIndicatorState.Neutral
     }
@@ -440,12 +448,16 @@ private fun PocketDevHome(
         execution.running -> "Running command"
         execution.connectionError != null -> "Connection error"
         execution.exitCode != null && execution.exitCode != 0 -> "Exit ${execution.exitCode}"
+        state.sshStatus.state == CheckState.FAILED -> "SSH not connected"
+        state.sshStatus.state == CheckState.CHECKING -> "Checking SSH"
         execution.exitCode == 0 -> "Last command passed"
         profile == null -> "SSH setup required"
         !state.hasStoredSecret -> "SSH credentials required"
         project == null -> "Server only"
         else -> "Ready"
     }
+
+    val tabTitle = WorkspaceTabs.labels(state.tabSelection.tabs, state.projects).firstOrNull { it.tabId == state.activeTabId }?.title ?: "PocketDev"
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -457,7 +469,7 @@ private fun PocketDevHome(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(WorkspaceTabs.labels(state.tabSelection.tabs, state.projects).firstOrNull { it.tabId == state.activeTabId }?.title ?: "PocketDev", style = MaterialTheme.typography.titleLarge)
+                            Text(tabTitle, style = MaterialTheme.typography.titleLarge)
                             PocketDevContextStrip(headerLabel, state = headerState)
                         }
                         Spacer(modifier = Modifier.weight(1f))
@@ -536,26 +548,9 @@ private fun PocketDevHome(
             val visibleOutput = remember(execution.outputTail, execution.stdout, execution.stderr, execution.outputTruncated) {
                 execution.combinedOutput
             }
-            ConnectionStatusCard(state, onTestSsh, onConfigure, onTestForgejo, onSettings)
+            ConnectionAttentionCard(state, onTestSsh, onConfigure, onTestForgejo, onSettings)
             PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        PocketDevSectionLabel("Workspace", modifier = Modifier.weight(1f))
-                        if (state.projects.size > 1) Text("${state.projects.size} projects", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        state.activeTabId?.let { activeTabId ->
-                            TextButton(onClick = {
-                                tabName = state.tabSelection.activeTab?.customTitle.orEmpty()
-                                renamingTabId = activeTabId
-                            }) { Text("Rename", style = MaterialTheme.typography.labelSmall) }
-
-                            val tabBusy = state.sessions[activeTabId]?.let { it.command.running || it.artifact.downloading } == true
-                            TextButton(
-                                onClick = { onCloseTab(activeTabId) },
-                                enabled = !tabBusy && state.pendingProjectCreate?.tabId != activeTabId &&
-                                    state.pendingHostKeyProjectId != activeTabId,
-                            ) { Text("Close tab", style = MaterialTheme.typography.labelSmall) }
-                        }
-                    }
                     when {
                         profile == null -> Text("Configure an SSH server to start.", style = MaterialTheme.typography.bodyMedium)
                         project == null -> {
@@ -570,28 +565,51 @@ private fun PocketDevHome(
                             OutlinedButton(onClick = onProjects, enabled = !busy) { Text("Projects") }
                         }
                         else -> {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth()) {
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                    Text(project.name, style = MaterialTheme.typography.titleMedium)
-                                    Text(project.remotePath, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    // The tab title above already names the project unless the tab was renamed.
+                                    if (!tabTitle.startsWith(project.name)) Text(project.name, style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        listOfNotNull("${profile.username}@${profile.host}", state.currentGitBranch?.let { "branch $it" }).joinToString(" · "),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                     if (project.provider == GitProvider.Forgejo && state.repositories.forgejo == null) {
                                         Text(RepositorySettings.MISSING, color = MaterialTheme.colorScheme.error)
                                     } else if (project.githubRepository.isNotBlank()) {
                                         val context = LocalContext.current
                                         val scope = rememberCoroutineScope()
                                         val url = runCatching { state.repositories.endpoint(project.provider).web(project.githubRepository) }
-                                        TextButton(enabled = url.isSuccess, onClick = {
-                                            scope.launch { openRepository(context, state.repositories, project) }
-                                        }) { Text(url.getOrNull() ?: "Check repository in Projects") }
-                                    }
-                                    state.currentGitBranch?.let { branch ->
-                                        Text("branch · $branch", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(
+                                            if (url.isSuccess) "${project.provider} · ${project.githubRepository}" else "Check repository in Projects",
+                                            modifier = Modifier.clickable(enabled = url.isSuccess, role = Role.Button, onClickLabel = "Open in browser") {
+                                                scope.launch { openRepository(context, state.repositories, project) }
+                                            }.padding(vertical = 8.dp),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = if (url.isSuccess) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                                        )
                                     }
                                 }
-                                Text("${profile.username}@${profile.host}", style = MaterialTheme.typography.bodySmall)
+                                state.activeTabId?.let { activeTabId ->
+                                    val tabBusy = state.sessions[activeTabId]?.let { it.command.running || it.artifact.downloading } == true
+                                    TabMenu(
+                                        canClose = !tabBusy && state.pendingProjectCreate?.tabId != activeTabId &&
+                                            state.pendingHostKeyProjectId != activeTabId,
+                                        onRename = {
+                                            tabName = state.tabSelection.activeTab?.customTitle.orEmpty()
+                                            renamingTabId = activeTabId
+                                        },
+                                        onClose = { onCloseTab(activeTabId) },
+                                    )
+                                }
                             }
 
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            // A ready key needs no attention.
+                            if (state.gitKeyStatus != GitKeyStatus.READY) Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
                                 Text(
                                     when (state.gitKeyStatus) {
                                         GitKeyStatus.UNKNOWN -> "Git key · unknown"
@@ -619,7 +637,6 @@ private fun PocketDevHome(
                             }
                             val actions = actionsResult.getOrDefault(emptyList())
                             val actionProfile = state.actionProfiles.firstOrNull { it.id == project.actionProfileId }
-                            Text(actionProfile?.name ?: "Unavailable action profile", style = MaterialTheme.typography.labelMedium)
                             actionsResult.exceptionOrNull()?.let {
                                 Text("Select an available profile in Projects → Edit.", color = MaterialTheme.colorScheme.error)
                             }
@@ -656,7 +673,9 @@ private fun PocketDevHome(
                             if (actionProfile?.supportsApk == true) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 OutlinedButton(modifier = Modifier.weight(1f), onClick = onDownloadArtifact, enabled = profile.hostKeySha256.isNotBlank() && state.hasStoredSecret && !busy) { Text(if (artifact.downloading) "Downloading…" else "Get APK") }
-                                OutlinedButton(modifier = Modifier.weight(1f), onClick = { artifact.localPath?.let(onOpenArtifact) }, enabled = artifact.localPath != null && !artifact.downloading) { Text("Open APK") }
+                                artifact.localPath?.let { localPath ->
+                                    OutlinedButton(modifier = Modifier.weight(1f), onClick = { onOpenArtifact(localPath) }, enabled = !artifact.downloading) { Text("Open APK") }
+                                }
                             }
                             }
 
@@ -683,30 +702,29 @@ private fun PocketDevHome(
 
             PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        PocketDevSectionLabel("Command", modifier = Modifier.weight(1f))
-                        TextButton(onClick = onParentDirectory, enabled = project != null && profile != null && state.hasStoredSecret && !busy) { Text("cd ..") }
-                        TextButton(
-                            onClick = onProjectHome,
-                            enabled = project != null && profile != null && state.hasStoredSecret && !busy,
-                        ) { Text("cd Project home") }
-                        TextButton(onClick = { onCommandChange("") }, enabled = !busy && execution.command.isNotEmpty()) { Text("Clear") }
-                    }
                     state.currentWorkingDirectory?.let { workingDirectory ->
                         Text(
-                            "cwd · $workingDirectory",
+                            workingDirectory,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     if (project != null) {
-                        CommandFavorites(
-                            project = project,
-                            command = execution.command,
-                            canLoad = !busy,
-                            onFavoriteChange = onCommandFavoriteChange,
-                            onLoad = onLoadCommandFavorite,
-                        )
+                        FlowRow(modifier = Modifier.fillMaxWidth(), itemVerticalAlignment = Alignment.CenterVertically) {
+                            CommandFavorites(
+                                project = project,
+                                command = execution.command,
+                                canLoad = !busy,
+                                onFavoriteChange = onCommandFavoriteChange,
+                                onLoad = onLoadCommandFavorite,
+                            )
+                            val canChangeDirectory = profile != null && state.hasStoredSecret && !busy
+                            TextButton(onClick = onParentDirectory, enabled = canChangeDirectory) { Text("cd ..") }
+                            val home = state.projects.firstOrNull { it.id == project.id }?.remotePath ?: project.remotePath
+                            if (state.currentWorkingDirectory != home) {
+                                TextButton(onClick = onProjectHome, enabled = canChangeDirectory) { Text("Project home") }
+                            }
+                        }
                         execution.favoriteError?.let { message ->
                             Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                         }
@@ -715,15 +733,20 @@ private fun PocketDevHome(
                         value = execution.command,
                         onValueChange = onCommandChange,
                         modifier = Modifier.fillMaxWidth(),
-                        minLines = 5,
-                        maxLines = 5,
+                        placeholder = { Text("Command") },
+                        // Grows with the text instead of reserving empty space.
+                        minLines = 2,
+                        maxLines = 6,
                         enabled = !busy,
                         textStyle = MaterialTheme.typography.bodyMedium,
                         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
                     )
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Button(modifier = Modifier.weight(1f), onClick = onRun, enabled = profile != null && state.hasStoredSecret && execution.command.isNotBlank() && !busy) { Text(if (execution.running) "Running…" else "Run") }
-                        OutlinedButton(onClick = { onCopy(execution.command) }, enabled = execution.command.isNotBlank()) { Text("Copy") }
+                        if (execution.command.isNotEmpty()) {
+                            OutlinedButton(onClick = { onCopy(execution.command) }) { Text("Copy") }
+                            OutlinedButton(onClick = { onCommandChange("") }, enabled = !busy) { Text("Clear") }
+                        }
                     }
                 }
             }
@@ -857,6 +880,20 @@ private fun GitKeyUnlockDialog(
 }
 
 @Composable
+private fun TabMenu(canClose: Boolean, onRename: () -> Unit, onClose: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) {
+            Icon(painterResource(R.drawable.ic_more), contentDescription = "Tab options", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(text = { Text("Rename tab") }, onClick = { open = false; onRename() })
+            DropdownMenuItem(text = { Text("Close tab") }, enabled = canClose, onClick = { open = false; onClose() })
+        }
+    }
+}
+
+@Composable
 private fun BottomProjectTabs(
     projects: List<ProjectConfig>,
     tabs: WorkspaceTabSelection,
@@ -869,7 +906,6 @@ private fun BottomProjectTabs(
     Surface(modifier = Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surface, tonalElevation = 3.dp, shadowElevation = 6.dp) {
         Column {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Text("Tabs · ${tabs.tabs.size}", modifier = Modifier.padding(start = 12.dp, top = 5.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 8.dp, vertical = 5.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),

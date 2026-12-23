@@ -211,31 +211,42 @@ internal fun VpnSettingsButton() {
     TextButton(onClick = { openVpnSettings(context) }) { Text("VPN settings") }
 }
 
+/** Takes space only while a connection needs attention. Settings always shows both connections. */
 @Composable
-internal fun ConnectionStatusCard(
+internal fun ConnectionAttentionCard(
     state: PocketDevState,
     onTestSsh: () -> Unit,
     onConfigureSsh: () -> Unit,
     onTestForgejo: () -> Unit,
     onSettings: () -> Unit,
 ) {
+    val ssh = needsAttention(state.sshStatus)
+    // Forgejo matters here only to the project that uses it.
+    val forgejo = state.project?.provider == GitProvider.Forgejo && needsAttention(state.forgejoStatus) && state.hasForgejoToken
+    if (!ssh && !forgejo) return
     PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
-            ServiceStatusRow("SSH", state.sshStatus) {
-                when (state.sshStatus.state) {
-                    CheckState.NOT_CONFIGURED -> TextButton(onClick = onConfigureSsh) { Text("Set up") }
-                    CheckState.CHECKING -> Unit
-                    else -> TextButton(onClick = onTestSsh) { Text("Check") }
-                }
+            if (ssh) ServiceStatusRow("SSH", state.sshStatus) {
+                if (state.sshStatus.state == CheckState.NOT_CONFIGURED) TextButton(onClick = onConfigureSsh) { Text("Set up") }
+                else CheckButton(state.sshStatus, onTestSsh)
             }
-            ServiceStatusRow("Forgejo", state.forgejoStatus) {
-                when {
-                    !state.hasForgejoToken -> TextButton(onClick = onSettings) {
-                        Text(if (state.repositories.forgejo == null) "Set up" else "Add token")
-                    }
-                    state.forgejoStatus.state != CheckState.CHECKING -> TextButton(onClick = onTestForgejo) { Text("Check") }
-                }
+            if (forgejo) ServiceStatusRow("Forgejo", state.forgejoStatus) {
+                if (state.forgejoStatus.state == CheckState.FAILED) TextButton(onClick = onSettings) { Text("Settings") }
+                CheckButton(state.forgejoStatus, onTestForgejo)
             }
         }
     }
+}
+
+/** A repeated check keeps the row it was started from, while the routine check at launch does not show one. */
+@Composable
+private fun needsAttention(status: ServiceStatus): Boolean {
+    var last by remember { mutableStateOf(false) }
+    if (status.state != CheckState.CHECKING) last = status.state != CheckState.OK
+    return last
+}
+
+@Composable
+internal fun CheckButton(status: ServiceStatus, onCheck: () -> Unit) {
+    if (status.state != CheckState.CHECKING) TextButton(onClick = onCheck) { Text("Check") }
 }

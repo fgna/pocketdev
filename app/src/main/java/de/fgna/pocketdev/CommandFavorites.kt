@@ -1,6 +1,5 @@
 package de.fgna.pocketdev
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -23,6 +22,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import de.fgna.pocketdev.project.ProjectConfig
 
+/** Emits the star and the favorites button into the row of its caller. */
 @Composable
 internal fun CommandFavorites(
     project: ProjectConfig,
@@ -33,19 +33,17 @@ internal fun CommandFavorites(
 ) {
     var open by remember(project.id) { mutableStateOf(false) }
     val saved = command in project.commandFavorites
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        IconToggleButton(
-            checked = saved,
-            onCheckedChange = { onFavoriteChange(project.id, command, it) },
-            enabled = command.isNotBlank(),
-        ) {
-            Icon(
-                painter = painterResource(if (saved) R.drawable.ic_star else R.drawable.ic_star_border),
-                contentDescription = if (saved) "Remove command from favorites" else "Save command to favorites",
-            )
-        }
-        TextButton(onClick = { open = true }) { Text("Favorites (${project.commandFavorites.size})") }
+    IconToggleButton(
+        checked = saved,
+        onCheckedChange = { onFavoriteChange(project.id, command, it) },
+        enabled = command.isNotBlank(),
+    ) {
+        Icon(
+            painter = painterResource(if (saved) R.drawable.ic_star else R.drawable.ic_star_border),
+            contentDescription = if (saved) "Remove command from favorites" else "Save command to favorites",
+        )
     }
+    TextButton(onClick = { open = true }) { Text("Favorites (${project.commandFavorites.size})") }
     if (open) {
         AlertDialog(
             onDismissRequest = { open = false },
