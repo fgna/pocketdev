@@ -16,7 +16,7 @@ The project deliberately stays a control surface rather than becoming a miniatur
 
 ## Main capabilities
 
-- Guided setup and a status card for the SSH and Forgejo connections.
+- Guided setup and connection status for SSH and Forgejo.
 - Direct SSH connection with pinned host keys and protected credentials.
 - Multiple saved projects, parallel workspace tabs and custom tab names.
 - GitHub and self-hosted Forgejo repository import, reuse of existing remote checkouts and automatic cloning when needed.
@@ -37,10 +37,11 @@ You need an Android device running Android 8.0 (API 26) or newer and an existing
 
 1. Install PocketDev using an available APK from the [releases page](https://github.com/fgna/pocketdev/releases), or build it using the instructions below.
 2. The setup wizard opens on first launch. Enter your server address, username and password or private key (Ed25519, ECDSA or RSA without a passphrase), then tap **Save and test**. Before anything is sent, PocketDev shows the server's SHA-256 host-key fingerprint. Compare it with the output of `ssh-keygen -lf` for the server's `/etc/ssh/ssh_host_*_key.pub` files. The Forgejo step is optional. Every step can be skipped, and **Settings → Open setup wizard** reopens it.
-3. The status card at the top of the workspace shows whether SSH and Forgejo work, when that was last checked and what to do otherwise. For SSH only, choose **Open SSH terminal** or use the command field. No Git account or project is required.
+3. The workspace shows a notice when a connection needs attention and what to do about it. **Settings** always shows the state of SSH and Forgejo and when it was last checked. For SSH only, choose **Open SSH terminal** or use the command field. No Git account or project is required.
 4. Optionally add a project in Projects. Enter its remote directory manually or import a GitHub repository by identifier or URL. Repository cloning requires appropriate Git access on the server.
-5. Choose an action profile and adjust the project commands to match your build environment. Use the command field or saved favorites for other tasks.
-6. For Android projects, build the APK on the server and use **Get APK**. If multiple artifacts are discovered, select the intended file; PocketDev remembers the selection for the project and verifies its SHA-256 before installation.
+5. Away from home, the server may be reachable only through a VPN. See [Reaching your server while away](docs/remote-access.md).
+6. Choose an action profile and adjust the project commands to match your build environment. Use the command field or saved favorites for other tasks.
+7. For Android projects, build the APK on the server and use **Get APK**. If multiple artifacts are discovered, select the intended file; PocketDev remembers the selection for the project and verifies its SHA-256 before installation.
 
 For interactive CLI tools, use the SSH terminal. The command runner opens an Input dialog for recognized prompts, and you can tap **Input** beside **Stop** for silent waits. Manual replies start masked.
 
@@ -168,6 +169,7 @@ PocketDev assumes the SSH server is infrastructure you already control. It is no
 - `docs/git-key-agent.md` — persistent Git SSH-agent behavior.
 - [Action profiles](docs/action-profiles.md) — configure, reuse and customize project buttons.
 - [SSH browser authentication](docs/ssh-browser-auth.md) — tunnel controls and Codex login.
+- [Reaching your server while away](docs/remote-access.md) — WireGuard, Tailscale and the server address.
 - [Command input](docs/command-input.md) — replies to running commands.
 - [Codex CLI from PocketDev](docs/codex-remote-tmux.md) — tmux-backed remote agent runs that survive mobile SSH disconnects.
 - `docs/user-testing-apk-installer.md` — APK installer test notes.

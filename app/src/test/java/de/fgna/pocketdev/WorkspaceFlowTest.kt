@@ -6,6 +6,19 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ActivityScenario
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.provider.Settings
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import org.robolectric.shadows.ShadowNetworkCapabilities
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import de.fgna.pocketdev.project.GitProvider
+import de.fgna.pocketdev.ssh.SshFailureKind
 import de.fgna.pocketdev.ssh.SshProfile
 import de.fgna.pocketdev.ssh.AuthMode
 import de.fgna.pocketdev.data.ProjectConfigRepository
@@ -73,8 +86,10 @@ class WorkspaceFlowTest {
             click("Next")
             waitFor("Step 2 of 2")
             click("Skip")
-            waitFor("SSH · Connected")
-            compose.onNodeWithText("Forgejo · Not set up", substring = true).assertExists()
+            // Working connections and an unused Forgejo take no space in the workspace.
+            waitFor("SERVER ONLY")
+            assertTrue(compose.onAllNodesWithText("Forgejo", substring = true).fetchSemanticsNodes().isEmpty())
+            assertTrue(compose.onAllNodesWithText("SSH · Connected", substring = true).fetchSemanticsNodes().isEmpty())
             compose.onNodeWithText("Open SSH terminal").performScrollTo().performClick()
             waitFor("Select text")
             compose.waitUntil(15_000) { compose.onAllNodes(hasText("Enter ↵") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
@@ -113,6 +128,70 @@ class WorkspaceFlowTest {
         assertTrue(problem { it.copy(host = "server") }.contains("username"))
         assertTrue(problem { it.copy(username = "me", port = "70000") }.contains("port"))
         assertTrue(problem { it.copy(port = "22") }.contains("password"))
+    }
+
+    private fun setTransport(transport: Int) {
+        val connectivity = app.getSystemService(ConnectivityManager::class.java)
+        val capabilities = ShadowNetworkCapabilities.newInstance()
+        Shadows.shadowOf(capabilities).addTransportType(transport)
+        Shadows.shadowOf(connectivity).setNetworkCapabilities(connectivity.allNetworks.first(), capabilities)
+    }
+
+    @Test fun unreachableServerAsksForTheVpnOnlyWhenNoneIsActive() {
+        val unusedPort = java.net.ServerSocket(0).use { it.localPort }
+        SshProfileRepository(app).save(SshProfile("127.0.0.1", unusedPort, "me", "SHA256:x"), "secret")
+        setTransport(NetworkCapabilities.TRANSPORT_WIFI)
+        val question = "Is your VPN turned on?"
+        ActivityScenario.launch(InteractiveMainActivity::class.java).use {
+            waitFor(question)
+            click("VPN settings")
+            assertEquals(Settings.ACTION_VPN_SETTINGS, Shadows.shadowOf(app).nextStartedActivity.action)
+            // A failed command shows the reason and the same help next to its output.
+            compose.onNode(hasText("Run") and hasClickAction()).performScrollTo().performClick()
+            waitFor("Could not connect to 127.0.0.1")
+            assertEquals(2, compose.onAllNodesWithText("VPN settings").fetchSemanticsNodes().size)
+
+            setTransport(NetworkCapabilities.TRANSPORT_VPN)
+            compose.onAllNodesWithText("Check").onFirst().performScrollTo().performClick()
+            compose.waitUntil(15_000) {
+                compose.onAllNodesWithText(question, substring = true).fetchSemanticsNodes().isEmpty()
+            }
+            waitFor("Server not reachable. Check the host")
+            assertTrue(compose.onAllNodesWithText("VPN settings").fetchSemanticsNodes().isEmpty())
+        }
+    }
+
+    @Test fun onlyUnreachableServersHintAtTheVpn() {
+        for (kind in SshFailureKind.entries) {
+            assertEquals(kind == SshFailureKind.UNREACHABLE, shouldHintAtVpn(kind, vpnActive = false))
+            assertFalse(shouldHintAtVpn(kind, vpnActive = true))
+        }
+    }
+
+    @Test fun onlyConnectionsThatNeedAttentionAreShown() {
+        val ok = ServiceStatus(CheckState.OK)
+        val failed = ServiceStatus(CheckState.FAILED, "Reason")
+        val project = ProjectConfig("app", "/srv/app", "", "", provider = GitProvider.Forgejo)
+        var state by mutableStateOf(PocketDevState(sshStatus = ok, forgejoStatus = failed, hasForgejoToken = true))
+        fun shown(text: String): Boolean {
+            compose.waitForIdle()
+            return compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { it.setContent { ConnectionAttentionCard(state, {}, {}, {}, {}) } }
+            assertFalse(shown("Forgejo") || shown("SSH"))
+            state = state.copy(project = project)
+            assertTrue(shown("Forgejo · Needs attention"))
+            state = state.copy(forgejoStatus = ok, sshStatus = ServiceStatus(CheckState.CHECKING))
+            assertFalse(shown("Forgejo") || shown("SSH"))
+            state = state.copy(sshStatus = failed)
+            assertTrue(shown("SSH · Needs attention"))
+            // Repeating the check keeps the row in place until it succeeds.
+            state = state.copy(sshStatus = ServiceStatus(CheckState.CHECKING))
+            assertTrue(shown("SSH · Checking"))
+            state = state.copy(sshStatus = ok)
+            assertFalse(shown("SSH"))
+        }
     }
 
     @Test fun storedPasswordIsNotSentToAnotherServer() {

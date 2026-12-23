@@ -139,6 +139,10 @@ internal fun ForgejoFields(form: ForgejoForm, hasToken: Boolean) {
 internal fun RepositorySettingsDialog(
     saved: RepositorySettings,
     hasToken: Boolean,
+    sshStatus: ServiceStatus,
+    forgejoStatus: ServiceStatus,
+    testSsh: () -> Unit,
+    testForgejo: () -> Unit,
     dismiss: () -> Unit,
     openSetup: () -> Unit,
     save: suspend (RepositorySettings, String?) -> String?,
@@ -150,6 +154,10 @@ internal fun RepositorySettingsDialog(
         title = { Text("Settings") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ServiceStatusRow("SSH", sshStatus) {
+                    if (sshStatus.state != CheckState.NOT_CONFIGURED) CheckButton(sshStatus, testSsh)
+                }
+                ServiceStatusRow("Forgejo", forgejoStatus) { if (hasToken) CheckButton(forgejoStatus, testForgejo) }
                 TextButton(enabled = !form.busy, onClick = openSetup) { Text("Open setup wizard") }
                 Text("Default for new projects", style = MaterialTheme.typography.titleMedium)
                 ProviderPicker(saved, form.provider, !form.busy) { form.provider = it }

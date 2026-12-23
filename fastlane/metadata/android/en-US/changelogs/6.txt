@@ -1,4 +1,4 @@
-- Setup wizard and connection status for SSH and Forgejo
+- Setup wizard, connection status and VPN hint
 - Projects and issue drafts on self-hosted Forgejo
 - SSH terminal for full-screen programs, with hidden password input
 - Ed25519 and ECDSA keys; SHA-256 host fingerprints

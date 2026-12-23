@@ -67,6 +67,8 @@ class InteractiveMainActivity : ComponentActivity() {
         // Consistent insets and readable system bar icons in light and dark mode on every Android version.
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // Every screen draws behind the button bar; without this Android tints it with a color of its own.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) window.isNavigationBarContrastEnforced = false
         setContent {
             val vm: PocketDevViewModel = viewModel()
             PocketDevTheme {
