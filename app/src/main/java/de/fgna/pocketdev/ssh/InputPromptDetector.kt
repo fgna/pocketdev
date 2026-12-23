@@ -7,7 +7,7 @@ package de.fgna.pocketdev.ssh
  */
 internal object InputPromptDetector {
     private val prompt = Regex(
-        """(?i)^(?:enter(?:\s+|$)|please\s+(?:enter|type|provide)\s+|name\b|reply\b|input\b|password\b|passphrase\b|username\b|verification\s+code\b)[^\r\n]{0,96}[:?]\s?$"""
+        """(?i)^(?:(?:re-)?enter(?:\s+|$)|please\s+(?:enter|type|provide)\s+|(?:github\s+|access\s+|personal\s+access\s+)?token\b|api[ _-]?key\b|value\b|read\b|name\b|reply\b|input\b|password\b|passphrase\b|username\b|verification\s+code\b)[^\r\n]{0,96}[:?]\s?$"""
     )
 
     // apt prints a confirmation prompt ending in [Y/n] or [y/N], without a trailing colon.
@@ -15,7 +15,16 @@ internal object InputPromptDetector {
         """(?i)^do you want to continue\?\s*\[y/n\]\s?$"""
     )
 
+    private val secret = Regex("""(?i)password|passphrase|token|api[ _-]?key|secret|verification\s+code""")
+    fun maskByDefault(prompt: String?): Boolean = prompt == null || secret.containsMatchIn(prompt)
+
+    // keytool may append a warning and ask for confirmation without a line break.
+    private val keytool = Regex(
+        """(?i)(?:^|[\r\n]|:\s*|\]\s*)(Enter keystore password:|Re-enter new password:)[ \t]*(?:\[WARNING: Input may be visible[^\]\r\n]{0,80}\]\s*)?$"""
+    )
+
     fun detect(output: String): String? {
+        keytool.find(output.takeLast(256))?.let { return it.groupValues[1] }
         if (output.isEmpty() || output.last() == '\n' || output.last() == '\r') return null
         val tail = output.takeLast(121)
         val separator = tail.lastIndexOfAny(charArrayOf('\n', '\r'))

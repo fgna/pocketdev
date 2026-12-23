@@ -10,6 +10,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -50,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import de.fgna.pocketdev.ssh.SshjCommandExecutor
 import de.fgna.pocketdev.ssh.PtyActivityRegistry
+import de.fgna.pocketdev.ssh.InputPromptDetector
 import de.fgna.pocketdev.ssh.CommandInputHandle
 import de.fgna.pocketdev.transfer.FileTransferScreen
 import de.fgna.pocketdev.transfer.TransferActivityRegistry
@@ -89,8 +91,8 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel) {
     val scope = rememberCoroutineScope()
     val command = state.command
     val activeTabId = state.commandSessionId.orEmpty()
-    var inputTarget by remember(activeTabId) { mutableStateOf<CommandInputHandle?>(null) }
-    var promptedText by remember(activeTabId) { mutableStateOf<String?>(null) }
+    var inputTarget by remember(activeTabId, command.startedAtMs) { mutableStateOf<CommandInputHandle?>(null) }
+    var promptedText by remember(activeTabId, command.startedAtMs) { mutableStateOf<String?>(null) }
     val anyCommandRunning = state.sessions.values.any { it.command.running }
     val anyArtifactDownloading = state.sessions.values.any { it.artifact.downloading }
     var showFiles by remember { mutableStateOf(false) }
@@ -164,33 +166,45 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel) {
             )
 
             if (command.running) {
-                Button(
-                    onClick = {
+                Row(
+                    modifier = Modifier.align(Alignment.BottomEnd)
+                        .navigationBarsPadding().padding(end = 16.dp, bottom = 104.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        enabled = command.startedAtMs != null && !command.awaitingSudoPassword,
+                        onClick = {
+                            val target = vm.captureCommandInput(activeTabId)
+                            if (target == null) {
+                                Toast.makeText(context, "Command input is unavailable.", Toast.LENGTH_SHORT).show()
+                            } else {
+                                promptedText = null
+                                inputTarget = target
+                            }
+                        },
+                    ) { Text("Input") }
+                    Button(onClick = {
                         scope.launch {
                             val stopped = cancelActiveCommand()
                             if (!stopped) {
                                 Toast.makeText(context, "Active remote command was not found.", Toast.LENGTH_SHORT).show()
                             }
                         }
-                    },
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .navigationBarsPadding()
-                        .padding(end = 16.dp, bottom = 104.dp),
-                ) { Text("Stop · Ctrl-C") }
+                    }) { Text("Stop · Ctrl-C") }
+                }
             }
         }
     }
 
-    LaunchedEffect(command.running) {
-        if (!command.running) {
+    LaunchedEffect(command.running, command.awaitingSudoPassword) {
+        if (!command.running || command.awaitingSudoPassword) {
             inputTarget = null
             promptedText = null
         }
     }
     // Every prompt generation is handled once; recomposition and output updates cannot reopen it.
     LaunchedEffect(activeTabId, command.startedAtMs, command.inputPromptGeneration) {
-        if (command.running && !command.awaitingSudoPassword && command.inputPromptGeneration > 0) {
+        if (command.running && !command.awaitingSudoPassword && command.inputPromptGeneration > 0 && inputTarget?.isActive != true) {
             val target = vm.captureCommandInput(activeTabId)
             if (target != null) {
                 inputTarget = target
@@ -254,8 +268,7 @@ private fun UnifiedInputDialog(
 ) {
     var reply by remember(sudo) { mutableStateOf("") }
     var passwordVisible by remember(sudo) { mutableStateOf(false) }
-    // Sudo credentials are masked by default. Generic command input can also be masked.
-    val secretPrompt = sudo || promptText?.let { it.contains("password", ignoreCase = true) || it.contains("passphrase", ignoreCase = true) } == true
+    val secretPrompt = sudo || InputPromptDetector.maskByDefault(promptText)
     var sensitive by remember(sudo, secretPrompt) { mutableStateOf(secretPrompt) }
     val masked = sensitive && !passwordVisible
     val focusRequester = remember { FocusRequester() }
@@ -301,7 +314,7 @@ private fun UnifiedInputDialog(
                 }
                 Text(
                     if (sudo) "Cancel stops the waiting command. The password is not stored by PocketDev."
-                    else "PocketDev does not save replies. The remote program may echo ordinary input.",
+                    else "PocketDev does not save replies. Remote programs can echo replies. Use the SSH terminal if echo is uncertain.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

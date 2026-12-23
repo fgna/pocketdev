@@ -2,7 +2,7 @@
 
 When a running command prints a recognizable input prompt, PocketDev automatically opens the **Input** dialog with keyboard focus. Enter the reply and tap **Send**. PocketDev sends the text followed by a newline to the associated command's stdin; an empty reply sends Enter. A subsequent detected prompt opens a new dialog. Cancel dismisses the dialog without sending anything or stopping the command; Stop/Ctrl-C still stops the command.
 
-Use **Hide input** for a password or passphrase. Replies are ephemeral and are not
+Manual input and recognized password, passphrase, token and API key prompts start masked. Replies are ephemeral and are not
 saved in PocketDev's command history, saved state, or diagnostics. The remote
 program can still echo input into its output. The existing automatic sudo password
 dialog remains available.
@@ -11,7 +11,7 @@ The dialog is bound to the execution that opened it. Switching projects dismisse
 it, and an expired dialog cannot write to a subsequent command in the same project.
 Input is available after the SSH command has started. This is line input over SSH,
 not a terminal emulator: programs requiring a TTY, raw keys, or terminal menus may
-need a different workflow. PocketDev detects a limited set of short, visible, unfinished prompts such as `Name: `, `Reply 2: `, `Enter value: ` and `Password: `, and automatically opens Input with keyboard focus. Password/passphrase prompts start masked. There is no separate manual Input button beside Stop/Ctrl-C. An arbitrary silent stdin wait or unrecognized prompt cannot be detected reliably; for those commands use the PTY Terminal or make the program print a supported explicit prompt.
+need a different workflow. PocketDev detects a limited set of short, visible, unfinished prompts such as `Name: `, `Reply 2: `, `Enter value: ` and `Password: `, and automatically opens Input with keyboard focus. For silent waits such as Bash `read -rsp` without a PTY, tap **Input** beside **Stop · Ctrl-C**. Cancel leaves the command running, so you can reopen Input. Use the SSH terminal for programs requiring a TTY. If a program warns that input may be visible, stop and use a trusted terminal before entering a real secret.
 
 ## Device acceptance for #97
 
@@ -42,4 +42,8 @@ Do not use real secrets for tests that intentionally echo their input.
 1. Run `printf 'Name: ' >&2; IFS= read -r name; printf 'Hello %s\n' "$name"`. Verify the Input dialog opens automatically, displays `Name:`, focuses the input field, and the reply completes the same command.
 2. Run `for n in 1 2; do printf 'Reply %s: ' "$n" >&2; IFS= read -r reply; printf '<%s>\n' "$reply"; done`. Verify the second prompt opens again after the first reply, and normal output does not close the dialog while typing.
 3. Run `printf 'Password: ' >&2; IFS= read -r secret; printf 'received\n'`. Verify hidden input is the default and no entered secret appears in diagnostics or history.
-4. Verify cancellation sends nothing, a stopped command cannot accept stale input, switching project dismisses the dialog, and sudo prompts continue to work. For an unrecognized prompt, use the PTY Terminal.
+4. Verify cancellation sends nothing, a stopped command cannot accept stale input, switching project dismisses the dialog, and sudo prompts continue to work. For an unrecognized prompt, tap Input.
+
+## Device acceptance for #153
+
+Run `bash -c 'read -rsp "GitHub token: " token && echo received'` with a disposable value. If no prompt is emitted, tap Input. Check masking, cancel, reopen and send. Repeat with `printf "API key: " >&2; IFS= read -r value`. Test keytool only with a temporary test keystore and synthetic password. Check both prompts, including confirmation without a newline. Verify that history and diagnostics contain no reply.

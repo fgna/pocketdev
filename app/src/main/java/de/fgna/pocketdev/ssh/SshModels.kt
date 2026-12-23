@@ -159,9 +159,13 @@ object CommandStateReducer {
             OutputStreamKind.STDOUT -> updated.stdout
             OutputStreamKind.STDERR -> updated.stderr
         }) else null
+        // A warning suffix can arrive in pieces after the password dialog opened.
+        val warningContinuation = prompt == current.inputPrompt && prompt != null &&
+            previousStream.takeLast(256).contains(prompt) &&
+            (previousStream.takeLast(256).substringAfterLast(prompt) + text.take(128)).trimStart().startsWith("[WARNING:")
         val newPromptLine = text.indexOfAny(charArrayOf('\n', '\r')) >= 0 ||
             InputPromptDetector.detect(previousStream) != prompt
-        val prompted = if (prompt != null && (prompt != current.inputPrompt || newPromptLine)) {
+        val prompted = if (prompt != null && !warningContinuation && (prompt != current.inputPrompt || newPromptLine)) {
             updated.copy(inputPrompt = prompt, inputPromptGeneration = current.inputPromptGeneration + 1)
         } else updated
         if (event.stream != OutputStreamKind.STDOUT || !isCodex) return prompted
