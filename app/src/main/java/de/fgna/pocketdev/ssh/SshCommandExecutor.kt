@@ -1,6 +1,10 @@
 package de.fgna.pocketdev.ssh
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.launch
@@ -10,8 +14,12 @@ import net.schmizz.sshj.connection.channel.direct.Session
 import net.schmizz.sshj.connection.channel.direct.Signal
 import java.io.BufferedWriter
 import java.io.InputStream
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.concurrent.thread
 
 interface SshCommandExecutor {
     fun execute(
@@ -30,7 +38,6 @@ interface SshCommandExecutor {
 
 class SshjCommandExecutor : SshCommandExecutor {
     private data class ActiveCommand(
-        val originalCommand: String,
         val ssh: SSHClient,
         val session: Session,
         val remote: Session.Command,
@@ -59,13 +66,21 @@ class SshjCommandExecutor : SshCommandExecutor {
         var writer: BufferedWriter? = null
         var completion: CommandEvent? = null
         var discoveredFingerprint: String? = null
-        val controlKey = commandId ?: command
+        // Anonymous status probes must never share a control slot, even when their text is identical.
+        val controlKey = commandId ?: "probe-${UUID.randomUUID()}"
+        cancelledCommands.remove(controlKey)
         send(CommandEvent.Connecting)
 
         try {
             val connected = withContext(Dispatchers.IO) {
-                SshConnectionFactory.connect(profile, onClient = { ssh = it },
-                    onDiscoveredFingerprint = { discoveredFingerprint = it })
+                SshConnectionFactory.connect(profile, onClient = {
+                    ssh = it
+                    if (commandId != null) {
+                        connectingCommands[controlKey] = it
+                        notifyActiveCommandListeners()
+                    }
+                    check(!cancelledCommands.contains(controlKey)) { "Cancelled" }
+                }, onDiscoveredFingerprint = { discoveredFingerprint = it }, keepAlive = true)
             }
             ssh = connected
 
@@ -81,90 +96,101 @@ class SshjCommandExecutor : SshCommandExecutor {
 
             session = withContext(Dispatchers.IO) { connected.startSession() }
             val effectiveCommand = RemoteShellCommand.build(command, profile.loginShell, interactiveSudo)
-            remote = withContext(Dispatchers.IO) { session!!.exec(effectiveCommand) }
-            writer = remote!!.outputStream.bufferedWriter()
-            cancelledCommands.remove(controlKey)
+            remote = withContext(Dispatchers.IO) { session.exec(effectiveCommand) }
+            writer = remote.outputStream.bufferedWriter()
             val sudoGeneration = AtomicLong(0)
             activeCommands[controlKey] = ActiveCommand(
-                originalCommand = command,
                 ssh = connected,
-                session = session!!,
-                remote = remote!!,
-                writer = writer!!,
+                session = session,
+                remote = remote,
+                writer = writer,
                 emit = { event -> launch { send(event) }; Unit },
                 sudoGeneration = sudoGeneration,
             )
             if (commandId != null) {
                 activeUserCommands += controlKey
+                connectingCommands.remove(controlKey)
                 notifyActiveCommandListeners()
+                // Stop may have arrived while authentication or channel setup was still in progress.
+                if (cancelledCommands.contains(controlKey)) throw IllegalStateException("Cancelled")
             }
 
             if (stdinText != null) {
                 withContext(Dispatchers.IO) {
-                    synchronized(writer!!) {
-                        writer!!.write(stdinText)
-                        writer!!.newLine()
-                        writer!!.flush()
+                    synchronized(writer) {
+                        writer.write(stdinText)
+                        writer.newLine()
+                        writer.flush()
                     }
                 }
             }
 
-            val stdoutJob = launch(Dispatchers.IO) {
-                stream(remote!!.inputStream) { text -> send(CommandEvent.Output(OutputStreamKind.STDOUT, text)) }
-            }
-            val stderrJob = launch(Dispatchers.IO) {
-                if (interactiveSudo) {
-                    val events = mutableListOf<CommandEvent>()
-                    val parser = SudoPromptParser { events.add(it) }
-                    suspend fun flushEvents() {
-                        for (event in events) {
-                            if (event == CommandEvent.SudoPasswordRequired) sudoGeneration.incrementAndGet()
-                            send(event)
+            // Own scope: a dropped connection fails the readers. It must end as ConnectionFailed below
+            // instead of cancelling the whole flow and crashing its collector.
+            coroutineScope {
+                val stdoutJob = launch(Dispatchers.IO) {
+                    stream(remote.inputStream) { text -> send(CommandEvent.Output(OutputStreamKind.STDOUT, text)) }
+                }
+                val stderrJob = launch(Dispatchers.IO) {
+                    if (interactiveSudo) {
+                        val events = mutableListOf<CommandEvent>()
+                        val parser = SudoPromptParser { events.add(it) }
+                        suspend fun flushEvents() {
+                            for (event in events) {
+                                if (event == CommandEvent.SudoPasswordRequired) sudoGeneration.incrementAndGet()
+                                send(event)
+                            }
+                            events.clear()
                         }
-                        events.clear()
-                    }
-                    stream(remote!!.errorStream) { text ->
-                        parser.accept(text)
+                        stream(remote.errorStream) { text ->
+                            parser.accept(text)
+                            flushEvents()
+                        }
+                        parser.finish()
                         flushEvents()
+                    } else {
+                        stream(remote.errorStream) { text -> send(CommandEvent.Output(OutputStreamKind.STDERR, text)) }
                     }
-                    parser.finish()
-                    flushEvents()
-                } else {
-                    stream(remote!!.errorStream) { text -> send(CommandEvent.Output(OutputStreamKind.STDERR, text)) }
                 }
-            }
 
-            withContext(Dispatchers.IO) { remote!!.join() }
-            stdoutJob.join()
-            stderrJob.join()
-            val exitCode = if (cancelledCommands.contains(controlKey)) 130 else remote!!.exitStatus ?: -1
+                withContext(Dispatchers.IO) { remote.join() }
+                stdoutJob.join()
+                stderrJob.join()
+            }
+            val exitCode = if (cancelledCommands.contains(controlKey)) 130 else remote.exitStatus ?: -1
             completion = CommandEvent.Completed(exitCode)
         } catch (error: Exception) {
+            currentCoroutineContext().ensureActive()
             if (cancelledCommands.contains(controlKey)) {
                 completion = CommandEvent.Completed(130)
             } else {
-                completion = CommandEvent.ConnectionFailed(error.message ?: error::class.java.simpleName)
+                completion = CommandEvent.ConnectionFailed(
+                    error.message ?: error::class.java.simpleName, sshFailureKind(error),
+                )
             }
         } finally {
+            connectingCommands.remove(controlKey)
             retireInput(controlKey)
             if (commandId != null) {
                 activeUserCommands.remove(controlKey)
                 notifyActiveCommandListeners()
             }
             cancelledCommands.remove(controlKey)
-            withContext(Dispatchers.IO) {
-                runCatching { writer?.close() }
-                runCatching { remote?.close() }
-                runCatching { session?.close() }
+            // Also release the connection when the collector itself was cancelled.
+            withContext(NonCancellable + Dispatchers.IO) {
+                // Disconnect first: closing a channel waits for the server, which waits for the process.
                 ssh?.let { client ->
                     runCatching { client.disconnect() }
                     runCatching { client.close() }
                 }
+                runCatching { writer?.close() }
+                runCatching { remote?.close() }
+                runCatching { session?.close() }
             }
         }
         // Publish the terminal state only after control handles and resources are retired.
         // A new run in the same project cannot be removed by the previous run's cleanup.
-        completion?.let { send(it) }
+        send(completion)
     }
 
     private suspend fun stream(input: InputStream, onChunk: suspend (String) -> Unit) {
@@ -190,27 +216,21 @@ class SshjCommandExecutor : SshCommandExecutor {
             }
         """.trimIndent()
         private val activeCommands = ConcurrentHashMap<String, ActiveCommand>()
+        private val connectingCommands = ConcurrentHashMap<String, SSHClient>()
         private val activeUserCommands = ConcurrentHashMap.newKeySet<String>()
         private val activeCommandListeners = ConcurrentHashMap.newKeySet<(Int) -> Unit>()
         private val cancelledCommands = ConcurrentHashMap.newKeySet<String>()
 
-        private fun findActive(commandHint: String): Map.Entry<String, ActiveCommand>? {
-            activeCommands[commandHint]?.let { exact ->
-                return object : Map.Entry<String, ActiveCommand> {
-                    override val key: String = commandHint
-                    override val value: ActiveCommand = exact
-                }
-            }
-            return activeCommands.entries.firstOrNull { (_, active) ->
-                active.originalCommand == commandHint || active.originalCommand.contains(commandHint)
-            }
-        }
-
-        fun activeUserCommandCount(): Int = activeUserCommands.size
+        fun activeUserCommandCount(): Int =
+            (activeUserCommands + connectingCommands.keys).distinct().size
 
         fun cancelAllActiveUserCommands(): Int {
-            val commandIds = activeUserCommands.toList()
-            return commandIds.count { commandId -> cancelMatching(commandId) }
+            // Each Stop may wait for its process, and callers include the notification on the main thread.
+            val commandIds = (activeUserCommands + connectingCommands.keys).distinct()
+            commandIds.forEach { commandId ->
+                thread(name = "pocketdev-stop", isDaemon = true) { cancelMatching(commandId) }
+            }
+            return commandIds.size
         }
 
         fun addActiveCommandListener(listener: (Int) -> Unit): () -> Unit {
@@ -251,18 +271,58 @@ class SshjCommandExecutor : SshCommandExecutor {
             return true
         }
 
-        fun cancelMatching(commandHint: String): Boolean {
-            val entry = findActive(commandHint) ?: return false
-            val key = entry.key
-            val active = entry.value
-            cancelledCommands += key
-            runCatching { active.remote.signal(Signal.INT) }
-            runCatching { Thread.sleep(120) }
-            runCatching { active.remote.close() }
-            runCatching { active.session.close() }
+        /**
+         * Stop exactly this command. Blocks while the remote process group gets a chance to finish cleanly,
+         * so call it from a background thread. Closing the channel alone would leave the process running,
+         * because a command without a terminal receives no hangup.
+         */
+        fun cancelMatching(commandId: String): Boolean {
+            val active = activeCommands[commandId]
+            if (active == null) {
+                val connecting = connectingCommands[commandId] ?: return false
+                cancelledCommands += commandId
+                runCatching { connecting.disconnect() }
+                runCatching { connecting.close() }
+                return true
+            }
+            if (!cancelledCommands.add(commandId)) return true // Stop is already in progress.
+            for ((signal, graceMs) in STOP_SIGNALS) {
+                if (!signalProcessGroup(active.ssh, signal) && runCatching { active.remote.signal(signal) }.isFailure) break
+                if (runCatching { active.remote.join(graceMs, TimeUnit.MILLISECONDS) }.isSuccess) break
+            }
+            // The interrupted command releases its own channels once the connection is gone.
             runCatching { active.ssh.disconnect() }
             runCatching { active.ssh.close() }
             return true
         }
+
+        /**
+         * OpenSSH silently ignores signal requests for root logins and before version 7.9. A second channel
+         * on the same connection can signal instead: each command has its own connection, so the only other
+         * child of this connection's server process is the process group that Stop owns.
+         */
+        private fun signalProcessGroup(ssh: SSHClient, signal: Signal): Boolean {
+            val delivered = AtomicBoolean(false)
+            // Bounded separately, because opening a channel on a dead connection waits much longer.
+            thread(name = "pocketdev-signal", isDaemon = true) {
+                runCatching {
+                    ssh.startSession().use { session ->
+                        val command = session.exec(signalSiblingsCommand(signal))
+                        command.join(SIGNAL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                        delivered.set(command.exitStatus == 0)
+                    }
+                }
+            }.join(SIGNAL_TIMEOUT_MS)
+            return delivered.get()
+        }
+
+        /** The login shell may be anything, so it is replaced by sh; exec keeps the parent process. */
+        private fun signalSiblingsCommand(signal: Signal) = "exec sh -c '" +
+            "found=1; for p in \$(ps -A -o pid= -o ppid= | while read -r p q; do [ \"\$q\" = \"\$PPID\" ] && echo \"\$p\"; done); do " +
+            "[ \"\$p\" = \"\$\$\" ] || { kill -s ${signal.name} -- \"-\$p\" && found=0; }; done; exit \$found'"
+
+        private const val SIGNAL_TIMEOUT_MS = 2_000L
+
+        private val STOP_SIGNALS = listOf(Signal.INT to 1_500L, Signal.TERM to 1_000L, Signal.KILL to 500L)
     }
 }

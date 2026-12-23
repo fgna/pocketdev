@@ -78,6 +78,13 @@ class CommandKeepAliveService : Service() {
         return START_NOT_STICKY
     }
 
+    /** Android 15+ limits data-sync services to six hours a day and crashes the app if they stay. */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        mainHandler.removeCallbacks(stopWhenIdle)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
     override fun onDestroy() {
         mainHandler.removeCallbacks(stopWhenIdle)
         removeCommandListener?.invoke()
@@ -163,7 +170,7 @@ class CommandKeepAliveService : Service() {
         }
 
         val builder = android.app.Notification.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(text)
             .setContentIntent(openPendingIntent)
@@ -175,10 +182,15 @@ class CommandKeepAliveService : Service() {
         }
         val notification = builder.build()
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (_: IllegalStateException) {
+            // Background start refused or the daily limit is used up. The work continues unprotected.
+            stopSelf()
         }
     }
 
@@ -206,7 +218,11 @@ class CommandKeepAliveService : Service() {
         fun ensureRunning(context: Context, transferHint: Boolean = false) {
             val intent = Intent(context, CommandKeepAliveService::class.java)
                 .putExtra(EXTRA_TRANSFER_HINT, transferHint)
-            context.startForegroundService(intent)
+            // Refused when the app has just left the foreground; losing protection must not crash the app.
+            try {
+                context.startForegroundService(intent)
+            } catch (_: IllegalStateException) {
+            }
         }
     }
 }

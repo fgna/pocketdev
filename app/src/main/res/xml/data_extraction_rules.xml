@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Secrets are encrypted with a key that never leaves the device, so copies elsewhere are useless. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="pocketdev-secrets.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="pocketdev-secrets.xml" />
+    </device-transfer>
+</data-extraction-rules>

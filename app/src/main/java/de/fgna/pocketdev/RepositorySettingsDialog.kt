@@ -8,9 +8,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -20,6 +23,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import de.fgna.pocketdev.project.*
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -36,77 +40,140 @@ internal fun ProviderPicker(settings: RepositorySettings, selected: GitProvider,
     }
 }
 
+/** GitHub answers 414 above roughly 8 KiB. */
+private const val MAX_ISSUE_URL = 7_500
+
 private const val TLS_ERROR = "Cannot verify Forgejo. Check network, hostname and certificate expiry. Verify any replacement certificate independently before updating Settings."
 
+/** Editable Forgejo settings shared by the setup wizard and the settings dialog. The token is never saveable. */
+internal class ForgejoForm(saved: RepositorySettings) {
+    var base by mutableStateOf(saved.forgejo?.base.orEmpty())
+    var port by mutableStateOf((saved.forgejo?.sshPort ?: 22).toString())
+    var pem by mutableStateOf(saved.forgejo?.certificate.orEmpty())
+    var http by mutableStateOf(saved.forgejo?.allowHttp == true)
+    var token by mutableStateOf("")
+    var provider by mutableStateOf(saved.defaultProvider)
+    var error by mutableStateOf<String?>(null)
+    var busy by mutableStateOf(false)
+
+    fun settings(): RepositorySettings {
+        val config = base.trim().removeSuffix("/").takeIf { it.isNotBlank() }?.let {
+            ForgejoConfig(it, port.toIntOrNull() ?: 0, http, pem.trim())
+        }
+        return RepositorySettings(config, if (config == null) GitProvider.GitHub else provider)
+    }
+
+    fun changed(saved: RepositorySettings): Boolean =
+        token.isNotBlank() || runCatching { settings() }.getOrNull() != saved
+
+    fun submit(
+        scope: CoroutineScope,
+        saved: RepositorySettings,
+        save: suspend (RepositorySettings, String?) -> String?,
+        done: () -> Unit,
+    ) {
+        val settings = runCatching { settings() }.getOrElse {
+            // Only our own validation messages are written for people.
+            error = if (it is IllegalArgumentException) it.message else TLS_ERROR
+            return
+        }
+        if (settings.forgejo == null && saved.forgejo == null && token.isNotBlank()) {
+            error = "Enter the Forgejo base URL."
+            return
+        }
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                error = save(settings, token.trim().ifEmpty { null })
+                if (error == null) {
+                    token = ""
+                    done()
+                }
+            } finally {
+                busy = false
+            }
+        }
+    }
+}
+
 @Composable
-internal fun RepositorySettingsDialog(saved: RepositorySettings, dismiss: () -> Unit, save: (RepositorySettings) -> Unit) {
+internal fun rememberForgejoForm(saved: RepositorySettings): ForgejoForm = remember { ForgejoForm(saved) }
+
+@Composable
+internal fun ForgejoFields(form: ForgejoForm, hasToken: Boolean) {
+    val plain = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(form.base, {
+            form.base = it
+            // Consent and trust belong to one instance and are never carried over to another.
+            form.http = false
+            form.pem = ""
+            form.token = ""
+        }, Modifier.fillMaxWidth(), enabled = !form.busy, singleLine = true, keyboardOptions = plain,
+            label = { Text("Base URL") }, placeholder = { Text("https://forge.example.org") })
+        OutlinedTextField(
+            form.token, { form.token = it }, Modifier.fillMaxWidth(), enabled = !form.busy, singleLine = true,
+            label = { Text("Access token (optional)") },
+            supportingText = {
+                Text(if (hasToken) "Leave empty to keep the stored token." else "Used only to check your sign-in. The read:user permission is enough.")
+            },
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
+        )
+        OutlinedTextField(form.port, { form.port = it.filter(Char::isDigit).take(5) }, Modifier.fillMaxWidth(), enabled = !form.busy,
+            singleLine = true, label = { Text("Git SSH port") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+        if (form.base.trim().startsWith("http://")) {
+            Text("HTTP exposes logins, the access token and diagnostics to interception and modification. Use only on a trusted network.", color = MaterialTheme.colorScheme.error)
+            CheckboxRow("Allow HTTP for this instance", form.http, !form.busy) { form.http = it }
+        } else {
+            OutlinedTextField(form.pem, { form.pem = it }, Modifier.fillMaxWidth(), enabled = !form.busy, maxLines = 5,
+                label = { Text("Private certificate or CA (PEM, optional)") },
+                supportingText = { Text("Only for self-signed certificates. Compare the fingerprint with the administrator first.") })
+        }
+        form.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    }
+}
+
+@Composable
+internal fun RepositorySettingsDialog(
+    saved: RepositorySettings,
+    hasToken: Boolean,
+    dismiss: () -> Unit,
+    openSetup: () -> Unit,
+    save: suspend (RepositorySettings, String?) -> String?,
+) {
     val scope = rememberCoroutineScope()
-    var base by remember { mutableStateOf(saved.forgejo?.base.orEmpty()) }
-    var port by remember { mutableStateOf((saved.forgejo?.sshPort ?: 22).toString()) }
-    var pem by remember { mutableStateOf(saved.forgejo?.certificate.orEmpty()) }
-    var http by remember { mutableStateOf(saved.forgejo?.allowHttp == true) }
-    var provider by remember { mutableStateOf(saved.defaultProvider) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var busy by remember { mutableStateOf(false) }
+    val form = rememberForgejoForm(saved)
     AlertDialog(
-        onDismissRequest = { if (!busy) dismiss() },
-        title = { Text("Repository settings") },
+        onDismissRequest = { if (!form.busy) dismiss() },
+        title = { Text("Settings") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Default for new projects")
-                ProviderPicker(saved, provider, !busy) { provider = it }
-                Text("Save Forgejo first to enable it as a default. Changing the server affects all Forgejo links and future clones.")
-                OutlinedTextField(base, {
-                    base = it
-                    http = false
-                    pem = ""
-                }, enabled = !busy, singleLine = true, label = { Text("Forgejo base URL") })
-                OutlinedTextField(port, { port = it }, enabled = !busy, singleLine = true, label = { Text("Git SSH port") })
-                if (base.trim().startsWith("http://")) {
-                    Text("HTTP exposes logins and diagnostics to interception and modification. Use only on a trusted network.", color = MaterialTheme.colorScheme.error)
-                    Row {
-                        Checkbox(http, { http = it }, enabled = !busy)
-                        Text("Allow HTTP for this instance")
-                    }
-                } else {
-                    Text("For private HTTPS, verify the certificate fingerprint separately before pasting the public certificate. Leave blank for system trust.")
-                    OutlinedTextField(pem, { pem = it }, enabled = !busy, maxLines = 5, label = { Text("Verified certificate or CA (PEM)") })
-                }
-                Text("The browser must trust HTTPS separately. Verify the Git SSH host key on the server. For HTTPS checkouts configure Git’s URL-specific sslCAInfo there.")
+                TextButton(enabled = !form.busy, onClick = openSetup) { Text("Open setup wizard") }
+                Text("Default for new projects", style = MaterialTheme.typography.titleMedium)
+                ProviderPicker(saved, form.provider, !form.busy) { form.provider = it }
+                if (saved.forgejo == null) Text("Save Forgejo first to choose it as the default.", style = MaterialTheme.typography.bodySmall)
+                Text("Forgejo server", style = MaterialTheme.typography.titleMedium)
+                ForgejoFields(form, hasToken)
+                Text("Changing the server affects all Forgejo links and future clones. The browser and the development server keep their own certificate and host key trust.", style = MaterialTheme.typography.bodySmall)
                 if (saved.forgejo != null) {
-                    TextButton(enabled = !busy, onClick = {
-                        base = ""
-                        pem = ""
-                        http = false
-                        provider = GitProvider.GitHub
+                    TextButton(enabled = !form.busy, onClick = {
+                        form.base = ""
+                        form.pem = ""
+                        form.token = ""
+                        form.http = false
+                        form.provider = GitProvider.GitHub
                     }) { Text("Remove Forgejo on save") }
                 }
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         },
         confirmButton = {
-            TextButton(enabled = !busy, onClick = {
-                val settings = runCatching {
-                    val config = base.trim().removeSuffix("/").takeIf { base.isNotBlank() }?.let {
-                        ForgejoConfig(it, port.toIntOrNull() ?: 0, http, pem.trim())
-                    }
-                    RepositorySettings(config, if (config == null) GitProvider.GitHub else provider)
-                }.getOrElse {
-                    error = if (it is IllegalArgumentException) it.message else TLS_ERROR
-                    return@TextButton
-                }
-                busy = true
-                scope.launch {
-                    val config = settings.forgejo
-                    val verified = config == null || config == saved.forgejo ||
-                        withContext(Dispatchers.IO) { runCatching { ForgejoTls.check(config) }.isSuccess }
-                    busy = false
-                    if (!verified) error = TLS_ERROR
-                    else runCatching { save(settings) }.onSuccess { dismiss() }.onFailure { error = it.message }
-                }
-            }) { Text(if (busy) "Checking…" else "Save") }
+            TextButton(enabled = !form.busy, onClick = { form.submit(scope, saved, save, dismiss) }) {
+                Text(if (form.busy) "Checking…" else "Save")
+            }
         },
-        dismissButton = { TextButton(enabled = !busy, onClick = dismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(enabled = !form.busy, onClick = dismiss) { Text("Cancel") } },
     )
 }
 
@@ -118,8 +185,16 @@ internal suspend fun openRepository(context: Context, settings: RepositorySettin
         Toast.makeText(context, TLS_ERROR, Toast.LENGTH_LONG).show()
         return false
     }
-    val uri = if (draft == null) Uri.parse(repo) else Uri.parse(endpoint.issueUrl(project.githubRepository)).buildUpon()
-        .appendQueryParameter("title", draft.first).appendQueryParameter("body", draft.second).build()
+    val uri = if (draft == null) Uri.parse(repo) else {
+        val issue = Uri.parse(endpoint.issueUrl(project.githubRepository)).buildUpon().appendQueryParameter("title", draft.first).build()
+        val complete = issue.buildUpon().appendQueryParameter("body", draft.second).build()
+        // Web servers reject longer request lines, which would lose the reviewed draft.
+        if (complete.toString().length <= MAX_ISSUE_URL) complete else {
+            copyText(context, draft.second)
+            Toast.makeText(context, "The draft is too long for a link. It was copied; paste it as the description.", Toast.LENGTH_LONG).show()
+            issue
+        }
+    }
     return runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
         .onFailure { Toast.makeText(context, "Could not open browser.", Toast.LENGTH_LONG).show() }.isSuccess
 }

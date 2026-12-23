@@ -13,6 +13,14 @@ Input is available after the SSH command has started. This is line input over SS
 not a terminal emulator: programs requiring a TTY, raw keys, or terminal menus may
 need a different workflow. PocketDev detects a limited set of short, visible, unfinished prompts such as `Name: `, `Reply 2: `, `Enter value: ` and `Password: `, and automatically opens Input with keyboard focus. For silent waits such as Bash `read -rsp` without a PTY, tap **Input** beside **Stop · Ctrl-C**. Cancel leaves the command running, so you can reopen Input. Use the SSH terminal for programs requiring a TTY. If a program warns that input may be visible, stop and use a trusted terminal before entering a real secret.
 
+## Input in the SSH terminal
+
+The terminal has one text field and one button. The button says what it does: **Enter ↵** sends only Enter while the
+field is empty, **Send ↵** sends the text followed by Enter. When the program asks for a password, passphrase, token or
+similar, the field switches to hidden input by itself; the eye button hides or shows a reply at any time. Hidden drafts
+are never saved, are cleared when sent and never carry over to the next prompt or session. The remote program decides
+whether it echoes the reply. The key row sends Ctrl-C, Esc, Tab, arrows, Shift-Tab and Ctrl-D immediately.
+
 ## Device acceptance for #97
 
 Build with `./gradlew testDebugUnitTest assembleDebug`, retrieve the debug APK

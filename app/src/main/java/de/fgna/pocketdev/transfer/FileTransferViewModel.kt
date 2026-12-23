@@ -8,11 +8,15 @@ import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import de.fgna.pocketdev.data.SshProfileRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 data class PhoneTransferFile(
@@ -104,7 +108,7 @@ class FileTransferViewModel(application: Application) : AndroidViewModel(applica
         if (_state.value.busy) return
         _state.update { it.copy(busy = true, progress = "Deleting ${file.name}…", error = null, message = null) }
         viewModelScope.launch {
-            runCatching {
+            runCatchingIo {
                 val (profile, secret) = profileAndSecret()
                 client.deleteFile(profile, secret, _state.value.serverPath, file.name)
             }.onSuccess { resolvedPath ->
@@ -127,7 +131,7 @@ class FileTransferViewModel(application: Application) : AndroidViewModel(applica
         if (_state.value.busy) return
         _state.update { it.copy(busy = true, progress = "Deleting ${file.name}…", error = null, message = null) }
         viewModelScope.launch {
-            runCatching {
+            runCatchingIo {
                 val root = phoneRoot() ?: error("The saved phone transfer folder is no longer accessible. Choose it again.")
                 val target = root.listFiles().firstOrNull { it.uri.toString() == file.uri && !it.isDirectory }
                     ?: error("${file.name} is no longer in the phone transfer directory.")
@@ -159,7 +163,7 @@ class FileTransferViewModel(application: Application) : AndroidViewModel(applica
         if (_state.value.busy) return
         _state.update { it.copy(busy = true, progress = "Refreshing…", error = null) }
         viewModelScope.launch {
-            runCatching {
+            runCatchingIo {
                 val (profile, secret) = profileAndSecret()
                 val listing = client.list(profile, secret, _state.value.serverPath)
                 val phoneFiles = readPhoneFiles()
@@ -182,9 +186,22 @@ class FileTransferViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun refreshPhoneFiles() {
-        runCatching { readPhoneFiles() }
-            .onSuccess { files -> _state.update { it.copy(phoneFiles = files, error = null) } }
-            .onFailure { error -> _state.update { it.copy(error = error.message ?: error::class.java.simpleName) } }
+        viewModelScope.launch {
+            runCatchingIo { readPhoneFiles() }
+                .onSuccess { files -> _state.update { it.copy(phoneFiles = files) } }
+                .onFailure { error -> _state.update { it.copy(error = error.message ?: error::class.java.simpleName) } }
+        }
+    }
+
+    /** Document providers and local copies can block for seconds, so nothing here runs on the main thread. */
+    private suspend fun <T> runCatchingIo(block: suspend () -> T): Result<T> = withContext(Dispatchers.IO) {
+        try {
+            Result.success(block())
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
     }
 
     fun uploadSelected() {
@@ -194,7 +211,7 @@ class FileTransferViewModel(application: Application) : AndroidViewModel(applica
         viewModelScope.launch {
             val transferId = TransferActivityRegistry.begin()
             try {
-                runCatching {
+                runCatchingIo {
                     val app = getApplication<Application>()
                     val (profile, secret) = profileAndSecret()
                     val staging = File(app.cacheDir, "transfer/upload").apply {
@@ -230,6 +247,7 @@ class FileTransferViewModel(application: Application) : AndroidViewModel(applica
                 }.onFailure(::finishWithError)
             } finally {
                 TransferActivityRegistry.end(transferId)
+                clearStaging()
             }
         }
     }
@@ -237,17 +255,15 @@ class FileTransferViewModel(application: Application) : AndroidViewModel(applica
     fun downloadSelected() {
         val selected = _state.value.serverFiles.filter { !it.directory && it.name in _state.value.selectedServerFiles }
         if (selected.isEmpty() || _state.value.busy) return
-        val phoneRoot = phoneRoot() ?: run {
-            _state.update { it.copy(error = "The saved phone transfer folder is no longer accessible. Choose it again.") }
-            return
-        }
         _state.update { it.copy(busy = true, progress = "Downloading ${selected.size} file(s)…", error = null, message = null) }
         viewModelScope.launch {
             val transferId = TransferActivityRegistry.begin()
             try {
-                runCatching {
+                runCatchingIo {
                     val app = getApplication<Application>()
                     val (profile, secret) = profileAndSecret()
+                    val phoneRoot = phoneRoot()
+                        ?: error("The saved phone transfer folder is no longer accessible. Choose it again.")
                     val staging = File(app.cacheDir, "transfer/download")
                     val files = client.download(
                         profile,
@@ -281,8 +297,15 @@ class FileTransferViewModel(application: Application) : AndroidViewModel(applica
                 }.onFailure(::finishWithError)
             } finally {
                 TransferActivityRegistry.end(transferId)
+                clearStaging()
             }
         }
+    }
+
+    /** Transferred files may be private; do not leave copies in the app cache. */
+    private suspend fun clearStaging() = withContext(NonCancellable + Dispatchers.IO) {
+        File(getApplication<Application>().cacheDir, "transfer").deleteRecursively()
+        Unit
     }
 
     private fun profileAndSecret() = run {

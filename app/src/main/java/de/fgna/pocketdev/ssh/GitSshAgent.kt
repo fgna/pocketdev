@@ -12,8 +12,20 @@ object GitSshAgent {
         SSH_AUTH_SOCK="@POCKETDEV_AGENT_SOCK" ssh-add -l >/dev/null 2>&1
         POCKETDEV_AGENT_STATUS=@?
         if [ "@POCKETDEV_AGENT_STATUS" -eq 2 ]; then
-          rm -f "@POCKETDEV_AGENT_SOCK"
-          ssh-agent -a "@POCKETDEV_AGENT_SOCK" >/dev/null
+          # Tabs start in parallel. Only the lock holder may replace the socket, and only after checking again.
+          POCKETDEV_AGENT_LOCK="@POCKETDEV_AGENT_SOCK.lock"
+          POCKETDEV_AGENT_WAIT=0
+          until mkdir "@POCKETDEV_AGENT_LOCK" 2>/dev/null; do
+            if [ "@POCKETDEV_AGENT_WAIT" -ge 5 ]; then break; fi # Left behind by an interrupted start.
+            POCKETDEV_AGENT_WAIT=@((POCKETDEV_AGENT_WAIT + 1))
+            sleep 1
+          done
+          SSH_AUTH_SOCK="@POCKETDEV_AGENT_SOCK" ssh-add -l >/dev/null 2>&1
+          if [ "@?" -eq 2 ]; then
+            rm -f "@POCKETDEV_AGENT_SOCK"
+            ssh-agent -a "@POCKETDEV_AGENT_SOCK" >/dev/null
+          fi
+          rmdir "@POCKETDEV_AGENT_LOCK" 2>/dev/null
         fi
         export SSH_AUTH_SOCK="@POCKETDEV_AGENT_SOCK"
         """.trimIndent(),

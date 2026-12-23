@@ -113,12 +113,13 @@ object ProjectCommandBuilder {
         require(trimmedCommand.isNotBlank()) { "Project command is blank." }
         require(token.matches(Regex("^[A-Za-z0-9._-]+$"))) { "Working-directory token is invalid." }
         val marker = "$CWD_MARKER_PREFIX$token:"
-        return """
-            $changeDirectory && {
-              trap 'rc=${'$'}?; printf "\n$marker%s\n" "${'$'}PWD"; exit "${'$'}rc"' EXIT
-              $trimmedCommand
-            }
-        """.trimIndent()
+        // Assembled line by line: trimIndent would also strip indentation from the user's own lines.
+        return listOf(
+            "$changeDirectory && {",
+            "trap 'rc=\$?; printf \"\\n$marker%s\\n\" \"\$PWD\"; exit \"\$rc\"' EXIT",
+            trimmedCommand,
+            "}",
+        ).joinToString("\n")
     }
 
     fun extractWorkingDirectory(stdout: String, token: String): String? {

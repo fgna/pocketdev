@@ -1,0 +1,202 @@
+package de.fgna.pocketdev.ssh
+
+import de.fgna.pocketdev.project.ProjectCommandBuilder
+import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.*
+import org.junit.Test
+
+/** Exercises the real transport, authentication and shell path against a loopback OpenSSH server. */
+class SshdIntegrationTest {
+    private fun run(sshd: LocalSshd, command: String, id: String? = "tab"): Pair<Int?, String> = runBlocking {
+        withTimeout(20_000) {
+            val events = SshjCommandExecutor().execute(sshd.profile, sshd.clientKey, command, commandId = id).toList()
+            val failure = events.filterIsInstance<CommandEvent.ConnectionFailed>().firstOrNull()
+            assertNull("${failure?.message}\n${sshd.log()}", failure)
+            events.filterIsInstance<CommandEvent.Completed>().single().exitCode to
+                events.filterIsInstance<CommandEvent.Output>().joinToString("") { it.text }
+        }
+    }
+
+    @Test fun ed25519HostAndClientKeysConnect() = LocalSshd().use { sshd ->
+        assertEquals(0 to "ok", run(sshd, "printf ok"))
+    }
+
+    @Test fun ecdsaHostAndClientKeysConnect() = LocalSshd("ecdsa", "ecdsa").use { sshd ->
+        assertEquals(0 to "ok", run(sshd, "printf ok"))
+    }
+
+    @Test fun rsaHostAndClientKeysStillConnect() = LocalSshd("rsa", "rsa").use { sshd ->
+        assertEquals(0 to "ok", run(sshd, "printf ok"))
+    }
+
+    @Test fun firstContactShowsTheFingerprintThatOpenSshPrints() {
+        for (type in listOf("rsa", "ed25519", "ecdsa")) LocalSshd(type).use { sshd ->
+            val events = runBlocking { withTimeout(20_000) {
+                SshjCommandExecutor().execute(sshd.profile.copy(hostKeySha256 = ""), "never sent", "true").toList()
+            } }
+            assertEquals(CommandEvent.HostKeyTrustRequired(sshd.profile.hostKeySha256), events.last())
+        }
+    }
+
+    @Test fun md5PinsFromOlderVersionsStayValid() = LocalSshd("rsa").use { sshd ->
+        val old = sshd.profile.copy(hostKeySha256 = sshd.fingerprint("md5").removePrefix("MD5:"))
+        val events = runBlocking { withTimeout(20_000) { SshjCommandExecutor().execute(old, sshd.clientKey, "true").toList() } }
+        assertEquals(CommandEvent.Completed(0), events.last())
+    }
+
+    @Test fun indentedMultilineCommandsReachTheShellUnchanged() = LocalSshd("rsa", "rsa").use { sshd ->
+        val command = "printf '%s' 'a\n                  b\n                c'"
+        val (exit, output) = run(sshd, ProjectCommandBuilder.trackedInDirectory("/tmp", command, "tab"))
+        assertEquals(0, exit)
+        assertEquals("a\n                  b\n                c", output.substringBefore("\n__POCKETDEV_CWD__"))
+    }
+
+    @Test fun stopEndsProcessesThatIgnoreInterrupt() = LocalSshd("rsa", "rsa").use { sshd ->
+        val pidFile = File.createTempFile("pocketdev-pid", null)
+        try {
+            runBlocking {
+                withTimeout(25_000) {
+                    val events = CopyOnWriteArrayList<CommandEvent>()
+                    val job = launch(Dispatchers.IO) {
+                        SshjCommandExecutor().execute(sshd.profile, sshd.clientKey,
+                            "trap '' INT; sleep 300 & echo $! > ${pidFile.path}; echo started; wait", commandId = "stop")
+                            .collect(events::add)
+                    }
+                    while (events.none { it is CommandEvent.Output }) Thread.sleep(20)
+                    assertTrue(SshjCommandExecutor.cancelMatching("stop"))
+                    job.join()
+                    assertEquals(CommandEvent.Completed(130), events.last())
+                }
+            }
+            val pid = pidFile.readText().trim()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (File("/proc/$pid").exists() && System.nanoTime() < deadline) Thread.sleep(50)
+            assertFalse("process survived Stop", File("/proc/$pid").exists())
+        } finally {
+            runCatching { ProcessHandle.of(pidFile.readText().trim().toLong()).ifPresent { it.destroyForcibly() } }
+            pidFile.delete()
+        }
+    }
+
+    @Test fun ptyRunsInteractiveProgramAndCloses() = LocalSshd("rsa", "rsa").use { sshd ->
+        runBlocking {
+            withTimeout(20_000) {
+                val screen = TerminalScreen(80, 24)
+                val session = PtyTerminalSession()
+                val job = launch(Dispatchers.IO) {
+                    session.run(sshd.profile, sshd.clientKey, "/tmp", { 80 to 24 }) { screen.accept(it) }
+                }
+                while (!session.send("read -r -p 'Reply: ' x; echo \"got:\$x\"\n")) Thread.sleep(20)
+                while (screen.render().lines().none { it.startsWith("Reply:") }) Thread.sleep(20)
+                assertTrue(session.send("hello\r"))
+                while (!screen.render().contains("got:hello")) Thread.sleep(20)
+                session.close()
+                job.join()
+            }
+        }
+    }
+
+    private fun failure(profile: SshProfile, secret: String, command: String = "true"): CommandEvent.ConnectionFailed = runBlocking {
+        withTimeout(20_000) {
+            SshjCommandExecutor().execute(profile, secret, command, commandId = "failure").toList().last() as CommandEvent.ConnectionFailed
+        }
+    }
+
+    @Test fun failuresNameTheSettingThatNeedsAttention() = LocalSshd().use { sshd ->
+        LocalSshd().use { other ->
+            assertEquals(SshFailureKind.AUTHENTICATION, failure(sshd.profile, other.clientKey).kind)
+            assertEquals(SshFailureKind.AUTHENTICATION, failure(sshd.profile, "not a key").kind)
+            assertEquals(SshFailureKind.HOST_KEY,
+                failure(sshd.profile.copy(hostKeySha256 = other.profile.hostKeySha256), sshd.clientKey).kind)
+        }
+        val unusedPort = java.net.ServerSocket(0).use { it.localPort }
+        assertEquals(SshFailureKind.UNREACHABLE, failure(sshd.profile.copy(port = unusedPort), sshd.clientKey).kind)
+    }
+
+    @Test fun lostConnectionIsReportedInsteadOfThrown() = LocalSshd().use { sshd ->
+        // The parent of the remote shell is this connection's sshd process.
+        val lost = failure(sshd.profile, sshd.clientKey, "echo partial; sleep 0.3; kill -9 \$PPID; sleep 5")
+        assertEquals(SshFailureKind.UNREACHABLE, lost.kind)
+    }
+
+    @Test fun stopWorksWhileStillConnecting() {
+        java.net.ServerSocket(0, 5, java.net.InetAddress.getByName("127.0.0.1")).use { silent ->
+            runBlocking {
+                withTimeout(10_000) {
+                    val events = CopyOnWriteArrayList<CommandEvent>()
+                    val job = launch(Dispatchers.IO) {
+                        SshjCommandExecutor().execute(SshProfile("127.0.0.1", silent.localPort, "x",
+                            "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"), "x", "true", commandId = "connecting").collect(events::add)
+                    }
+                    while (!SshjCommandExecutor.cancelMatching("connecting")) Thread.sleep(20)
+                    job.join()
+                    assertEquals(CommandEvent.Completed(130), events.last())
+                    assertEquals(0, SshjCommandExecutor.activeUserCommandCount())
+                }
+            }
+        }
+    }
+
+    @Test fun stopNeverMatchesAnotherCommandByText() = LocalSshd().use { sshd ->
+        runBlocking {
+            withTimeout(20_000) {
+                val events = CopyOnWriteArrayList<CommandEvent>()
+                val job = launch(Dispatchers.IO) {
+                    SshjCommandExecutor().execute(sshd.profile, sshd.clientKey, "echo tab-2; read -r x", commandId = "tab-1").collect(events::add)
+                }
+                while (events.none { it is CommandEvent.Output }) Thread.sleep(20)
+                assertFalse(SshjCommandExecutor.cancelMatching("tab-2"))
+                assertTrue(SshjCommandExecutor.cancelMatching("tab-1"))
+                job.join()
+            }
+        }
+    }
+
+    @Test fun parallelTabsShareOneGitKeyAgent() = LocalSshd().use { sshd ->
+        val sockets = runBlocking(Dispatchers.IO) {
+            (1..4).map { tab ->
+                async { run(sshd, GitSshAgent.wrap("ssh-add -l >/dev/null 2>&1; echo $?"), "agent-$tab") }
+            }.awaitAll()
+        }
+        // Exit status 1 means that an agent answered and holds no key yet; 2 would mean no agent.
+        assertEquals(List(4) { 0 to "1\n" }, sockets)
+        val agents = ProcessHandle.allProcesses().filter { it.info().commandLine().orElse("").contains("ssh-agent -a ${sshd.home}/") }.count()
+        assertEquals(1, agents)
+    }
+
+    @Test fun filesAndApksSurviveTheRoundTrip() = LocalSshd().use { sshd ->
+        val root = java.nio.file.Files.createTempDirectory("pocketdev-files").toFile()
+        try {
+            val content = ByteArray(300_000) { (it * 31).toByte() }
+            val source = File(root, "it's ä.bin").apply { writeBytes(content) }
+            val server = File(root, "server dir")
+            val apk = File(root, "project/build/outputs/apk/debug/app.apk").apply { parentFile!!.mkdirs(); writeBytes(content) }
+            runBlocking {
+                withTimeout(20_000) {
+                    val client = de.fgna.pocketdev.transfer.SshFileTransferClient()
+                    client.upload(sshd.profile, sshd.clientKey, server.path, listOf(source)) { _, _, _ -> }
+                    assertEquals(listOf(source.name), client.list(sshd.profile, sshd.clientKey, server.path).files.map { it.name })
+                    val back = client.download(sshd.profile, sshd.clientKey, server.path, listOf(source.name), File(root, "back")) { _, _, _ -> }
+                    assertArrayEquals(content, back.single().readBytes())
+                    val downloaded = de.fgna.pocketdev.artifact.SshArtifactRetriever().downloadLatestApk(
+                        sshd.profile, sshd.clientKey,
+                        de.fgna.pocketdev.project.ProjectConfig("p", File(root, "project").path, "", ""), File(root, "apk"),
+                    )
+                    assertArrayEquals(content, downloaded.localFile.readBytes())
+                    assertEquals(apk.canonicalPath, downloaded.remotePath)
+                }
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+}

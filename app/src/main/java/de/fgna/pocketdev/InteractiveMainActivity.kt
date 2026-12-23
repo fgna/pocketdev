@@ -7,7 +7,11 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.imePadding
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -28,10 +32,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.painterResource
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -62,6 +64,8 @@ import kotlinx.coroutines.withContext
 
 class InteractiveMainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Consistent insets and readable system bar icons in light and dark mode on every Android version.
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         setContent {
             val vm: PocketDevViewModel = viewModel()
@@ -140,7 +144,9 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel) {
         }.getOrDefault(false)
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    BackHandler(enabled = showFiles && !showTerminal) { navigate("Workspace") }
+
+    Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).imePadding()) {
         if (showTerminal && state.terminalAvailable) {
             // Key the PTY to this exact tab. Project identity alone is not sufficient.
             key(activeTabId) {
@@ -165,7 +171,7 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel) {
                 onNavigationHandled = { navigationRequest = null },
             )
 
-            if (command.running) {
+            if (command.running && !state.setupOpen) {
                 Row(
                     modifier = Modifier.align(Alignment.BottomEnd)
                         .navigationBarsPadding().padding(end = 16.dp, bottom = 104.dp),
@@ -298,7 +304,7 @@ private fun UnifiedInputDialog(
                             else passwordVisible = !passwordVisible
                         }) {
                             Icon(
-                                imageVector = if (masked) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
+                                painter = painterResource(if (masked) R.drawable.ic_visibility else R.drawable.ic_visibility_off),
                                 contentDescription = if (masked) "Show input" else "Hide input",
                             )
                         }

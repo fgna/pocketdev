@@ -27,7 +27,10 @@ sealed interface CommandEvent {
     data class HostKeyTrustRequired(val fingerprint: String) : CommandEvent
     data class Output(val stream: OutputStreamKind, val text: String) : CommandEvent
     data class Completed(val exitCode: Int) : CommandEvent
-    data class ConnectionFailed(val message: String) : CommandEvent
+    data class ConnectionFailed(
+        val message: String,
+        val kind: SshFailureKind = SshFailureKind.UNREACHABLE,
+    ) : CommandEvent
 }
 
 data class CommandUiState(

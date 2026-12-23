@@ -1,6 +1,11 @@
 package de.fgna.pocketdev
 
 import android.app.Application
+import de.fgna.pocketdev.project.ForgejoTls
+import de.fgna.pocketdev.project.ForgejoConfig
+import de.fgna.pocketdev.project.ForgejoCheck
+import de.fgna.pocketdev.project.ForgejoApi
+import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
@@ -35,6 +40,10 @@ import de.fgna.pocketdev.ssh.GitSshAgent
 import de.fgna.pocketdev.ssh.OutputStreamKind
 import de.fgna.pocketdev.ssh.SshProfile
 import de.fgna.pocketdev.ssh.SshjCommandExecutor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -50,6 +59,7 @@ data class ProfileEditorState(
     val authMode: AuthMode = AuthMode.PASSWORD,
     val loginShell: Boolean = true,
     val secret: String = "",
+    val error: String? = null,
 )
 
 data class ProjectSessionState(
@@ -100,6 +110,10 @@ data class PocketDevState(
     val quickImportOpen: Boolean = false,
     val quickImportBusy: Boolean = false,
     val quickImportError: String? = null,
+    val sshStatus: ServiceStatus = ServiceStatus(),
+    val forgejoStatus: ServiceStatus = ServiceStatus(),
+    val hasForgejoToken: Boolean = false,
+    val setupOpen: Boolean = false,
 ) {
     val activeTabId: String?
         get() = tabSelection.activeTabId
@@ -131,6 +145,7 @@ class PocketDevViewModel(
     private val providerStore = RepositorySettingsStore(application)
     private val projectRepository = ProjectConfigRepository(application)
     private val actionProfileRepository = ActionProfileRepository(application)
+    private val setupPrefs = application.getSharedPreferences("pocketdev-setup", Context.MODE_PRIVATE)
     private val executor = SshjCommandExecutor()
     private val artifactRetriever = SshArtifactRetriever()
 
@@ -146,8 +161,99 @@ class PocketDevViewModel(
     }
 
     init {
-        refreshGitKeyStatus()
-        _state.value.activeTabId?.let(::refreshGitBranch)
+        val initial = _state.value
+        if (initial.sshStatus.state == CheckState.UNCHECKED && initial.profile?.hostKeySha256?.isNotBlank() == true) testSsh()
+        if (initial.hasForgejoToken) testForgejo()
+    }
+
+    /** Every SSH result updates the status, so the workspace never contradicts the latest command. */
+    private fun Flow<CommandEvent>.trackConnection(profile: SshProfile): Flow<CommandEvent> = onEach { event ->
+        val status = when (event) {
+            CommandEvent.Connected -> ServiceStatus(CheckState.OK, checkedAtMs = System.currentTimeMillis())
+            is CommandEvent.HostKeyTrustRequired -> ServiceStatus(CheckState.UNCHECKED, "Confirm the server fingerprint to continue.")
+            is CommandEvent.ConnectionFailed ->
+                ServiceStatus(CheckState.FAILED, sshFailureDetail(event.kind), System.currentTimeMillis())
+            else -> return@onEach
+        }
+        // A late result for edited settings says nothing about the current ones.
+        updateState { if (it.profile == profile) it.copy(sshStatus = status) else it }
+    }
+
+    /** Sign in once without side effects. A first connection asks for fingerprint confirmation and continues. */
+    fun testSsh() {
+        val profile = _state.value.profile ?: return
+        val secret = repository.loadSecret()
+        if (secret.isNullOrBlank()) {
+            updateState { it.copy(sshStatus = ServiceStatus(CheckState.FAILED, "Enter the password or private key.")) }
+            return
+        }
+        updateState { it.copy(sshStatus = it.sshStatus.copy(state = CheckState.CHECKING, detail = null)) }
+        viewModelScope.launch {
+            var output = ""
+            var exitCode: Int? = null
+            executor.execute(profile, secret, "pwd", interactiveSudo = false).trackConnection(profile).collect { event ->
+                when (event) {
+                    is CommandEvent.Output -> if (event.stream == OutputStreamKind.STDOUT) output += event.text
+                    is CommandEvent.Completed -> exitCode = event.exitCode
+                    is CommandEvent.HostKeyTrustRequired -> updateState {
+                        if (it.profile != profile) it
+                        else it.copy(pendingHostKeyFingerprint = event.fingerprint, pendingHostKeyProjectId = null)
+                    }
+                    else -> Unit
+                }
+            }
+            if (exitCode == null || _state.value.profile != profile) return@launch
+            // The home directory makes the server-only terminal available without a first command.
+            val home = output.lineSequence().map(String::trim).lastOrNull { it.startsWith("/") }
+            if (home != null && _state.value.sessions[SERVER_SESSION_ID]?.workingDirectory == null) {
+                updateSession(SERVER_SESSION_ID) { it.copy(workingDirectory = home) }
+            }
+            refreshGitKeyStatus()
+            _state.value.activeTabId?.let(::refreshGitBranch)
+        }
+    }
+
+    fun testForgejo() {
+        val config = _state.value.repositories.forgejo ?: return
+        val token = runCatching { providerStore.token(config) }.getOrNull()
+        if (token == null) {
+            updateState { it.copy(hasForgejoToken = false, forgejoStatus = FORGEJO_WITHOUT_TOKEN) }
+            return
+        }
+        updateState { it.copy(forgejoStatus = it.forgejoStatus.copy(state = CheckState.CHECKING, detail = null)) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { ForgejoApi.check(config, token) }.getOrDefault(ForgejoCheck.UNEXPECTED)
+            }
+            updateState {
+                if (it.repositories.forgejo != config) it
+                else it.copy(forgejoStatus = forgejoStatus(result, System.currentTimeMillis()))
+            }
+        }
+    }
+
+    /**
+     * Verify a changed instance, save it and check the token. Returns a problem to correct, or null.
+     * A null token keeps the stored one as long as the instance stays the same.
+     */
+    suspend fun connectRepositories(settings: RepositorySettings, token: String?): String? {
+        val config = settings.forgejo
+        if (token != null && !ForgejoApi.validToken(token)) return "The access token contains spaces or invalid characters."
+        if (config != null && config != _state.value.repositories.forgejo &&
+            withContext(Dispatchers.IO) { runCatching { ForgejoTls.check(config) }.isFailure }
+        ) return FORGEJO_TLS_ERROR
+        return runCatching { saveRepositories(settings, token) }.exceptionOrNull()
+            ?.let { it.message ?: "Could not save the Forgejo settings." }
+    }
+
+    fun openSetup() {
+        openEditor()
+        updateState { it.copy(editorOpen = false, setupOpen = true) }
+    }
+
+    fun closeSetup() {
+        setupPrefs.edit().putBoolean(KEY_SETUP_DONE, true).apply()
+        updateState { it.copy(setupOpen = false, editor = ProfileEditorState()) }
     }
 
     fun openEditor() {
@@ -169,10 +275,25 @@ class PocketDevViewModel(
     fun closeEditor() = updateState { it.copy(editorOpen = false) }
 
     fun updateEditor(transform: (ProfileEditorState) -> ProfileEditorState) =
-        updateState { it.copy(editor = transform(it.editor)) }
+        updateState { it.copy(editor = transform(it.editor).copy(error = null)) }
 
-    fun saveEditor() {
+    /** Save and immediately verify the connection. False when the entries need correction. */
+    fun saveEditor(): Boolean {
         val editor = _state.value.editor
+        val previous = _state.value.profile
+        val problem = when {
+            editor.host.isBlank() || editor.host.any(Char::isWhitespace) -> "Enter the host name or IP address without spaces."
+            editor.username.isBlank() -> "Enter the username."
+            editor.port.toIntOrNull() !in 1..65535 -> "The port must be between 1 and 65535."
+            // A stored password is not a key, and the other way round.
+            editor.secret.isBlank() && (!_state.value.hasStoredSecret || previous?.authMode != editor.authMode) ->
+                if (editor.authMode == AuthMode.PASSWORD) "Enter the password." else "Paste the private key."
+            else -> null
+        }
+        if (problem != null) {
+            updateState { it.copy(editor = it.editor.copy(error = problem)) }
+            return false
+        }
         val existingFingerprint = _state.value.profile
             ?.takeIf { it.host == editor.host.trim() && it.port == (editor.port.toIntOrNull() ?: 22) }
             ?.hostKeySha256.orEmpty()
@@ -185,7 +306,10 @@ class PocketDevViewModel(
             loginShell = editor.loginShell,
         )
         LocalPortForwardService.stop(getApplication())
-        repository.save(profile, editor.secret.ifBlank { null })
+        runCatching { repository.save(profile, editor.secret.ifBlank { null }) }.onFailure {
+            updateState { it.copy(editor = it.editor.copy(error = "Could not store the credentials securely on this device.")) }
+            return false
+        }
         updateState {
             it.copy(
                 profile = profile,
@@ -194,10 +318,11 @@ class PocketDevViewModel(
                 editor = editor.copy(secret = ""),
                 gitKeyStatus = GitKeyStatus.UNKNOWN,
                 gitKeyMessage = null,
+                sshStatus = ServiceStatus(CheckState.UNCHECKED),
             )
         }
-        refreshGitKeyStatus()
-        _state.value.activeTabId?.let(::refreshGitBranch)
+        testSsh()
+        return true
     }
 
     fun openProjectEditor() {
@@ -233,9 +358,18 @@ class PocketDevViewModel(
         if (!_state.value.quickImportBusy) updateState { it.copy(quickImportOpen = false, quickImportError = null) }
     }
 
-    fun saveRepositories(settings: RepositorySettings) {
+    fun saveRepositories(settings: RepositorySettings, token: String? = null) {
+        val config = settings.forgejo
         providerStore.save(settings)
-        updateState { it.copy(repositories = settings) }
+        when {
+            config != null && token != null -> providerStore.saveToken(config, token)
+            config?.base != _state.value.repositories.forgejo?.base -> providerStore.removeToken()
+        }
+        val hasToken = config != null && providerStore.token(config) != null
+        updateState {
+            it.copy(repositories = settings, hasForgejoToken = hasToken, forgejoStatus = initialForgejoStatus(config, hasToken))
+        }
+        if (hasToken) testForgejo()
     }
 
     fun importRepository(input: String, provider: GitProvider) {
@@ -261,7 +395,7 @@ class PocketDevViewModel(
             var failure: String? = null
             val commandId = "quick-import"
             try {
-                executor.execute(profile = profile, secret = secret, command = GitSshAgent.wrap(command), commandId = commandId).collect { event ->
+                executor.execute(profile = profile, secret = secret, command = GitSshAgent.wrap(command), commandId = commandId).trackConnection(profile).collect { event ->
                     when (event) {
                         is CommandEvent.Output -> if (event.stream == OutputStreamKind.STDOUT) output += event.text
                         is CommandEvent.Completed -> exitCode = event.exitCode
@@ -631,8 +765,7 @@ class PocketDevViewModel(
         val trusted = profile.copy(hostKeySha256 = fingerprint)
         repository.save(trusted, null)
         updateState { it.copy(profile = trusted, pendingHostKeyFingerprint = null, pendingHostKeyProjectId = null) }
-        refreshGitKeyStatus()
-        if (projectId != null) runCommandFor(projectId)
+        if (projectId != null) runCommandFor(projectId) else testSsh()
     }
 
     fun rejectPendingHostKey() = updateState {
@@ -657,7 +790,7 @@ class PocketDevViewModel(
             var stdout = ""
             var stderr = ""
             var connectionError: String? = null
-            executor.execute(profile, secret, GitSshAgent.statusCommand()).collect { event ->
+            executor.execute(profile, secret, GitSshAgent.statusCommand()).trackConnection(profile).collect { event ->
                 when (event) {
                     is CommandEvent.Output -> when (event.stream) {
                         OutputStreamKind.STDOUT -> stdout += event.text
@@ -705,7 +838,7 @@ class PocketDevViewModel(
                 profile = profile,
                 secret = secret,
                 command = GitSshAgent.wrap(probe),
-            ).collect { event ->
+            ).trackConnection(profile).collect { event ->
                 when (event) {
                     is CommandEvent.Output -> if (event.stream == OutputStreamKind.STDOUT) stdout += event.text
                     is CommandEvent.Completed -> exitCode = event.exitCode
@@ -742,7 +875,7 @@ class PocketDevViewModel(
                 secret = secret,
                 command = GitSshAgent.unlockCommand(),
                 stdinText = passphrase,
-            ).collect { event ->
+            ).trackConnection(profile).collect { event ->
                 when (event) {
                     is CommandEvent.Output -> when (event.stream) {
                         OutputStreamKind.STDOUT -> stdout += event.text
@@ -805,7 +938,7 @@ class PocketDevViewModel(
                 secret = secret,
                 command = GitSshAgent.wrap(command),
                 commandId = request.tabId,
-            ).commandOutputUpdates(
+            ).trackConnection(profile).commandOutputUpdates(
                 initial = _state.value.sessions[request.tabId]?.command ?: return@launch,
                 commandId = request.tabId,
             ).collect { update ->
@@ -925,7 +1058,7 @@ class PocketDevViewModel(
                     secret = secret,
                     command = GitSshAgent.wrap(ProjectProvisioning.checkCommand(project)),
                     commandId = tabId,
-                ).collect { event ->
+                ).trackConnection(profile).collect { event ->
                     when (event) {
                         is CommandEvent.Output -> when (event.stream) {
                             OutputStreamKind.STDOUT -> stdout += event.text
@@ -950,6 +1083,9 @@ class PocketDevViewModel(
                     hostKeyPending -> Unit
                     connectionError != null -> updateSession(tabId) { current ->
                         current.copy(command = current.command.copy(connectionError = connectionError))
+                    }
+                    exitCode == 130 -> updateSession(tabId) { current -> // Stopped during preparation.
+                        current.copy(command = current.command.copy(exitCode = 130))
                     }
                     exitCode != 0 -> updateSession(tabId) { current ->
                         current.copy(command = current.command.copy(connectionError = stderr.trim().ifBlank { "Could not inspect the project folder." }))
@@ -992,7 +1128,7 @@ class PocketDevViewModel(
                 secret = secret,
                 command = if (project == null) executedCommand else GitSshAgent.wrap(executedCommand),
                 commandId = tabId,
-            ).commandOutputUpdates(
+            ).trackConnection(profile).commandOutputUpdates(
                 initial = _state.value.sessions[tabId]?.command ?: return@launch,
                 commandId = tabId,
             ).collect { update ->
@@ -1177,8 +1313,14 @@ class PocketDevViewModel(
             val project = projectCollection.projects.first { it.id == tab.projectId }
             tab.id to restoreSession(tab.id, project.remotePath)
         } + (SERVER_SESSION_ID to restoreSession(SERVER_SESSION_ID, null))
+        val repositories = providerStore.load()
+        val hasToken = repositories.forgejo?.let { runCatching { providerStore.token(it) }.getOrNull() } != null
         return PocketDevState(
-            repositories = providerStore.load(),
+            repositories = repositories,
+            hasForgejoToken = hasToken,
+            forgejoStatus = initialForgejoStatus(repositories.forgejo, hasToken),
+            sshStatus = ServiceStatus(if (stored == null) CheckState.NOT_CONFIGURED else CheckState.UNCHECKED),
+            setupOpen = stored == null && !setupPrefs.getBoolean(KEY_SETUP_DONE, false),
             actionProfiles = actionProfileRepository.load(),
             profile = stored?.profile,
             hasStoredSecret = stored?.hasSecret == true,
@@ -1187,5 +1329,18 @@ class PocketDevViewModel(
             sessions = sessions,
             tabSelection = tabs,
         )
+    }
+
+    private fun initialForgejoStatus(config: ForgejoConfig?, hasToken: Boolean) = when {
+        config == null -> ServiceStatus()
+        !hasToken -> FORGEJO_WITHOUT_TOKEN
+        else -> ServiceStatus(CheckState.UNCHECKED)
+    }
+
+    private companion object {
+        const val KEY_SETUP_DONE = "done"
+        const val FORGEJO_TLS_ERROR = "Cannot verify Forgejo. Check the URL, network, host name and certificate expiry. " +
+            "Verify any replacement certificate independently before entering it."
+        val FORGEJO_WITHOUT_TOKEN = ServiceStatus(CheckState.UNCHECKED, "Add an access token in Settings to check sign-in.")
     }
 }

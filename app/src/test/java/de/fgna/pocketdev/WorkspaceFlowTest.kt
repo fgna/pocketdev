@@ -1,0 +1,129 @@
+package de.fgna.pocketdev
+
+import android.Manifest
+import android.content.Context
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.lifecycle.SavedStateHandle
+import androidx.test.core.app.ActivityScenario
+import de.fgna.pocketdev.data.ProjectConfigRepository
+import de.fgna.pocketdev.data.SshProfileRepository
+import de.fgna.pocketdev.project.ForgejoConfig
+import de.fgna.pocketdev.project.ProjectConfig
+import de.fgna.pocketdev.project.RepositorySettings
+import de.fgna.pocketdev.ssh.LocalSshd
+import java.io.File
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.ConscryptMode
+
+/** Drives the real screens against a loopback SSH server: #164 setup and status, #169 terminal input. */
+@OptIn(ExperimentalTestApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w411dp-h914dp-420dpi")
+@ConscryptMode(ConscryptMode.Mode.OFF)
+class WorkspaceFlowTest {
+    @get:Rule val compose = createEmptyComposeRule()
+    private val app get() = RuntimeEnvironment.getApplication()
+
+    @Before fun prepare() {
+        FakeAndroidKeyStore.install()
+        Shadows.shadowOf(app).grantPermissions(Manifest.permission.NEARBY_WIFI_DEVICES, Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    private fun waitFor(text: String) = compose.waitUntilAtLeastOneExists(hasText(text, substring = true), 15_000)
+
+    /** View model coroutines need the main looper, which no screen drives in these tests. */
+    private fun await(state: () -> Any = { "" }, condition: () -> Boolean) {
+        val deadline = System.nanoTime() + 15_000_000_000
+        while (!condition()) {
+            assertTrue("timed out: ${state()}", System.nanoTime() < deadline)
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(20, java.util.concurrent.TimeUnit.MILLISECONDS)
+            Thread.sleep(20)
+        }
+    }
+
+    private fun field(label: String) = compose.onNode(hasSetTextAction() and hasText(label))
+    private fun click(text: String) = compose.onNode(hasText(text) and hasClickAction()).performClick()
+
+    @Test fun firstLaunchGuidesToAVerifiedConnection() = LocalSshd().use { sshd ->
+        ActivityScenario.launch(InteractiveMainActivity::class.java).use {
+            waitFor("Step 1 of 2")
+            click("Save and test")
+            waitFor("Enter the host name")
+            field("Host").performTextInput("127.0.0.1")
+            field("Port").performTextReplacement(sshd.profile.port.toString())
+            field("Username").performTextInput(sshd.profile.username)
+            click("Private key")
+            field("Private key").performScrollTo().performTextInput(sshd.clientKey)
+            click("Save and test")
+            waitFor("Trust this server?")
+            compose.onNodeWithText(sshd.profile.hostKeySha256, substring = true).assertExists()
+            click("Trust and connect")
+            waitFor("SSH server · Connected")
+            click("Next")
+            waitFor("Step 2 of 2")
+            click("Skip")
+            waitFor("SSH · Connected")
+            compose.onNodeWithText("Forgejo · Not set up", substring = true).assertExists()
+            compose.onNodeWithText("Open SSH terminal").performScrollTo().performClick()
+            waitFor("Select text")
+            compose.waitUntil(15_000) { compose.onAllNodes(hasText("Enter ↵") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        }
+        // The wizard is offered once, not on every start.
+        assertFalse(PocketDevViewModel(app, SavedStateHandle()).state.value.setupOpen)
+    }
+
+    @Test fun projectCommandsUpdateDirectoryBranchAndStatus() = LocalSshd().use { sshd ->
+        val project = File(sshd.home, "app").apply { mkdirs() }
+        check(ProcessBuilder("git", "init", "-q", "-b", "main", project.path).start().waitFor() == 0)
+        SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+        ProjectConfigRepository(app).upsert(ProjectConfig("app", project.path, "", ""))
+        val vm = PocketDevViewModel(app, SavedStateHandle())
+        await { vm.state.value.sshStatus.state == CheckState.OK }
+        vm.setCommand("mkdir -p sub; cd sub; echo done")
+        vm.runCommand()
+        await({ vm.state.value }) { vm.state.value.command.exitCode != null && vm.state.value.currentGitBranch != null }
+        assertEquals(0, vm.state.value.command.exitCode)
+        assertEquals("done", vm.state.value.command.stdout.trim())
+        assertEquals("${project.path}/sub", vm.state.value.currentWorkingDirectory)
+        assertEquals("main", vm.state.value.currentGitBranch)
+    }
+
+    @Test fun serverEntriesAreValidatedBeforeSaving() {
+        val vm = PocketDevViewModel(app, SavedStateHandle())
+        vm.openSetup()
+        fun problem(change: (ProfileEditorState) -> ProfileEditorState): String {
+            vm.updateEditor(change)
+            assertFalse(vm.saveEditor())
+            assertNull(vm.state.value.profile)
+            return vm.state.value.editor.error!!
+        }
+        assertTrue(problem { it }.contains("host"))
+        assertTrue(problem { it.copy(host = "my server") }.contains("host"))
+        assertTrue(problem { it.copy(host = "server") }.contains("username"))
+        assertTrue(problem { it.copy(username = "me", port = "70000") }.contains("port"))
+        assertTrue(problem { it.copy(port = "22") }.contains("password"))
+    }
+
+    @Test fun forgejoTokenStaysWithItsInstance() {
+        val vm = PocketDevViewModel(app, SavedStateHandle())
+        val first = RepositorySettings(ForgejoConfig("http://127.0.0.1:1", allowHttp = true))
+        vm.saveRepositories(first, "token-1")
+        assertTrue(vm.state.value.hasForgejoToken)
+        assertFalse(app.getSharedPreferences("pocketdev-secrets", Context.MODE_PRIVATE).all.toString().contains("token-1"))
+        await { vm.state.value.forgejoStatus.state == CheckState.FAILED }
+        assertTrue(PocketDevViewModel(app, SavedStateHandle()).state.value.hasForgejoToken)
+        vm.saveRepositories(RepositorySettings(ForgejoConfig("http://127.0.0.1:2", allowHttp = true)))
+        assertFalse(vm.state.value.hasForgejoToken)
+        vm.saveRepositories(first)
+        assertFalse(vm.state.value.hasForgejoToken)
+    }
+}

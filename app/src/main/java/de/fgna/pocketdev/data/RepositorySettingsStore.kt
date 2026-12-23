@@ -6,6 +6,7 @@ import de.fgna.pocketdev.project.GitProvider
 import de.fgna.pocketdev.project.RepositorySettings
 
 internal class RepositorySettingsStore(context: Context) {
+    private val secrets = SecureSecretStore(context)
     private val prefs = context.getSharedPreferences("repository-settings", Context.MODE_PRIVATE)
 
     fun load(): RepositorySettings = runCatching {
@@ -29,5 +30,17 @@ internal class RepositorySettingsStore(context: Context) {
             prefs.edit().putString("providers", previous).commit()
             error("Could not save repository settings. Check device storage.")
         }
+    }
+
+    /** The token is bound to the instance it was entered for and is never offered to another one. */
+    fun token(config: ForgejoConfig): String? = secrets.get(TOKEN)
+        ?.takeIf { it.substringBefore('\n') == config.base }?.substringAfter('\n')
+
+    fun saveToken(config: ForgejoConfig, token: String) = secrets.put(TOKEN, "${config.base}\n$token")
+
+    fun removeToken() = secrets.remove(TOKEN)
+
+    private companion object {
+        const val TOKEN = "forgejo-token"
     }
 }
