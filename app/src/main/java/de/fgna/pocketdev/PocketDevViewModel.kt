@@ -132,8 +132,13 @@ class PocketDevViewModel(
     private val _state = MutableStateFlow(loadInitialState())
     val state: StateFlow<PocketDevState> = _state.asStateFlow()
 
-    fun captureCommandInput(tabId: String): CommandInputHandle? =
-        if (_state.value.sessions[tabId]?.command?.running == true) executor.captureInput(tabId) else null
+    fun captureCommandInput(tabId: String): CommandInputHandle? {
+        val state = _state.value
+        val command = state.command
+        if (state.commandSessionId != tabId || !command.running ||
+            command.startedAtMs == null || command.awaitingSudoPassword) return null
+        return executor.captureInput(tabId)
+    }
 
     init {
         refreshGitKeyStatus()
@@ -763,7 +768,7 @@ class PocketDevViewModel(
 
         updateState { it.copy(pendingProjectCreate = null) }
         updateSession(request.tabId) {
-            it.copy(command = it.command.copy(running = true, stdout = "", stderr = "", outputTail = "", outputTruncated = false, discardingCodexLine = false, exitCode = null, connectionError = null))
+            it.copy(command = it.command.copy(running = true, startedAtMs = null, inputPrompt = null, inputPromptGeneration = 0, stdout = "", stderr = "", outputTail = "", outputTruncated = false, discardingCodexLine = false, exitCode = null, connectionError = null))
         }
         viewModelScope.launch {
             var result: CommandUiState? = null
@@ -879,7 +884,7 @@ class PocketDevViewModel(
 
         if (project != null && !skipProjectCheck) {
             updateSession(tabId) {
-                it.copy(command = it.command.copy(running = true, stdout = "", stderr = "", outputTail = "", outputTruncated = false, discardingCodexLine = false, exitCode = null, connectionError = null))
+                it.copy(command = it.command.copy(running = true, startedAtMs = null, inputPrompt = null, inputPromptGeneration = 0, stdout = "", stderr = "", outputTail = "", outputTruncated = false, discardingCodexLine = false, exitCode = null, connectionError = null))
             }
             viewModelScope.launch {
                 var stdout = ""
@@ -949,7 +954,7 @@ class PocketDevViewModel(
         }
 
         updateSession(tabId) {
-            it.copy(command = it.command.copy(running = true, stdout = "", stderr = "", outputTail = "", outputTruncated = false, discardingCodexLine = false, exitCode = null, connectionError = null))
+            it.copy(command = it.command.copy(running = true, startedAtMs = null, inputPrompt = null, inputPromptGeneration = 0, stdout = "", stderr = "", outputTail = "", outputTruncated = false, discardingCodexLine = false, exitCode = null, connectionError = null))
         }
 
         val executedCommand = if (CodexProgress.enabled(commandText)) codexLoggedCommand(projectCommand) else projectCommand

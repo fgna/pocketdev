@@ -41,7 +41,7 @@ You need an Android device running Android 8.0 (API 26) or newer and an existing
 5. Choose an action profile and adjust the project commands to match your build environment. Use the command field or saved favorites for other tasks.
 6. For Android projects, build the APK on the server and use **Get APK**. If multiple artifacts are discovered, select the intended file; PocketDev remembers the selection for the project and verifies its SHA-256 before installation.
 
-For interactive CLI tools, use the SSH terminal. The command runner opens an Input dialog for recognized prompts, but arbitrary or silent stdin waits may not be detected. Use the terminal for those cases.
+For interactive CLI tools, use the SSH terminal. The command runner opens an Input dialog for recognized prompts, and you can tap **Input** beside **Stop** for silent waits. Manual replies start masked.
 
 PocketDev 1.x is maintained through GitHub issues. Features described here reflect the development branch and may be newer than the latest published APK.
 
