@@ -57,12 +57,26 @@ When a GitHub Release for a `v*` tag is published, or when the workflow is dispa
 
 1. checks out that exact release tag;
 2. runs the unit tests and builds the unsigned release APK;
-3. zip-aligns the APK;
-4. signs it with Android SDK `apksigner`;
+3. checks that Gradle aligned the APK;
+4. signs it with Android SDK `apksigner`, keeping every byte outside the signature unchanged;
 5. verifies the APK and prints the signing certificate SHA-256 fingerprint;
 6. uploads `PocketDev-<version>.apk` to the existing GitHub Release.
 
 The workflow intentionally does not overwrite an existing release asset. A duplicate asset therefore fails rather than silently replacing a binary that F-Droid may already have verified.
+
+## Reproducibility check
+
+F-Droid copies the published signature onto its own unsigned build and rejects the release if it does not verify. Check
+this for a published APK with a build of the same tag:
+
+```bash
+./gradlew clean assembleRelease
+pip install apksigcopier
+apksigcopier compare PocketDev-<version>.apk --unsigned app/build/outputs/apk/release/app-release-unsigned.apk
+```
+
+Changing the `apksigner` options in the workflow, in particular `--alignment-preserved` and `--v1-signing-enabled`,
+breaks this comparison.
 
 ## F-Droid metadata
 
