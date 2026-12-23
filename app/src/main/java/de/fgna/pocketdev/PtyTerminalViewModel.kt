@@ -4,108 +4,151 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import de.fgna.pocketdev.data.SshProfileRepository
+import de.fgna.pocketdev.ssh.InputPromptDetector
 import de.fgna.pocketdev.ssh.PtyTerminalSession
 import de.fgna.pocketdev.ssh.SshProfile
 import de.fgna.pocketdev.ssh.TerminalScreen
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 data class PtyTerminalState(
     val output: String = "",
     val running: Boolean = false,
-    val started: Boolean = false,
-    val columns: Int = 80,
-    val rows: Int = 24,
     val error: String? = null,
+    /** The program appears to wait for a password, token or passphrase. */
+    val secretPrompt: Boolean = false,
+    /** Distinguishes successive sessions, so input drafted for one never reaches the next. */
+    val session: Long = 0,
 )
 
+enum class TerminalKey(private val final: Char) {
+    UP('A'), DOWN('B'), RIGHT('C'), LEFT('D');
+
+    fun sequence(applicationMode: Boolean): String = (if (applicationMode) "\u001bO" else "\u001b[") + final
+}
+
 /** Retains a tab's live PTY and screen through Android Activity recreation. */
+@OptIn(ExperimentalCoroutinesApi::class)
 class PtyTerminalViewModel(application: Application) : AndroidViewModel(application) {
     // Cleanup must outlive viewModelScope cancellation during Activity teardown.
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // One writer at a time, in the order of the taps. Independent IO coroutines could swap keystrokes.
+    private val writes = Dispatchers.IO.limitedParallelism(1)
     private var session = PtyTerminalSession()
     private var screen = TerminalScreen()
     @Volatile private var generation = 0L
     private val _state = MutableStateFlow(PtyTerminalState())
     val state = _state.asStateFlow()
-    private var identity: String? = null
-    @Volatile private var viewportColumns = 80
+    private var target: Pair<SshProfile, String>? = null
+    @Volatile private var viewport = 80 to 24
+    private var resizeJob: Job? = null
 
     fun start(profile: SshProfile, directory: String) {
-        val id = "${profile.host}:${profile.port}:${profile.username}:$directory"
-        if (identity == id) return
+        // The login shell setting does not affect a terminal; everything else identifies the connection.
+        val requested = profile.copy(loginShell = true) to directory
+        if (target == requested) return
+        target = requested
+        connect()
+    }
+
+    fun reconnect() {
+        if (!_state.value.running) connect()
+    }
+
+    private fun connect() {
+        val (profile, directory) = target ?: return
         val previous = session
         // Closing an SSH socket may block; never perform it from a Compose callback.
         cleanupScope.launch { previous.close() }
-        session = PtyTerminalSession()
-        screen = TerminalScreen(viewportColumns, 24)
-        val current = session
-        val currentScreen = screen
+        val current = PtyTerminalSession()
+        val currentScreen = TerminalScreen(viewport.first, viewport.second)
+        session = current
+        screen = currentScreen
         val token = ++generation
-        identity = id
-        _state.value = PtyTerminalState(started = true, running = true, columns = viewportColumns)
+        _state.value = PtyTerminalState(running = true, session = token)
         viewModelScope.launch {
             try {
                 val secret = withContext(Dispatchers.IO) {
                     SshProfileRepository(getApplication()).loadSecret()
                 } ?: error("No SSH credentials stored")
                 if (token != generation) return@launch
-                current.run(profile, secret, directory, columns = { viewportColumns }) { chunk ->
+                current.run(profile, secret, directory, size = { viewport }) { chunk ->
                     currentScreen.accept(chunk)
+                    currentScreen.takeReplies().takeIf(String::isNotEmpty)?.let { current.send(it) }
                     val rendered = currentScreen.renderWithScrollback()
-                    if (token == generation) _state.update { it.copy(output = rendered) }
+                    val secretPrompt = InputPromptDetector.asksForSecret(currentScreen.textBeforeCursor())
+                    _state.update { if (it.session == token) it.copy(output = rendered, secretPrompt = secretPrompt) else it }
                 }
-                if (token == generation) {
-                    _state.update { it.copy(running = false, output = it.output + "\n[SSH terminal closed]") }
-                }
+                finish(token, null)
             } catch (error: Exception) {
-                if (token == generation) {
-                    _state.update {
-                        it.copy(running = false, error = error.message ?: "SSH terminal failed")
-                    }
-                }
+                finish(token, error.message ?: "SSH terminal failed")
             }
         }
     }
 
-    /** All SSH output-stream operations execute away from Compose's main thread. */
-    fun send(text: String, clearOnSuccess: (() -> Unit)? = null) {
-        val current = session
-        val token = generation
-        viewModelScope.launch {
-            val accepted = withContext(Dispatchers.IO) { current.send(text) }
-            if (token != generation) return@launch
-            if (accepted) clearOnSuccess?.invoke()
-            else _state.update { it.copy(error = "Terminal input was not sent. Check the SSH connection.") }
-        }
+    private fun finish(token: Long, error: String?) = _state.update {
+        if (it.session != token || !it.running) it
+        else it.copy(running = false, secretPrompt = false, error = error, output = it.output + "\n[SSH terminal closed]")
     }
+
+    /** All SSH output-stream operations execute away from Compose's main thread. */
+    fun send(text: String) = write { it.send(text) }
+
+    /**
+     * Submit a line. Enter is a carriage return, as on a real keyboard: programs in raw mode, such as
+     * Claude Code, read a line feed as "insert a new line" instead of "submit".
+     */
+    fun sendLine(text: String, onSent: () -> Unit = {}) = write(onSent) {
+        if (text.isEmpty()) it.send(ENTER)
+        // Full-screen programs treat text and Enter arriving together as a paste and do not submit it.
+        else it.send(text) && run { Thread.sleep(PASTE_GAP_MS); it.send(ENTER) }
+    }
+
+    fun press(key: TerminalKey) = send(key.sequence(screen.applicationCursorKeys))
 
     fun interrupt() = send("\u0003")
 
-    /** Called by the measured viewport, including after rotation. Avoid redundant SSH resizes. */
-    fun resizeToViewport(columns: Int) {
-        val width = columns.coerceIn(20, 160)
-        if (viewportColumns == width) return
-        viewportColumns = width
-        resize(width, _state.value.rows)
-    }
-
-    fun resize(columns: Int, rows: Int) {
+    private fun write(onSent: () -> Unit = {}, block: (PtyTerminalSession) -> Boolean) {
         val current = session
-        val currentScreen = screen
         val token = generation
         viewModelScope.launch {
-            val resized = withContext(Dispatchers.IO) { current.resize(columns, rows) }
+            val accepted = withContext(writes) { block(current) }
             if (token != generation) return@launch
-            // The SSH channel may still be connecting; allocatePTY reads viewportColumns on start.
-            if (resized || _state.value.running) {
-                _state.update { it.copy(columns = columns, rows = rows, output = currentScreen.run { resize(columns, rows); renderWithScrollback() }) }
+            if (accepted) {
+                _state.update { it.copy(error = null) }
+                onSent()
+            } else _state.update { it.copy(error = "Terminal input was not sent. Check the SSH connection.") }
+        }
+    }
+
+    /** Called by the measured viewport, including after rotation and while the keyboard animates. */
+    fun resizeToViewport(columns: Int, rows: Int) {
+        val size = columns.coerceIn(20, 160) to rows.coerceIn(5, 100)
+        if (viewport == size) return
+        viewport = size
+        resizeJob?.cancel()
+        resizeJob = viewModelScope.launch {
+            delay(RESIZE_SETTLE_MS)
+            val current = session
+            val currentScreen = screen
+            val token = generation
+            withContext(writes) {
+                val (width, height) = viewport
+                // Still connecting: the PTY is allocated with the latest viewport.
+                current.resize(width, height)
+                currentScreen.resize(width, height)
+            }
+            if (token == generation && _state.value.running) {
+                _state.update { it.copy(output = currentScreen.renderWithScrollback()) }
             }
         }
     }
@@ -113,8 +156,8 @@ class PtyTerminalViewModel(application: Application) : AndroidViewModel(applicat
     fun close() {
         generation++
         val closing = session
-        identity = null
-        _state.update { it.copy(running = false) }
+        target = null
+        _state.update { it.copy(running = false, secretPrompt = false, session = generation) }
         cleanupScope.launch { closing.close() }
     }
 
@@ -124,5 +167,11 @@ class PtyTerminalViewModel(application: Application) : AndroidViewModel(applicat
         val closing = session
         cleanupScope.launch { closing.close() }
         super.onCleared()
+    }
+
+    private companion object {
+        const val ENTER = "\r"
+        const val PASTE_GAP_MS = 60L
+        const val RESIZE_SETTLE_MS = 150L
     }
 }

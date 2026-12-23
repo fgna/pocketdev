@@ -1,5 +1,7 @@
-- Connect to an SSH server and run commands without configuring a Git provider or project.
-- Open an interactive SSH terminal and select text from its scrollback.
-- Tap Input beside Stop to reply to a running command even when no prompt appears.
-- Recognize token, API key and keytool prompts and mask sensitive replies by default.
-- Choose which APK to download when a project produces several builds.
+- Setup wizard and connection status for SSH and Forgejo
+- Projects and issue drafts on self-hosted Forgejo
+- SSH terminal for full-screen programs, with hidden password input
+- Ed25519 and ECDSA keys; SHA-256 host fingerprints
+- Input button for running commands; choose between several APKs
+- Stop reliably ends remote commands, also while connecting
+- Fixed crash on lost connections and altered indentation in multi-line commands

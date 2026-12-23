@@ -12,6 +12,7 @@ data class ProjectConfig(
     val actionOrder: List<String> = emptyList(),
     val commandFavorites: List<String> = emptyList(),
     val apkPath: String = "",
+    val provider: GitProvider = GitProvider.GitHub,
 ) {
     fun withCommandFavorite(command: String, saved: Boolean): ProjectConfig {
         if (command.isBlank()) return this
@@ -73,8 +74,8 @@ object ProjectCommandBuilder {
         require(project.remotePath.startsWith("/") && project.remotePath != "/" && '\u0000' !in project.remotePath) {
             "Use an absolute project directory other than /"
         }
-        require(project.githubRepository.isBlank() || Regex("^[^/\\s]+/[^/\\s]+$").matches(project.githubRepository)) {
-            "GitHub repository must use owner/name format"
+        require(project.githubRepository.isBlank() || RepositoryEndpoint.validName(project.githubRepository)) {
+            "Git repository must use owner/name format"
         }
         ApkArtifactPath.validateOptional(project.apkPath)
         configuredActions(project, profiles)
@@ -112,12 +113,13 @@ object ProjectCommandBuilder {
         require(trimmedCommand.isNotBlank()) { "Project command is blank." }
         require(token.matches(Regex("^[A-Za-z0-9._-]+$"))) { "Working-directory token is invalid." }
         val marker = "$CWD_MARKER_PREFIX$token:"
-        return """
-            $changeDirectory && {
-              trap 'rc=${'$'}?; printf "\n$marker%s\n" "${'$'}PWD"; exit "${'$'}rc"' EXIT
-              $trimmedCommand
-            }
-        """.trimIndent()
+        // Assembled line by line: trimIndent would also strip indentation from the user's own lines.
+        return listOf(
+            "$changeDirectory && {",
+            "trap 'rc=\$?; printf \"\\n$marker%s\\n\" \"\$PWD\"; exit \"\$rc\"' EXIT",
+            trimmedCommand,
+            "}",
+        ).joinToString("\n")
     }
 
     fun extractWorkingDirectory(stdout: String, token: String): String? {
@@ -136,4 +138,3 @@ object ProjectCommandBuilder {
 
     fun shellQuote(value: String): String = "'" + value.replace("'", "'\"'\"'") + "'"
 }
-

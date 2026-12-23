@@ -54,7 +54,7 @@ jobs:
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/pocketdev-release.jks"
           chmod 600 "$RUNNER_TEMP/pocketdev-release.jks"
 
-      - name: Align and sign APK
+      - name: Sign APK
         id: sign
         env:
           STORE_PASSWORD: ${{ secrets.POCKETDEV_RELEASE_STORE_PASSWORD }}
@@ -72,25 +72,34 @@ jobs:
           APKSIGNER="$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION/apksigner"
 
           UNSIGNED_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
-          ALIGNED_APK="$RUNNER_TEMP/app-release-aligned.apk"
           VERSION="${TAG#v}"
           SIGNED_APK="PocketDev-${VERSION}.apk"
 
           test -f "$UNSIGNED_APK"
-          "$ZIPALIGN" -p -f 4 "$UNSIGNED_APK" "$ALIGNED_APK"
+          # Gradle already aligned the APK. Every byte outside the signature must stay the same, otherwise
+          # F-Droid cannot match this APK with its own build. minSdk 26 does not need v1 signatures.
+          "$ZIPALIGN" -c -p 4 "$UNSIGNED_APK"
 
-          "$APKSIGNER" sign             --ks "$RUNNER_TEMP/pocketdev-release.jks"             --ks-key-alias "$KEY_ALIAS"             --ks-pass env:STORE_PASSWORD             --key-pass env:KEY_PASSWORD             --out "$SIGNED_APK"             "$ALIGNED_APK"
+          "$APKSIGNER" sign \
+            --ks "$RUNNER_TEMP/pocketdev-release.jks" \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:STORE_PASSWORD \
+            --key-pass env:KEY_PASSWORD \
+            --alignment-preserved true \
+            --v1-signing-enabled false \
+            --out "$SIGNED_APK" \
+            "$UNSIGNED_APK"
 
           "$APKSIGNER" verify --verbose --print-certs "$SIGNED_APK"
 
-          FINGERPRINT="$("$APKSIGNER" verify --print-certs "$SIGNED_APK" 2>/dev/null             | sed -n 's/^Signer #1 certificate SHA-256 digest: \(.*\)/\1/p')"
+          FINGERPRINT="$("$APKSIGNER" verify --print-certs "$SIGNED_APK" 2>/dev/null | sed -n 's/^Signer #1 certificate SHA-256 digest: \(.*\)/\1/p')"
           test -n "$FINGERPRINT"
 
           {
             echo "### Release APK"
             echo
-            echo "- Asset: `$SIGNED_APK`"
-            echo "- Signing certificate SHA-256: `$FINGERPRINT`"
+            echo "- Asset: \`$SIGNED_APK\`"
+            echo "- Signing certificate SHA-256: \`$FINGERPRINT\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
           echo "apk=$SIGNED_APK" >> "$GITHUB_OUTPUT"

@@ -18,6 +18,14 @@ internal object InputPromptDetector {
     private val secret = Regex("""(?i)password|passphrase|token|api[ _-]?key|secret|verification\s+code""")
     fun maskByDefault(prompt: String?): Boolean = prompt == null || secret.containsMatchIn(prompt)
 
+    private val secretQuestion = Regex("""(?i)(?:password|passphrase|passcode|token|api[ _-]?key|secret|verification code|\bpin\b)[^\r\n]{0,80}[:?]\s*(?:\[WARNING: [^\]]*\]\s*)?$""")
+
+    /**
+     * Whether a terminal's cursor waits behind a question for a secret, such as "[sudo] password for me:".
+     * Used only to mask local input, so a false positive is harmless and any prefix is accepted.
+     */
+    fun asksForSecret(line: String): Boolean = secretQuestion.containsMatchIn(line.takeLast(200))
+
     // keytool may append a warning and ask for confirmation without a line break.
     private val keytool = Regex(
         """(?i)(?:^|[\r\n]|:\s*|\]\s*)(Enter keystore password:|Re-enter new password:)[ \t]*(?:\[WARNING: Input may be visible[^\]\r\n]{0,80}\]\s*)?$"""

@@ -1,20 +1,18 @@
 package de.fgna.pocketdev.artifact
 
-import com.hierynomus.sshj.key.KeyAlgorithms
 import de.fgna.pocketdev.project.ApkArtifactPath
 import de.fgna.pocketdev.project.ProjectCommandBuilder
 import de.fgna.pocketdev.project.ProjectConfig
-import de.fgna.pocketdev.ssh.AuthMode
+import de.fgna.pocketdev.ssh.SshConnectionFactory
+import de.fgna.pocketdev.ssh.SshFailureKind
 import de.fgna.pocketdev.ssh.SshProfile
+import de.fgna.pocketdev.ssh.sshFailureKind
 import de.fgna.pocketdev.transfer.TransferActivityRegistry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import net.schmizz.sshj.DefaultSecurityProviderConfig
 import net.schmizz.sshj.SSHClient
 import java.io.File
 import java.io.FileInputStream
-import java.net.Inet4Address
-import java.net.InetAddress
 import java.security.MessageDigest
 
 interface ArtifactRetriever {
@@ -51,6 +49,8 @@ class SshArtifactRetriever : ArtifactRetriever {
                     // An ambiguous/unsafe artifact selection is a configuration
                     // decision, not an SSH transient; retrying cannot fix it.
                     if (error is IllegalArgumentException) throw error
+                    // Repeating rejected credentials can lock the account or ban the phone's address.
+                    if (sshFailureKind(error) != SshFailureKind.UNREACHABLE) throw error
                     lastFailure = error
                     cleanupDestination(destinationDir)
                     if (attempt < MAX_DOWNLOAD_ATTEMPTS - 1) {
@@ -74,86 +74,46 @@ class SshArtifactRetriever : ArtifactRetriever {
         secret: String,
         project: ProjectConfig,
         destinationDir: File,
-    ): DownloadedArtifact {
-        val ssh = connect(profile)
-        try {
-            authenticate(ssh, profile, secret)
-            val relativePath = discoverLatestApk(ssh, project)
-            val remotePath = relativePath
-            val remoteSha256 = remoteSha256(ssh, remotePath)
+    ): DownloadedArtifact = SshConnectionFactory.withClient(profile, secret) { ssh ->
+        val relativePath = discoverLatestApk(ssh, project)
+        val remotePath = relativePath
+        val remoteSha256 = remoteSha256(ssh, remotePath)
 
-            cleanupDestination(destinationDir)
-            destinationDir.mkdirs()
+        cleanupDestination(destinationDir)
+        destinationDir.mkdirs()
 
-            // Use a fresh local filename for every retrieval. Android's package installer may
-            // reuse/carry cached state for an identical FileProvider URI even after the backing
-            // cache file has been replaced, which can result in installing an older APK.
-            val remoteName = remotePath.substringAfterLast('/').ifBlank { "pocketdev-build.apk" }
-            val baseName = remoteName.removeSuffix(".apk")
-            val uniqueName = "$baseName-${System.currentTimeMillis()}.apk"
-            val localFile = File(destinationDir, uniqueName)
+        // Use a fresh local filename for every retrieval. Android's package installer may
+        // reuse/carry cached state for an identical FileProvider URI even after the backing
+        // cache file has been replaced, which can result in installing an older APK.
+        val remoteName = remotePath.substringAfterLast('/').ifBlank { "pocketdev-build.apk" }
+        val baseName = remoteName.removeSuffix(".apk")
+        val uniqueName = "$baseName-${System.currentTimeMillis()}.apk"
+        val localFile = File(destinationDir, uniqueName)
 
-            ssh.newSFTPClient().use { sftp ->
-                sftp.get(remotePath, localFile.absolutePath)
-            }
-            require(localFile.isFile && localFile.length() > 0L) { "APK download completed without a readable local file." }
-
-            val localSha256 = localSha256(localFile)
-            require(localSha256.equals(remoteSha256, ignoreCase = true)) {
-                "APK integrity check failed: server and downloaded SHA-256 differ."
-            }
-            File(localFile.absolutePath + VERIFIED_SUFFIX).writeText(localSha256)
-            ArtifactDownloadHistory.recordSuccessfulDownload(destinationDir, localFile, localSha256)
-
-            return DownloadedArtifact(
-                remotePath = remotePath,
-                localFile = localFile,
-                sizeBytes = localFile.length(),
-                sha256 = localSha256,
-            )
-        } finally {
-            runCatching { ssh.disconnect() }
-            runCatching { ssh.close() }
+        ssh.newSFTPClient().use { sftp ->
+            sftp.get(remotePath, localFile.absolutePath)
         }
+        require(localFile.isFile && localFile.length() > 0L) { "APK download completed without a readable local file." }
+
+        val localSha256 = localSha256(localFile)
+        require(localSha256.equals(remoteSha256, ignoreCase = true)) {
+            "APK integrity check failed: server and downloaded SHA-256 differ."
+        }
+        File(localFile.absolutePath + VERIFIED_SUFFIX).writeText(localSha256)
+        ArtifactDownloadHistory.recordSuccessfulDownload(destinationDir, localFile, localSha256)
+
+        DownloadedArtifact(
+            remotePath = remotePath,
+            localFile = localFile,
+            sizeBytes = localFile.length(),
+            sha256 = localSha256,
+        )
     }
 
     private fun cleanupDestination(destinationDir: File) {
         destinationDir.mkdirs()
         destinationDir.listFiles()?.forEach { old ->
             if (old.isFile && !ArtifactDownloadHistory.shouldPreserveDuringCleanup(old)) old.delete()
-        }
-    }
-
-    private fun connect(profile: SshProfile): SSHClient {
-        val failures = mutableListOf<String>()
-        for (target in resolveTargets(profile.host)) {
-            val candidate = createAndroidCompatibleClient().apply {
-                addHostKeyVerifier(profile.hostKeySha256.trim())
-            }
-            try {
-                candidate.connect(target, profile.port)
-                return candidate
-            } catch (error: Exception) {
-                failures += "$target:${profile.port} -> ${error.message ?: error::class.java.simpleName}"
-                runCatching { candidate.disconnect() }
-                runCatching { candidate.close() }
-            }
-        }
-        error("Could not connect to ${profile.host}:${profile.port}. Tried: ${failures.joinToString(" | ")}")
-    }
-
-    private fun authenticate(ssh: SSHClient, profile: SshProfile, secret: String) {
-        when (profile.authMode) {
-            AuthMode.PASSWORD -> ssh.authPassword(profile.username, secret)
-            AuthMode.PRIVATE_KEY -> {
-                val keyFile = kotlin.io.path.createTempFile("pocketdev-key", ".pem").toFile()
-                try {
-                    keyFile.writeText(secret)
-                    ssh.authPublickey(profile.username, ssh.loadKeys(keyFile.absolutePath))
-                } finally {
-                    keyFile.delete()
-                }
-            }
         }
     }
 
@@ -216,37 +176,23 @@ class SshArtifactRetriever : ArtifactRetriever {
         }
     }
 
-    private fun localSha256(file: File): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        FileInputStream(file).use { input ->
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            while (true) {
-                val count = input.read(buffer)
-                if (count <= 0) break
-                digest.update(buffer, 0, count)
-            }
-        }
-        return digest.digest().joinToString("") { byte -> "%02x".format(byte) }
-    }
-
-    private fun createAndroidCompatibleClient(): SSHClient {
-        val config = DefaultSecurityProviderConfig().apply {
-            setKeyAlgorithms(listOf(KeyAlgorithms.RSASHA512(), KeyAlgorithms.RSASHA256()))
-        }
-        return SSHClient(config)
-    }
-
-    private fun resolveTargets(host: String): List<String> = InetAddress.getAllByName(host)
-        .toList()
-        .sortedByDescending { it is Inet4Address }
-        .mapNotNull { it.hostAddress }
-        .distinct()
-        .ifEmpty { listOf(host) }
-
     companion object {
         const val VERIFIED_SUFFIX = ".sha256-verified"
         private const val MAX_DOWNLOAD_ATTEMPTS = 3
         private const val RETRY_DELAY_MS = 750L
         private val SHA256 = Regex("^[0-9a-fA-F]{64}$")
+
+        fun localSha256(file: File): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            FileInputStream(file).use { input ->
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count <= 0) break
+                    digest.update(buffer, 0, count)
+                }
+            }
+            return digest.digest().joinToString("") { byte -> "%02x".format(byte) }
+        }
     }
 }

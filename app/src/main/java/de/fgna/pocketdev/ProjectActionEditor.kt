@@ -21,6 +21,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import de.fgna.pocketdev.project.RepositorySettings
+import de.fgna.pocketdev.project.RepositoryEndpoint
 import de.fgna.pocketdev.project.ActionDefinition
 import de.fgna.pocketdev.project.ActionProfile
 import de.fgna.pocketdev.project.ActionProfileResolver
@@ -31,6 +33,7 @@ import java.util.UUID
 @Composable
 internal fun ProjectDialog(
     state: ProjectEditorState,
+    repositories: RepositorySettings,
     editingExisting: Boolean,
     profiles: List<ActionProfile>,
     profileUseCount: Int,
@@ -54,7 +57,7 @@ internal fun ProjectDialog(
     }.isSuccess
     val apkPathValid = runCatching { ApkArtifactPath.validateOptional(state.apkPath.trim()) }.isSuccess
     val validationError = state.validationError(profiles)
-    val repositoryValid = state.githubRepository.isBlank() || Regex("^[^/\\s]+/[^/\\s]+$").matches(state.githubRepository.trim())
+    val repositoryValid = state.githubRepository.isBlank() || RepositoryEndpoint.validName(state.githubRepository.trim())
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -69,10 +72,11 @@ internal fun ProjectDialog(
                     supportingText = { Text("Absolute project directory on the SSH server, e.g. /srv/service") },
                     isError = state.remotePath.isNotBlank() && !remotePathValid,
                 )
+                ProviderPicker(repositories, state.provider) { provider -> onChange { it.copy(provider = provider) } }
                 OutlinedTextField(
                     value = state.githubRepository,
                     onValueChange = { value -> onChange { it.copy(githubRepository = value) } },
-                    label = { Text("GitHub repository (optional)") },
+                    label = { Text("${state.provider} repository (optional)") },
                     supportingText = { Text("owner/name; leave empty for an existing directory") },
                     isError = !repositoryValid, singleLine = true,
                 )

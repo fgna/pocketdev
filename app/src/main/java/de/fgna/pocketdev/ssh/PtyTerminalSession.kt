@@ -1,15 +1,10 @@
 package de.fgna.pocketdev.ssh
 
-import com.hierynomus.sshj.key.KeyAlgorithms
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import net.schmizz.sshj.DefaultSecurityProviderConfig
 import net.schmizz.sshj.SSHClient
-import net.schmizz.sshj.common.SecurityUtils
 import net.schmizz.sshj.connection.channel.direct.Session
-import net.schmizz.sshj.transport.verification.HostKeyVerifier
 import java.io.OutputStream
-import java.security.PublicKey
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -17,10 +12,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  * A shell with a real SSH PTY allows interactive programs to read from /dev/tty.
  */
 class PtyTerminalSession {
-    private var ssh: SSHClient? = null
-    private var session: Session? = null
-    private var shell: Session.Shell? = null
-    private var input: OutputStream? = null
+    @Volatile private var ssh: SSHClient? = null
+    @Volatile private var session: Session? = null
+    @Volatile private var shell: Session.Shell? = null
+    @Volatile private var input: OutputStream? = null
     private val active = AtomicBoolean(false)
     private val activityId = java.util.UUID.randomUUID().toString()
 
@@ -28,7 +23,7 @@ class PtyTerminalSession {
         profile: SshProfile,
         secret: String,
         directory: String,
-        columns: () -> Int,
+        size: () -> Pair<Int, Int>,
         onOutput: (String) -> Unit,
     ): Unit = withContext(Dispatchers.IO) {
         require(profile.hostKeySha256.isNotBlank()) { "Trust this SSH host in PocketDev first." }
@@ -36,32 +31,23 @@ class PtyTerminalSession {
         check(active.compareAndSet(false, true)) { "PTY session is already running" }
         PtyActivityRegistry.begin(activityId)
         try {
-            val client = SSHClient(DefaultSecurityProviderConfig().apply {
-                setKeyAlgorithms(listOf(KeyAlgorithms.RSASHA512(), KeyAlgorithms.RSASHA256()))
+            // Keepalive detects a lost network; otherwise a dead terminal would look alive forever.
+            val client = SshConnectionFactory.connect(profile, keepAlive = true, onClient = {
+                ssh = it
+                check(active.get()) { "Terminal closed" }
             })
-            ssh = client
-            client.addHostKeyVerifier(profile.hostKeySha256.trim())
-            client.connect(profile.host, profile.port)
-            when (profile.authMode) {
-                AuthMode.PASSWORD -> client.authPassword(profile.username, secret)
-                AuthMode.PRIVATE_KEY -> {
-                    val key = kotlin.io.path.createTempFile("pocketdev-pty-key", ".pem").toFile()
-                    try {
-                        key.writeText(secret)
-                        client.authPublickey(profile.username, client.loadKeys(key.absolutePath))
-                    } finally {
-                        key.delete()
-                    }
-                }
-            }
+            SshConnectionFactory.authenticate(client, profile, secret)
             val channel = client.startSession()
             session = channel
-            channel.allocatePTY("xterm", columns().coerceIn(20, 160), 24, 0, 0, emptyMap())
+            val (columns, rows) = size()
+            channel.allocatePTY("xterm", columns, rows, 0, 0, emptyMap())
             val remote = channel.startShell()
             shell = remote
             input = remote.outputStream
             // A viewport measurement can arrive during SSH authentication.
-            runCatching { remote.changeWindowDimensions(columns().coerceIn(20, 160), 24, 0, 0) }
+            size().let { (width, height) ->
+                if (width != columns || height != rows) runCatching { remote.changeWindowDimensions(width, height, 0, 0) }
+            }
             // Never leave users in $HOME when the project directory is missing.
             // A failed initial write also aborts the PTY instead of showing a misleading shell.
             check(send(projectStartupCommand(directory))) {
@@ -78,13 +64,16 @@ class PtyTerminalSession {
             }
             remote.join()
             Unit // PTY shell exit status is not a reliable command result.
+        } catch (error: java.io.IOException) {
+            if (active.get()) throw error // Otherwise close() ended the connection on purpose.
         } finally {
             active.set(false)
             PtyActivityRegistry.end(activityId)
-            runCatching { shell?.close() }
-            runCatching { session?.close() }
+            // Disconnect first: closing a channel waits for the server, which waits for the shell.
             runCatching { ssh?.disconnect() }
             runCatching { ssh?.close() }
+            runCatching { shell?.close() }
+            runCatching { session?.close() }
             input = null
             shell = null
             session = null
@@ -110,8 +99,7 @@ class PtyTerminalSession {
 
     fun close() {
         active.set(false)
-        runCatching { shell?.close() }
-        runCatching { session?.close() }
+        // Hangs up the remote terminal; run() then releases its own channels.
         runCatching { ssh?.disconnect() }
     }
 

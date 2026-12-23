@@ -69,7 +69,7 @@ fun FileTransferScreen(
             return@rememberLauncherForActivityResult
         }
         runCatching {
-            context.contentResolver.takePersistableUriPermission(uri, grantedFlags)
+            context.contentResolver.takePersistableUriPermission(uri, requiredFlags)
         }.onSuccess {
             vm.setPhoneTree(uri)
         }.onFailure { error ->

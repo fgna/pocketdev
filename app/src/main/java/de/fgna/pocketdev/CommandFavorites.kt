@@ -6,9 +6,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -16,6 +13,7 @@ import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.painterResource
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,7 +40,7 @@ internal fun CommandFavorites(
             enabled = command.isNotBlank(),
         ) {
             Icon(
-                imageVector = if (saved) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                painter = painterResource(if (saved) R.drawable.ic_star else R.drawable.ic_star_border),
                 contentDescription = if (saved) "Remove command from favorites" else "Save command to favorites",
             )
         }
@@ -70,7 +68,7 @@ internal fun CommandFavorites(
                                     Text(favorite, maxLines = 4, overflow = TextOverflow.Ellipsis)
                                 }
                                 IconButton(onClick = { onFavoriteChange(project.id, favorite, false) }) {
-                                    Icon(Icons.Filled.Star, contentDescription = "Remove favorite: $favorite")
+                                    Icon(painterResource(R.drawable.ic_star), contentDescription = "Remove favorite: $favorite")
                                 }
                             }
                         }

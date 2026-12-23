@@ -11,7 +11,8 @@ data class DiagnosticIssueDraft(
 object DiagnosticDraftBuilder {
     private const val MAX_OUTPUT_CHARS = 6000
     private val secretAssignment = Regex(
-        pattern = "(?i)\\b(password|passwd|token|secret|api[_-]?key)\\b(\\s*[=:]\\s*)([^\\s'\\\"]+|['\\\"][^'\\\"]*['\\\"])",
+        // The name may be part of a longer one, such as GITHUB_TOKEN or AWS_SECRET_ACCESS_KEY.
+        pattern = "(?i)([a-z0-9_.-]{0,64}(?:password|passwd|passphrase|token|secret|api[_-]?key|access[_-]?key|private[_-]?key)[a-z0-9_-]{0,64}[\"']?)(\\s*[=:]\\s*)([^\\s'\\\"]+|['\\\"][^'\\\"]*['\\\"])",
     )
 
     fun build(project: ProjectConfig, command: CommandUiState): DiagnosticIssueDraft {
@@ -19,13 +20,13 @@ object DiagnosticDraftBuilder {
         require(exitCode != 0) { "A diagnostic draft is only available for failed commands." }
 
         val safeCommand = redact(command.command.trim())
-        val rawOutput = command.combinedOutput.trim()
+        val rawOutput = redact(command.combinedOutput.trim())
         val boundedOutput = if (rawOutput.length <= MAX_OUTPUT_CHARS) {
             rawOutput
         } else {
             "[output truncated to last $MAX_OUTPUT_CHARS characters]\n" + rawOutput.takeLast(MAX_OUTPUT_CHARS)
         }
-        val safeOutput = redact(boundedOutput).replace("```", "``\u200B`")
+        val safeOutput = boundedOutput.replace("```", "``\u200B`")
 
         val title = "[${project.name}] Command failed (exit $exitCode)"
         val body = buildString {
@@ -52,7 +53,17 @@ object DiagnosticDraftBuilder {
         return DiagnosticIssueDraft(title = title, body = body)
     }
 
-    internal fun redact(value: String): String = secretAssignment.replace(value) { match ->
+    private val urlCredentials = Regex("""(?i)(https?://)[^\s/@]+@""")
+    private val authHeader = Regex("""(?i)(authorization:\s*(?:bearer|basic|token)\s+)\S+""")
+
+    private val privateKey = Regex("""-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)""")
+    // Well-known token formats are recognizable without a name in front of them.
+    private val knownToken = Regex("""\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|glpat-[\w-]{20,}|sk-[\w-]{20,}|xox[abprs]-[\w-]{10,}|AKIA[0-9A-Z]{16}|eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]+)""")
+
+    internal fun redact(value: String): String = secretAssignment.replace(
+        value.replace(privateKey, "<redacted private key>").replace(knownToken, "<redacted>")
+            .replace(urlCredentials, "$1<redacted>@").replace(authHeader, "$1<redacted>"),
+    ) { match ->
         "${match.groupValues[1]}${match.groupValues[2]}<redacted>"
     }
 }

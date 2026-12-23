@@ -47,6 +47,28 @@ class DiagnosticDraftBuilderTest {
         assertTrue(draft.body.contains("<redacted>"))
     }
 
+    @Test fun hidesHttpCredentialsBeforeTruncation() {
+        val safe = DiagnosticDraftBuilder.redact("https://user:pass@forge/me/app Authorization: token secret123")
+        assertFalse(safe.contains("user:pass"))
+        assertFalse(safe.contains("secret123"))
+    }
+
+    @Test fun redactsPrefixedNamesKnownTokensAndPrivateKeys() {
+        val token = "ghp_" + "a1B2".repeat(9)
+        val safe = DiagnosticDraftBuilder.redact(
+            """
+            GITHUB_TOKEN=first DB_PASSWORD: second AWS_SECRET_ACCESS_KEY="third" {"client_secret": "fourth"}
+            cloning with $token
+            -----BEGIN OPENSSH PRIVATE KEY-----
+            fifth
+            -----END OPENSSH PRIVATE KEY-----
+            Tests failed: 3 of 10 in 4 s
+            """.trimIndent(),
+        )
+        for (secret in listOf("first", "second", "third", "fourth", "fifth", token)) assertFalse(safe, safe.contains(secret))
+        assertTrue(safe, safe.contains("Tests failed: 3 of 10 in 4 s"))
+    }
+
     @Test
     fun truncatesVeryLargeOutput() {
         val draft = DiagnosticDraftBuilder.build(

@@ -1,6 +1,21 @@
 package de.fgna.pocketdev
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.runtime.remember
@@ -33,8 +48,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
@@ -58,12 +73,13 @@ fun PtyTerminalScreen(
     vm: PtyTerminalViewModel = viewModel(key = "pty-$tabId"),
 ) {
     val state by vm.state.collectAsState()
-    var input by rememberSaveable(tabId) { mutableStateOf("") }
+    var leaveTo by remember { mutableStateOf<String?>(null) }
     var selectionSnapshot by remember(tabId, profile, projectPath) { mutableStateOf<String?>(null) }
     val scroll = rememberScrollState()
     val horizontalScroll = rememberScrollState()
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
+    val lineHeightPx = with(density) { 14.sp.roundToPx() }.coerceAtLeast(1)
     val charWidthPx = textMeasurer.measure("M", style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp)).size.width.coerceAtLeast(1)
     val horizontalPaddingPx = with(density) { 16.dp.roundToPx() }
     LaunchedEffect(profile, projectPath, tabId) { vm.start(profile, projectPath) }
@@ -71,18 +87,39 @@ fun PtyTerminalScreen(
         if (selectionSnapshot == null) scroll.animateScrollTo(scroll.maxValue)
     }
 
+    fun leave(destination: String) {
+        if (state.running) leaveTo = destination
+        else {
+            vm.close()
+            onNavigate(destination)
+        }
+    }
+    BackHandler { leave("Workspace") }
+    leaveTo?.let { destination ->
+        AlertDialog(
+            onDismissRequest = { leaveTo = null },
+            title = { Text("End terminal session?") },
+            text = { Text("Leaving the terminal closes the SSH session and ends the program running in it.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    leaveTo = null
+                    vm.close()
+                    onNavigate(destination)
+                }) { Text("End session") }
+            },
+            dismissButton = { TextButton(onClick = { leaveTo = null }) { Text("Stay") } },
+        )
+    }
+
     Column(
         modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).navigationBarsPadding(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Surface(color = MaterialTheme.colorScheme.surface) {
-            Row(modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Terminal · ${profile.host}", style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 PocketDevNavigationMenu(onNavigate = { destination ->
-                    if (destination != "Interactive SSH terminal") {
-                        vm.close()
-                        onNavigate(destination)
-                    }
+                    if (destination != "Interactive SSH terminal") leave(destination)
                 })
             }
         }
@@ -90,12 +127,12 @@ fun PtyTerminalScreen(
         Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(10.dp)) {
-                PocketDevSectionLabel("Workspace")
                 Text(projectPath, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            PocketDevSectionLabel(if (selectionSnapshot == null) "Live output" else "Frozen output · long-press text to select")
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            PocketDevSectionLabel(if (selectionSnapshot == null) "Live output" else "Frozen · long-press to select", modifier = Modifier.weight(1f))
+            if (!state.running) TextButton(onClick = vm::reconnect) { Text("Reconnect") }
             TextButton(enabled = selectionSnapshot != null || state.output.isNotEmpty(), onClick = {
                 selectionSnapshot = if (selectionSnapshot == null) state.output else null
             }) { Text(if (selectionSnapshot == null) "Select text" else "Resume live") }
@@ -106,7 +143,7 @@ fun PtyTerminalScreen(
             .border(1.dp, MaterialTheme.colorScheme.outline, MaterialTheme.shapes.medium)
             .onSizeChanged { size ->
                 val columns = ((size.width - horizontalPaddingPx).coerceAtLeast(charWidthPx) / charWidthPx).coerceIn(20, 160)
-                vm.resizeToViewport(columns)
+                vm.resizeToViewport(columns, (size.height - horizontalPaddingPx) / lineHeightPx)
             }) {
             SelectionContainer(modifier = Modifier.fillMaxSize().verticalScroll(scroll).horizontalScroll(horizontalScroll).padding(8.dp)) {
             val outputContent: @Composable () -> Unit = {
@@ -123,31 +160,109 @@ fun PtyTerminalScreen(
             if (selectionSnapshot == null) DisableSelection { outputContent() } else outputContent()
             }
         }
-        PocketDevSectionLabel("Input")
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        key(tabId, state.session) {
+            TerminalInput(
+                running = state.running,
+                secretPrompt = state.secretPrompt,
+                onSendLine = vm::sendLine,
+                onSend = vm::send,
+                onArrow = vm::press,
+                onInterrupt = vm::interrupt,
+            )
+        }
+        }
+    }
+}
+
+/**
+ * Reply field and keys of one terminal session. A new session composes a new instance, so a draft
+ * can never be sent to another program than the one it was written for.
+ */
+@Composable
+internal fun TerminalInput(
+    running: Boolean,
+    secretPrompt: Boolean,
+    onSendLine: (String, onSent: () -> Unit) -> Unit,
+    onSend: (String) -> Unit,
+    onArrow: (TerminalKey) -> Unit,
+    onInterrupt: () -> Unit,
+) {
+    // Deliberately not saveable: a draft may be a password and must not enter Android's saved state.
+    var input by remember { mutableStateOf("") }
+    var hideInput by remember { mutableStateOf(false) }
+    var revealed by remember { mutableStateOf(false) }
+    val sensitive = hideInput || secretPrompt
+    // A draft typed while input was hidden must never reappear in plain text on its own.
+    LaunchedEffect(sensitive) {
+        revealed = false
+        if (!sensitive) input = ""
+    }
+    val submit = {
+        val line = input
+        if (sensitive) {
+            input = ""
+            hideInput = false
+            onSendLine(line) {}
+        } else onSendLine(line) { if (input == line) input = "" }
+    }
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
             value = input,
             onValueChange = { input = it },
-            enabled = state.running,
-            placeholder = { Text("Command or reply") },
+            enabled = running,
+            label = { Text(if (sensitive) "Hidden reply" else "Command or reply") },
             modifier = Modifier.weight(1f),
             singleLine = true,
+            visualTransformation = if (sensitive && !revealed) PasswordVisualTransformation() else VisualTransformation.None,
+            keyboardOptions = if (sensitive) KeyboardOptions(
+                autoCorrectEnabled = false, keyboardType = KeyboardType.Password, imeAction = ImeAction.Send,
+            ) else KeyboardOptions(imeAction = ImeAction.Send),
+            keyboardActions = KeyboardActions(onSend = { submit() }),
+            trailingIcon = {
+                IconButton(enabled = running, onClick = {
+                    if (sensitive) revealed = !revealed else hideInput = true
+                }) {
+                    Icon(
+                        painter = painterResource(if (sensitive && !revealed) R.drawable.ic_visibility else R.drawable.ic_visibility_off),
+                        contentDescription = if (sensitive && !revealed) "Show reply" else "Hide reply",
+                    )
+                }
+            },
         )
-        Button(enabled = state.running, onClick = { vm.send(input + "\n") { input = "" } }) { Text("Send") }
+        // One button, one meaning: the label always says exactly what is sent.
+        Button(enabled = running, onClick = submit) { Text(if (input.isEmpty()) "Enter ↵" else "Send ↵") }
+    }
+    if (sensitive) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Hidden on this phone and never saved. The remote program decides whether it echoes the reply.",
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (hideInput && !secretPrompt) TextButton(onClick = { hideInput = false }) { Text("Discard") }
         }
-        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(enabled = state.running, onClick = { vm.send("\u001b[A") }) { Text("↑") }
-            OutlinedButton(enabled = state.running, onClick = { vm.send("\u001b[B") }) { Text("↓") }
-            OutlinedButton(enabled = state.running, onClick = { vm.send("\u001b[D") }) { Text("←") }
-            OutlinedButton(enabled = state.running, onClick = { vm.send("\u001b[C") }) { Text("→") }
-            OutlinedButton(enabled = state.running, onClick = { vm.send("\t") }) { Text("Tab") }
-            OutlinedButton(enabled = state.running, onClick = { vm.send("\u001b") }) { Text("Esc") }
+    }
+    Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        @Composable
+        fun Key(label: String, description: String, onClick: () -> Unit) = OutlinedButton(
+            enabled = running,
+            onClick = onClick,
+            modifier = Modifier.semantics { contentDescription = description },
+            contentPadding = PaddingValues(horizontal = 14.dp),
+        ) { Text(label) }
+        Key("Ctrl-C", "Control C") {
+            if (sensitive) input = ""
+            hideInput = false
+            onInterrupt()
         }
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(enabled = state.running, onClick = { vm.send("\n") }) { Text("Enter") }
-            OutlinedButton(enabled = state.running, onClick = vm::interrupt) { Text("Ctrl-C") }
-            OutlinedButton(enabled = state.running, onClick = { vm.send("\u0004") }) { Text("Ctrl-D") }
-        }
-        }
+        Key("Esc", "Escape") { onSend("\u001b") }
+        Key("Tab", "Tab") { onSend("\t") }
+        Key("↑", "Arrow up") { onArrow(TerminalKey.UP) }
+        Key("↓", "Arrow down") { onArrow(TerminalKey.DOWN) }
+        Key("←", "Arrow left") { onArrow(TerminalKey.LEFT) }
+        Key("→", "Arrow right") { onArrow(TerminalKey.RIGHT) }
+        Key("⇧Tab", "Shift Tab") { onSend("\u001b[Z") }
+        Key("Ctrl-D", "Control D") { onSend("\u0004") }
     }
 }

@@ -1,16 +1,12 @@
 package de.fgna.pocketdev.transfer
 
-import com.hierynomus.sshj.key.KeyAlgorithms
 import de.fgna.pocketdev.project.ProjectCommandBuilder
-import de.fgna.pocketdev.ssh.AuthMode
+import de.fgna.pocketdev.ssh.SshConnectionFactory
 import de.fgna.pocketdev.ssh.SshProfile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import net.schmizz.sshj.DefaultSecurityProviderConfig
 import net.schmizz.sshj.SSHClient
 import java.io.File
-import java.net.Inet4Address
-import java.net.InetAddress
 
 data class RemoteTransferFile(
     val name: String,
@@ -29,7 +25,7 @@ class SshFileTransferClient {
         secret: String,
         configuredPath: String,
     ): RemoteDirectoryListing = withContext(Dispatchers.IO) {
-        withClient(profile, secret) { ssh ->
+        SshConnectionFactory.withClient(profile, secret) { ssh ->
             val path = resolveDirectory(ssh, configuredPath)
             val files = ssh.newSFTPClient().use { sftp ->
                 sftp.ls(path)
@@ -54,7 +50,7 @@ class SshFileTransferClient {
         files: List<File>,
         onProgress: (Int, Int, String) -> Unit,
     ): String = withContext(Dispatchers.IO) {
-        withClient(profile, secret) { ssh ->
+        SshConnectionFactory.withClient(profile, secret) { ssh ->
             val path = resolveDirectory(ssh, configuredPath)
             ssh.newSFTPClient().use { sftp ->
                 files.forEachIndexed { index, file ->
@@ -76,7 +72,7 @@ class SshFileTransferClient {
         destinationDir: File,
         onProgress: (Int, Int, String) -> Unit,
     ): List<File> = withContext(Dispatchers.IO) {
-        withClient(profile, secret) { ssh ->
+        SshConnectionFactory.withClient(profile, secret) { ssh ->
             val path = resolveDirectory(ssh, configuredPath)
             destinationDir.deleteRecursively()
             destinationDir.mkdirs()
@@ -99,7 +95,7 @@ class SshFileTransferClient {
         configuredPath: String,
         rawName: String,
     ): String = withContext(Dispatchers.IO) {
-        withClient(profile, secret) { ssh ->
+        SshConnectionFactory.withClient(profile, secret) { ssh ->
             val path = resolveDirectory(ssh, configuredPath)
             val name = safeName(rawName)
             ssh.newSFTPClient().use { sftp ->
@@ -125,65 +121,6 @@ class SshFileTransferClient {
             return stdout.lineSequence().last().trim()
         }
     }
-
-    private fun <T> withClient(profile: SshProfile, secret: String, block: (SSHClient) -> T): T {
-        require(profile.hostKeySha256.isNotBlank()) { "Trust the SSH server before transferring files." }
-        val ssh = connect(profile)
-        try {
-            authenticate(ssh, profile, secret)
-            return block(ssh)
-        } finally {
-            runCatching { ssh.disconnect() }
-            runCatching { ssh.close() }
-        }
-    }
-
-    private fun connect(profile: SshProfile): SSHClient {
-        val failures = mutableListOf<String>()
-        for (target in resolveTargets(profile.host)) {
-            val candidate = createAndroidCompatibleClient().apply {
-                addHostKeyVerifier(profile.hostKeySha256.trim())
-            }
-            try {
-                candidate.connect(target, profile.port)
-                return candidate
-            } catch (error: Exception) {
-                failures += "$target:${profile.port} -> ${error.message ?: error::class.java.simpleName}"
-                runCatching { candidate.disconnect() }
-                runCatching { candidate.close() }
-            }
-        }
-        error("Could not connect to ${profile.host}:${profile.port}. Tried: ${failures.joinToString(" | ")}")
-    }
-
-    private fun authenticate(ssh: SSHClient, profile: SshProfile, secret: String) {
-        when (profile.authMode) {
-            AuthMode.PASSWORD -> ssh.authPassword(profile.username, secret)
-            AuthMode.PRIVATE_KEY -> {
-                val keyFile = kotlin.io.path.createTempFile("pocketdev-key", ".pem").toFile()
-                try {
-                    keyFile.writeText(secret)
-                    ssh.authPublickey(profile.username, ssh.loadKeys(keyFile.absolutePath))
-                } finally {
-                    keyFile.delete()
-                }
-            }
-        }
-    }
-
-    private fun createAndroidCompatibleClient(): SSHClient {
-        val config = DefaultSecurityProviderConfig().apply {
-            setKeyAlgorithms(listOf(KeyAlgorithms.RSASHA512(), KeyAlgorithms.RSASHA256()))
-        }
-        return SSHClient(config)
-    }
-
-    private fun resolveTargets(host: String): List<String> = InetAddress.getAllByName(host)
-        .toList()
-        .sortedByDescending { it is Inet4Address }
-        .mapNotNull { it.hostAddress }
-        .distinct()
-        .ifEmpty { listOf(host) }
 
     private fun safeName(name: String): String {
         val value = name.trim()

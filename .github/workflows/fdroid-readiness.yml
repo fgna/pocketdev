@@ -20,5 +20,5 @@ jobs:
           cache: gradle
       - name: Make Gradle wrapper executable
         run: chmod +x gradlew
-      - name: Test and build unsigned release APK
-        run: ./gradlew clean testDebugUnitTest assembleRelease
+      - name: Test, lint and build unsigned release APK
+        run: ./gradlew clean testDebugUnitTest lintRelease assembleRelease

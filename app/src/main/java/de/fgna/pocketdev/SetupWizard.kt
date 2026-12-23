@@ -1,0 +1,234 @@
+package de.fgna.pocketdev
+
+import android.text.format.DateFormat
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import de.fgna.pocketdev.project.GitProvider
+import de.fgna.pocketdev.project.RepositorySettings
+import de.fgna.pocketdev.ssh.AuthMode
+import de.fgna.pocketdev.ui.PocketDevHairlineSurface
+import java.util.Date
+import kotlinx.coroutines.launch
+
+/** Guided first-time setup. Every step can be skipped, retried and reopened without losing saved values. */
+@Composable
+internal fun SetupWizard(
+    state: PocketDevState,
+    onEditor: ((ProfileEditorState) -> ProfileEditorState) -> Unit,
+    onSaveServer: () -> Unit,
+    onSaveForgejo: suspend (RepositorySettings, String?) -> String?,
+    onTestForgejo: () -> Unit,
+    onFinish: () -> Unit,
+) {
+    var step by rememberSaveable { mutableIntStateOf(0) }
+    BackHandler { if (step > 0) step = 0 else onFinish() }
+    Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 16.dp)) {
+        Row(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Set up PocketDev", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
+            Text("Step ${step + 1} of 2", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        val forgejo = rememberForgejoForm(state.repositories)
+        Column(
+            modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (step == 0) {
+                Text("Your development server", style = MaterialTheme.typography.titleLarge)
+                Text("PocketDev connects directly over SSH. Nothing needs to be installed on the server.", style = MaterialTheme.typography.bodyMedium)
+                SshProfileFields(state.editor, state.hasStoredSecret, onEditor)
+                ServiceStatusRow("SSH server", state.sshStatus)
+            } else {
+                Text("Forgejo (optional)", style = MaterialTheme.typography.titleLarge)
+                Text("Only for projects on your own Forgejo server. GitHub projects need no setup here.", style = MaterialTheme.typography.bodyMedium)
+                ForgejoFields(forgejo, state.hasForgejoToken)
+                ServiceStatusRow("Forgejo", state.forgejoStatus)
+            }
+        }
+        val scope = rememberCoroutineScope()
+        val checking = if (step == 0) state.sshStatus.state == CheckState.CHECKING
+            else forgejo.busy || state.forgejoStatus.state == CheckState.CHECKING
+        val connected = if (step == 0) state.sshStatus.state == CheckState.OK && state.editor.secret.isEmpty()
+            else state.forgejoStatus.state == CheckState.OK && !forgejo.changed(state.repositories)
+        Row(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (step > 0) TextButton(onClick = { step = 0 }) { Text("Back") }
+            Spacer(modifier = Modifier.weight(1f))
+            val test: () -> Unit = {
+                if (step == 0) onSaveServer()
+                else if (!forgejo.changed(state.repositories) && state.repositories.forgejo != null) onTestForgejo()
+                else forgejo.submit(scope, state.repositories, onSaveForgejo) {}
+            }
+            val next: () -> Unit = { if (step == 0) step = 1 else onFinish() }
+            val nextLabel = when {
+                step == 0 -> if (state.profile == null) "Skip" else "Next"
+                state.repositories.forgejo == null -> "Skip"
+                else -> "Finish"
+            }
+            // The highlighted action is always the sensible next one.
+            if (connected) {
+                OutlinedButton(enabled = !checking, onClick = test) { Text("Test again") }
+                Button(onClick = next) { Text(nextLabel) }
+            } else {
+                OutlinedButton(onClick = next) { Text(nextLabel) }
+                Button(enabled = !checking, onClick = test) { Text(if (checking) "Checking…" else "Save and test") }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SshProfileFields(
+    state: ProfileEditorState,
+    hasStoredSecret: Boolean,
+    onChange: ((ProfileEditorState) -> ProfileEditorState) -> Unit,
+) {
+    val plain = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(state.host, { value -> onChange { it.copy(host = value) } }, Modifier.weight(1f),
+                label = { Text("Host") }, singleLine = true, keyboardOptions = plain)
+            OutlinedTextField(state.port, { value -> onChange { it.copy(port = value.filter(Char::isDigit).take(5)) } }, Modifier.weight(0.4f),
+                label = { Text("Port") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+        }
+        OutlinedTextField(state.username, { value -> onChange { it.copy(username = value) } }, Modifier.fillMaxWidth(),
+            label = { Text("Username") }, singleLine = true, keyboardOptions = plain)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((mode, label) in listOf(AuthMode.PASSWORD to "Password", AuthMode.PRIVATE_KEY to "Private key")) {
+                FilterChip(state.authMode == mode, { onChange { if (it.authMode == mode) it else it.copy(authMode = mode, secret = "") } }, { Text(label) })
+            }
+        }
+        val password = state.authMode == AuthMode.PASSWORD
+        OutlinedTextField(
+            state.secret, { value -> onChange { it.copy(secret = value) } }, Modifier.fillMaxWidth(),
+            label = { Text(if (password) "Password" else "Private key") },
+            placeholder = { if (!password) Text("-----BEGIN OPENSSH PRIVATE KEY-----") },
+            supportingText = {
+                Text(
+                    when {
+                        hasStoredSecret -> "Leave empty to keep the stored one."
+                        password -> "Stored encrypted on this device."
+                        else -> "Ed25519, ECDSA or RSA without a passphrase. Stored encrypted on this device."
+                    },
+                )
+            },
+            visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
+            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
+            singleLine = password,
+            minLines = if (password) 1 else 4,
+            maxLines = if (password) 1 else 6,
+        )
+        CheckboxRow("Login shell (load the server's PATH from ~/.profile)", state.loginShell) { checked ->
+            onChange { it.copy(loginShell = checked) }
+        }
+        Text("The first connection asks you to confirm the server's fingerprint before anything is sent.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    }
+}
+
+@Composable
+internal fun CheckboxRow(label: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().toggleable(value = checked, enabled = enabled, role = Role.Checkbox, onValueChange = onChange).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Checkbox(checked = checked, onCheckedChange = null, enabled = enabled)
+        Text(label)
+    }
+}
+
+/** One service, its state in words and symbol, the time of the last check and what to do about it. */
+@Composable
+internal fun ServiceStatusRow(
+    name: String,
+    status: ServiceStatus,
+    modifier: Modifier = Modifier,
+    action: (@Composable () -> Unit)? = null,
+) {
+    val context = LocalContext.current
+    val time = remember(status.checkedAtMs) {
+        status.checkedAtMs?.let { DateFormat.getTimeFormat(context).format(Date(it)) }
+    }
+    val (symbol, color) = when (status.state) {
+        CheckState.OK -> "✓" to MaterialTheme.colorScheme.tertiary
+        CheckState.FAILED -> "!" to MaterialTheme.colorScheme.error
+        CheckState.CHECKING -> "…" to MaterialTheme.colorScheme.primary
+        CheckState.UNCHECKED, CheckState.NOT_CONFIGURED -> "○" to MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(symbol, color = color, style = MaterialTheme.typography.titleMedium)
+        Column(modifier = Modifier.weight(1f)) {
+            Text("$name · ${status.label}" + (time?.let { " · $it" } ?: ""), style = MaterialTheme.typography.bodyMedium)
+            status.detail?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall,
+                    color = if (status.state == CheckState.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        action?.invoke()
+    }
+}
+
+@Composable
+internal fun ConnectionStatusCard(
+    state: PocketDevState,
+    onTestSsh: () -> Unit,
+    onConfigureSsh: () -> Unit,
+    onTestForgejo: () -> Unit,
+    onSettings: () -> Unit,
+) {
+    PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+            ServiceStatusRow("SSH", state.sshStatus) {
+                when (state.sshStatus.state) {
+                    CheckState.NOT_CONFIGURED -> TextButton(onClick = onConfigureSsh) { Text("Set up") }
+                    CheckState.CHECKING -> Unit
+                    else -> TextButton(onClick = onTestSsh) { Text("Check") }
+                }
+            }
+            ServiceStatusRow("Forgejo", state.forgejoStatus) {
+                when {
+                    !state.hasForgejoToken -> TextButton(onClick = onSettings) {
+                        Text(if (state.repositories.forgejo == null) "Set up" else "Add token")
+                    }
+                    state.forgejoStatus.state != CheckState.CHECKING -> TextButton(onClick = onTestForgejo) { Text("Check") }
+                }
+            }
+        }
+    }
+}

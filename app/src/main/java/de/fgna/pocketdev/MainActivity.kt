@@ -4,17 +4,16 @@ import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import de.fgna.pocketdev.project.GitProvider
+import de.fgna.pocketdev.project.RepositorySettings
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
-import android.os.Bundle
 import android.widget.Toast
-import java.io.FileInputStream
-import java.security.MessageDigest
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +27,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -43,9 +43,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Menu
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.painterResource
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -82,13 +81,6 @@ import de.fgna.pocketdev.ui.PocketDevTheme
 import java.io.File
 import kotlinx.coroutines.delay
 
-class MainActivity : ComponentActivity() {
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        setContent { PocketDevApp() }
-    }
-}
-
 @Composable
 fun PocketDevApp(
     vm: PocketDevViewModel = viewModel(),
@@ -99,40 +91,47 @@ fun PocketDevApp(
 ) {
     val state by vm.state.collectAsState()
     val context = LocalContext.current
-    var issueDraft by remember { mutableStateOf<DiagnosticIssueDraft?>(null) }
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    var issueDraft by remember(state.project?.id, state.project?.provider, state.project?.githubRepository, state.repositories) { mutableStateOf<DiagnosticIssueDraft?>(null) }
     var projectSwitcherOpen by remember { mutableStateOf(false) }
     var tunnelOpen by rememberSaveable { mutableStateOf(false) }
     val tunnelState by LocalPortForwardRuntime.state.collectAsState()
     LaunchedEffect(navigationRequest) {
         when (navigationRequest) {
             "Server" -> vm.openEditor()
+            "Settings" -> settingsOpen = true
             "Projects" -> projectSwitcherOpen = true
             else -> Unit
         }
         if (navigationRequest != null) onNavigationHandled()
     }
-    var pendingRunTabId by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    var pendingNetworkAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var lanPermissionAsked by rememberSaveable { mutableStateOf(false) }
 
     val nearbyPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        val originalTab = pendingRunTabId
-        pendingRunTabId = null
-        if (granted && originalTab != null) vm.runCommand(originalTab)
-        else if (!granted) Toast.makeText(context, "Nearby devices permission is required for SSH to local-network servers.", Toast.LENGTH_LONG).show()
+        // Only servers on the local network can need this permission, so a refusal must not block others.
+        if (!granted) Toast.makeText(context, "Without the Nearby devices permission, Android may block servers on your local network.", Toast.LENGTH_LONG).show()
+        pendingNetworkAction?.invoke()
+        pendingNetworkAction = null
     }
 
+    val withLanPermission: (() -> Unit) -> Unit = { action ->
+        if (
+            !lanPermissionAsked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            context.checkSelfPermission(Manifest.permission.NEARBY_WIFI_DEVICES) != PackageManager.PERMISSION_GRANTED
+        ) {
+            lanPermissionAsked = true
+            pendingNetworkAction = action
+            nearbyPermissionLauncher.launch(Manifest.permission.NEARBY_WIFI_DEVICES)
+        } else action()
+    }
     val runWithLanPermission = {
-        val originalTab = state.commandSessionId
-        if (originalTab != null) {
-            if (
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                context.checkSelfPermission(Manifest.permission.NEARBY_WIFI_DEVICES) != PackageManager.PERMISSION_GRANTED
-            ) {
-                pendingRunTabId = originalTab
-                nearbyPermissionLauncher.launch(Manifest.permission.NEARBY_WIFI_DEVICES)
-            } else vm.runCommand(originalTab)
-        }
+        // Bound to this tab, even if another one is selected while the permission dialog is open.
+        state.commandSessionId?.let { tabId -> withLanPermission { vm.runCommand(tabId) } }
+        Unit
     }
     val runProjectAction: (String) -> Unit = { actionId ->
         if (vm.prepareProjectAction(actionId)) runWithLanPermission()
@@ -140,9 +139,19 @@ fun PocketDevApp(
 
     PocketDevTheme {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            PocketDevHome(
+            if (state.setupOpen) SetupWizard(
                 state = state,
+                onEditor = vm::updateEditor,
+                onSaveServer = { withLanPermission { vm.saveEditor() } },
+                onSaveForgejo = vm::connectRepositories,
+                onTestForgejo = vm::testForgejo,
+                onFinish = vm::closeSetup,
+            ) else PocketDevHome(
+                state = state,
+                onTestSsh = { withLanPermission { vm.testSsh() } },
+                onTestForgejo = vm::testForgejo,
                 onConfigure = vm::openEditor,
+                onSettings = { settingsOpen = true },
                 onTunnel = { tunnelOpen = true },
                 tunnelState = tunnelState,
                 onProjects = { projectSwitcherOpen = true },
@@ -157,7 +166,7 @@ fun PocketDevApp(
                 onRenameTab = vm::renameTab,
                 onProjectAction = runProjectAction,
                 onDownloadArtifact = vm::downloadLatestApk,
-                onOpenArtifact = { path -> openApk(context, path) },
+                onOpenArtifact = { path -> scope.launch { openApk(context, path) } },
                 onCommandChange = vm::setCommand,
                 onCommandFavoriteChange = vm::setCommandFavorite,
                 onLoadCommandFavorite = vm::loadCommandFavorite,
@@ -207,7 +216,7 @@ fun PocketDevApp(
         }
 
         if (state.editorOpen) {
-            ProfileDialog(state.editor, vm::updateEditor, vm::closeEditor, vm::saveEditor)
+            ProfileDialog(state.editor, state.hasStoredSecret, vm::updateEditor, vm::closeEditor) { withLanPermission { vm.saveEditor() } }
         }
 
         if (projectSwitcherOpen) {
@@ -231,17 +240,32 @@ fun PocketDevApp(
             )
         }
 
+        if (settingsOpen) {
+            RepositorySettingsDialog(
+                saved = state.repositories,
+                hasToken = state.hasForgejoToken,
+                dismiss = { settingsOpen = false },
+                openSetup = {
+                    settingsOpen = false
+                    vm.openSetup()
+                },
+                save = vm::connectRepositories,
+            )
+        }
+
         if (state.quickImportOpen) {
+            var provider by rememberSaveable { mutableStateOf(state.repositories.defaultProvider) }
             var repositoryInput by remember { mutableStateOf("") }
             AlertDialog(
                 onDismissRequest = vm::closeQuickImport,
-                title = { Text("Add from GitHub") },
+                title = { Text("Add from $provider") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ProviderPicker(state.repositories, provider, !state.quickImportBusy) { provider = it }
                         OutlinedTextField(
                             value = repositoryInput,
                             onValueChange = { repositoryInput = it },
-                            label = { Text("GitHub repository") },
+                            label = { Text("$provider repository") },
                             placeholder = { Text("fgna/ae") },
                             singleLine = true,
                             enabled = !state.quickImportBusy,
@@ -254,7 +278,7 @@ fun PocketDevApp(
                 },
                 confirmButton = {
                     TextButton(
-                        onClick = { vm.importFromGitHub(repositoryInput) },
+                        onClick = { vm.importRepository(repositoryInput, provider) },
                         enabled = repositoryInput.isNotBlank() && !state.quickImportBusy,
                     ) { Text("Add project") }
                 },
@@ -262,7 +286,7 @@ fun PocketDevApp(
                     Row {
                         TextButton(onClick = {
                             vm.closeQuickImport()
-                            vm.openNewProjectEditor()
+                            vm.openNewProjectEditor(provider)
                         }, enabled = !state.quickImportBusy) { Text("Advanced") }
                         TextButton(onClick = vm::closeQuickImport, enabled = !state.quickImportBusy) { Text("Cancel") }
                     }
@@ -273,6 +297,7 @@ fun PocketDevApp(
         if (state.projectEditorOpen) {
             ProjectDialog(
                 state = state.projectEditor,
+                repositories = state.repositories,
                 editingExisting = state.projectEditorId != null,
                 profiles = state.actionProfiles,
                 profileUseCount = state.projects.count { it.actionProfileId == state.projectEditor.actionProfileId },
@@ -305,14 +330,19 @@ fun PocketDevApp(
         }
 
         issueDraft?.let { draft ->
-            val repository = state.project?.githubRepository.orEmpty()
+            val project = state.project ?: return@let
+            val destination = runCatching {
+                state.repositories.endpoint(project.provider).web(project.githubRepository)
+            }
             IssueDraftDialog(
                 draft = draft,
-                repository = repository,
+                destination = destination,
+                provider = project.provider,
                 onDismiss = { issueDraft = null },
-                onOpenGitHub = { title, body ->
-                    openGitHubIssueDraft(context, repository, title, body)
-                    issueDraft = null
+                onOpen = { title, body ->
+                    scope.launch {
+                        if (openRepository(context, state.repositories, project, title to body)) issueDraft = null
+                    }
                 },
             )
         }
@@ -325,7 +355,8 @@ fun PocketDevApp(
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text("This is the first connection to this SSH server. PocketDev has not sent your password yet.")
                         Text("Server fingerprint:")
-                        Text(fingerprint, style = MaterialTheme.typography.bodySmall)
+                        SelectionContainer { Text(fingerprint, style = MaterialTheme.typography.bodySmall) }
+                        Text("Compare it on the server with: for f in /etc/ssh/ssh_host_*.pub; do ssh-keygen -lf \$f; done", style = MaterialTheme.typography.bodySmall)
                         Text("Only trust it if this is the server you intended to connect to. PocketDev will remember this fingerprint and reject future changes.")
                     }
                 },
@@ -339,7 +370,10 @@ fun PocketDevApp(
 @Composable
 private fun PocketDevHome(
     state: PocketDevState,
+    onTestSsh: () -> Unit,
+    onTestForgejo: () -> Unit,
     onConfigure: () -> Unit,
+    onSettings: () -> Unit,
     onTunnel: () -> Unit,
     tunnelState: LocalPortForwardState,
     onProjects: () -> Unit,
@@ -430,7 +464,7 @@ private fun PocketDevHome(
                         Box {
                             IconButton(onClick = { navigationMenuOpen = true }) {
                                 Icon(
-                                    imageVector = Icons.Filled.Menu,
+                                    painter = painterResource(R.drawable.ic_menu),
                                     contentDescription = "Open navigation menu",
                                     tint = MaterialTheme.colorScheme.primary,
                                 )
@@ -442,6 +476,10 @@ private fun PocketDevHome(
                                 DropdownMenuItem(
                                     text = { Text("Server") },
                                     onClick = { navigationMenuOpen = false; onConfigure() },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Settings") },
+                                    onClick = { navigationMenuOpen = false; onSettings() },
                                 )
                                 DropdownMenuItem(
                                     text = { Text("Projects") },
@@ -498,6 +536,7 @@ private fun PocketDevHome(
             val visibleOutput = remember(execution.outputTail, execution.stdout, execution.stderr, execution.outputTruncated) {
                 execution.combinedOutput
             }
+            ConnectionStatusCard(state, onTestSsh, onConfigure, onTestForgejo, onSettings)
             PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(modifier = Modifier.fillMaxWidth()) {
@@ -535,14 +574,21 @@ private fun PocketDevHome(
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                     Text(project.name, style = MaterialTheme.typography.titleMedium)
                                     Text(project.remotePath, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    if (project.provider == GitProvider.Forgejo && state.repositories.forgejo == null) {
+                                        Text(RepositorySettings.MISSING, color = MaterialTheme.colorScheme.error)
+                                    } else if (project.githubRepository.isNotBlank()) {
+                                        val context = LocalContext.current
+                                        val scope = rememberCoroutineScope()
+                                        val url = runCatching { state.repositories.endpoint(project.provider).web(project.githubRepository) }
+                                        TextButton(enabled = url.isSuccess, onClick = {
+                                            scope.launch { openRepository(context, state.repositories, project) }
+                                        }) { Text(url.getOrNull() ?: "Check repository in Projects") }
+                                    }
                                     state.currentGitBranch?.let { branch ->
                                         Text("branch · $branch", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
-                                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                    Text("${profile.username}@${profile.host}", style = MaterialTheme.typography.bodySmall)
-                                    Text(if (profile.hostKeySha256.isNotBlank() && state.hasStoredSecret) "SSH ready" else "SSH incomplete", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
+                                Text("${profile.username}@${profile.host}", style = MaterialTheme.typography.bodySmall)
                             }
 
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -752,12 +798,12 @@ private fun ProjectCreateDialog(
                 Text("PocketDev could not find the configured project folder:")
                 Text(project.remotePath, style = MaterialTheme.typography.bodySmall)
                 if (willClone) {
-                    Text("Create it by cloning ${project.githubRepository} from GitHub. The Git SSH key will be unlocked first if needed.")
+                    Text("Create it by cloning ${project.githubRepository} from ${project.provider}. The Git SSH key will be unlocked first if needed.")
                     if (gitKeyStatus != GitKeyStatus.READY) {
                         Text("Git key is not ready yet; Create will ask for its passphrase.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 } else {
-                    Text("No GitHub repository is configured, so PocketDev will create an empty directory.")
+                    Text("No Git repository is configured, so PocketDev will create an empty directory.")
                 }
                 Text("The original command will continue automatically after creation succeeds.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -778,7 +824,7 @@ private fun GitKeyUnlockDialog(
         title = { Text("Unlock Git key") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Enter the passphrase for the GitHub SSH key on the development server. PocketDev sends it only to ssh-add and does not store it.")
+                Text("Enter the passphrase for the Git SSH key on the development server. PocketDev sends it only to ssh-add and does not store it.")
                 OutlinedTextField(
                     value = passphrase,
                     onValueChange = { passphrase = it },
@@ -879,26 +925,30 @@ private fun ProjectSwitcherDialog(
 @Composable
 private fun IssueDraftDialog(
     draft: DiagnosticIssueDraft,
-    repository: String,
+    destination: Result<String>,
+    provider: GitProvider,
     onDismiss: () -> Unit,
-    onOpenGitHub: (String, String) -> Unit,
+    onOpen: (String, String) -> Unit,
 ) {
     var title by remember(draft) { mutableStateOf(draft.title) }
     var body by remember(draft) { mutableStateOf(draft.body) }
-    val repositoryValid = Regex("^[^/\\s]+/[^/\\s]+$").matches(repository.trim())
+    val repositoryValid = destination.isSuccess
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("GitHub issue draft") },
+        title = { Text("$provider issue draft") },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(if (repositoryValid) repository else "Configure a GitHub repository as owner/name first.", style = MaterialTheme.typography.bodySmall, color = if (repositoryValid) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
+                Text(destination.getOrElse { it.message ?: "Check repository settings." }, style = MaterialTheme.typography.bodySmall, color = if (repositoryValid) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
+                if (destination.getOrNull()?.startsWith("http://") == true) {
+                    Text("HTTP sends this draft unencrypted.", color = MaterialTheme.colorScheme.error)
+                }
                 OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Title") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = body, onValueChange = { body = it }, label = { Text("Body") }, modifier = Modifier.fillMaxWidth(), minLines = 12)
-                Text("Review the redacted diagnostic before opening GitHub. PocketDev does not submit the issue.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Review before opening $provider. The browser receives the draft in the URL. PocketDev does not submit it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
-        confirmButton = { TextButton(onClick = { onOpenGitHub(title.trim(), body) }, enabled = repositoryValid && title.isNotBlank() && body.isNotBlank()) { Text("Open in GitHub") } },
+        confirmButton = { TextButton(onClick = { onOpen(title.trim(), body) }, enabled = repositoryValid && title.isNotBlank() && body.isNotBlank()) { Text("Open in $provider") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
@@ -906,86 +956,42 @@ private fun IssueDraftDialog(
 @Composable
 private fun ProfileDialog(
     state: ProfileEditorState,
+    hasStoredSecret: Boolean,
     onChange: ((ProfileEditorState) -> ProfileEditorState) -> Unit,
     onDismiss: () -> Unit,
     onSave: () -> Unit,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("SSH profile") },
+        title = { Text("SSH server") },
         text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = state.host, onValueChange = { value -> onChange { it.copy(host = value) } }, label = { Text("Host") }, singleLine = true)
-                OutlinedTextField(value = state.port, onValueChange = { value -> onChange { it.copy(port = value.filter(Char::isDigit)) } }, label = { Text("Port") }, singleLine = true)
-                OutlinedTextField(value = state.username, onValueChange = { value -> onChange { it.copy(username = value) } }, label = { Text("Username") }, singleLine = true)
-                Text("Save to use SSH on its own. You can add a repository later in Projects.", style = MaterialTheme.typography.bodySmall)
-                Text("The first connection asks you to confirm the server fingerprint.", style = MaterialTheme.typography.bodySmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { onChange { it.copy(authMode = AuthMode.PASSWORD) } }, enabled = state.authMode != AuthMode.PASSWORD) { Text("Password") }
-                    OutlinedButton(onClick = { onChange { it.copy(authMode = AuthMode.PRIVATE_KEY) } }, enabled = state.authMode != AuthMode.PRIVATE_KEY) { Text("Private key") }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    androidx.compose.material3.Checkbox(checked = state.loginShell, onCheckedChange = { enabled -> onChange { it.copy(loginShell = enabled) } })
-                    Text("Login shell (load server PATH from ~/.profile)")
-                }
-                OutlinedTextField(value = state.secret, onValueChange = { value -> onChange { it.copy(secret = value) } }, label = { Text(if (state.authMode == AuthMode.PASSWORD) "Password" else "Private key (PEM)") }, visualTransformation = if (state.authMode == AuthMode.PASSWORD) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None, supportingText = { Text("Leave empty to keep the stored secret.") }, minLines = if (state.authMode == AuthMode.PRIVATE_KEY) 4 else 1)
-            }
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) { SshProfileFields(state, hasStoredSecret, onChange) }
         },
-        confirmButton = { TextButton(onClick = onSave, enabled = state.host.isNotBlank() && state.username.isNotBlank() && state.port.toIntOrNull() != null) { Text("Save") } },
+        confirmButton = { TextButton(onClick = onSave) { Text("Save") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
 
-private fun copyText(context: Context, text: String) {
+internal fun copyText(context: Context, text: String) {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     clipboard.setPrimaryClip(ClipData.newPlainText("PocketDev", text))
 }
 
-private fun openApk(context: Context, path: String) {
-    val file = File(path)
-    if (!file.isFile) {
-        Toast.makeText(context, "Downloaded APK is no longer available.", Toast.LENGTH_LONG).show()
-        return
-    }
-
-    val marker = File(path + SshArtifactRetriever.VERIFIED_SUFFIX)
-    val verifiedHash = runCatching { marker.readText().trim() }.getOrNull()
-    if (!marker.isFile || verifiedHash == null || !verifiedHash.matches(Regex("^[0-9a-f]{64}$"))) {
-        Toast.makeText(context, "APK is not verified. Tap Get APK again before installing.", Toast.LENGTH_LONG).show()
-        return
-    }
-
-    val actualHash = runCatching {
-        val digest = MessageDigest.getInstance("SHA-256")
-        FileInputStream(file).use { input ->
-            val buffer = ByteArray(8192)
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                digest.update(buffer, 0, count)
+/** Hashing and copying a large APK takes seconds, so only the short status messages run on the main thread. */
+private suspend fun openApk(context: Context, path: String) {
+    val problem = withContext(Dispatchers.IO) {
+        runCatching {
+            val file = File(path)
+            require(file.isFile) { "Downloaded APK is no longer available." }
+            val verified = File(path + SshArtifactRetriever.VERIFIED_SUFFIX).takeIf(File::isFile)?.readText()?.trim()
+            require(verified != null && verified.matches(Regex("^[0-9a-f]{64}$"))) {
+                "APK is not verified. Tap Get APK again before installing."
             }
-        }
-        digest.digest().joinToString("") { byte -> "%02x".format(byte) }
-    }.getOrNull()
-    if (actualHash == null || !actualHash.equals(verifiedHash, ignoreCase = true)) {
-        Toast.makeText(context, "APK verification failed: file changed after download.", Toast.LENGTH_LONG).show()
-        return
+            require(SshArtifactRetriever.localSha256(file) == verified) {
+                "APK verification failed: file changed after download."
+            }
+            ApkInstaller.install(context, file)
+        }.exceptionOrNull()
     }
-
-    runCatching { ApkInstaller.install(context, file) }
-        .onFailure { error ->
-            Toast.makeText(context, "Could not start APK install: ${error.message}", Toast.LENGTH_LONG).show()
-        }
+    if (problem != null) Toast.makeText(context, "Could not install: ${problem.message}", Toast.LENGTH_LONG).show()
 }
-
-private fun openGitHubIssueDraft(context: Context, repository: String, title: String, body: String) {
-    val repo = repository.trim()
-    if (!Regex("^[^/\\s]+/[^/\\s]+$").matches(repo)) {
-        Toast.makeText(context, "Configure the GitHub repository as owner/name first.", Toast.LENGTH_LONG).show()
-        return
-    }
-    val uri = Uri.Builder().scheme("https").authority("github.com").appendPath(repo.substringBefore('/')).appendPath(repo.substringAfter('/')).appendPath("issues").appendPath("new").appendQueryParameter("title", title).appendQueryParameter("body", body).build()
-    val intent = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    runCatching { context.startActivity(intent) }.onFailure { Toast.makeText(context, "Could not open GitHub: ${it.message}", Toast.LENGTH_LONG).show() }
-}
-

@@ -1,5 +1,6 @@
 package de.fgna.pocketdev
 
+import de.fgna.pocketdev.project.GitProvider
 import de.fgna.pocketdev.project.ActionDefinition
 import de.fgna.pocketdev.project.ActionProfile
 import de.fgna.pocketdev.project.ActionProfileResolver
@@ -17,6 +18,7 @@ data class ProjectEditorState(
     val actionProfileId: String = "android-gradle",
     val actions: List<ActionDefinition> = ActionProfileTemplates.android.actions,
     val error: String? = null,
+    val provider: GitProvider = GitProvider.GitHub,
 ) {
     /** The dialog and save path must validate the same normalized configuration. */
     internal fun toProject(
@@ -28,7 +30,7 @@ data class ProjectEditorState(
         require(actions.map { it.id }.distinct().size == actions.size) { "Duplicate action IDs" }
         val android = actionProfileId == ActionProfileTemplates.android.id
         val base = ProjectConfig(
-            id = id, name = name.trim(), remotePath = remotePath.trim(),
+            provider = provider, id = id, name = name.trim(), remotePath = remotePath.trim(),
             testCommand = if (android) actions.firstOrNull { it.id == "test" }?.command ?: testCommand else testCommand,
             buildCommand = if (android) actions.firstOrNull { it.id == "build" }?.command ?: buildCommand else buildCommand,
             githubRepository = githubRepository.trim(), apkPath = apkPath.trim(),

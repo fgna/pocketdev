@@ -118,4 +118,13 @@ class InputPromptDetectorTest {
         assertEquals(0L, state.inputPromptGeneration)
         assertNull(state.inputPrompt)
     }
+
+    @org.junit.Test fun terminalMasksOnlyWhileASecretIsAsked() {
+        for (line in listOf("[sudo] password for me: ", "Password:", "GitHub token: ", "Enter passphrase for key '/home/me/.ssh/id': ")) {
+            org.junit.Assert.assertTrue(line, InputPromptDetector.asksForSecret(line))
+        }
+        for (line in listOf("", "Name: ", "me@host:~/password-tool$ ", "password accepted")) {
+            org.junit.Assert.assertFalse(line, InputPromptDetector.asksForSecret(line))
+        }
+    }
 }
