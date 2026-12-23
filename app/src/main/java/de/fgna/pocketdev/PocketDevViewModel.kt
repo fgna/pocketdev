@@ -181,7 +181,7 @@ class PocketDevViewModel(
             CommandEvent.Connected -> ServiceStatus(CheckState.OK, checkedAtMs = System.currentTimeMillis())
             is CommandEvent.HostKeyTrustRequired -> ServiceStatus(CheckState.UNCHECKED, "Confirm the server fingerprint to continue.")
             is CommandEvent.ConnectionFailed ->
-                ServiceStatus(CheckState.FAILED, sshFailureDetail(event.kind), System.currentTimeMillis())
+                sshFailureStatus(event.kind, isVpnActive(getApplication()), System.currentTimeMillis())
             else -> return@onEach
         }
         // A late result for edited settings says nothing about the current ones.

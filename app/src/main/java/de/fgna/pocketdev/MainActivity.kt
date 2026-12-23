@@ -775,6 +775,13 @@ private fun PocketDevHome(
                             TextButton(onClick = { onCopy("${prefix}.stdout\n${prefix}.stderr") }) { Text("Copy log paths") }
                         }
                     }
+                    execution.connectionError?.let { message ->
+                        Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        if (state.sshStatus.vpnHint) {
+                            Text("Is your VPN turned on?", style = MaterialTheme.typography.bodySmall)
+                            VpnSettingsButton()
+                        }
+                    }
                     Text(visibleOutput.ifBlank { "No output yet." }, style = MaterialTheme.typography.bodySmall)
                 }
             }

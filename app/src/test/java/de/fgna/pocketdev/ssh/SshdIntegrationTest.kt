@@ -43,8 +43,7 @@ class SshdIntegrationTest {
             "Ciphers 3des-cbc", "Ciphers aes128-cbc", "Ciphers aes128-ctr\nMACs hmac-sha1", "Ciphers aes128-ctr\nMACs hmac-md5",
             "KexAlgorithms diffie-hellman-group1-sha1", "KexAlgorithms diffie-hellman-group14-sha1",
         )) LocalSshd(options = options).use { sshd ->
-            val error = runCatching { SshConnectionFactory.withClient(sshd.profile, sshd.clientKey) {} }.exceptionOrNull()
-            assertEquals(options, true, error?.message?.contains("Unable to reach a settlement"))
+            assertEquals(options, SshFailureKind.INCOMPATIBLE, failure(sshd.profile, sshd.clientKey).kind)
         }
     }
 

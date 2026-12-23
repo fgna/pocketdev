@@ -10,6 +10,7 @@ Current repository and product guidance:
 - [Action profiles](action-profiles.md) — Docker/Android/custom project buttons and device acceptance.
 - [SSH browser authentication](ssh-browser-auth.md) — local TCP forwarding, Codex login and hardware acceptance.
 - [Codex over PocketDev SSH](codex-remote-tmux.md) — persistent tmux runs, logs, recovery and safe continuation.
+- [Reaching your server while away](remote-access.md) — VPN options, server address and safe SSH exposure.
 - `user-testing-apk-installer.md` — APK installer validation notes.
 
 Development backlog and future work are tracked as GitHub issues rather than sprint documents.

@@ -10,6 +10,8 @@ data class ServiceStatus(
     val state: CheckState = CheckState.NOT_CONFIGURED,
     val detail: String? = null,
     val checkedAtMs: Long? = null,
+    /** Offer the VPN settings next to the detail. */
+    val vpnHint: Boolean = false,
 ) {
     /** The state in words, so it never depends on color alone. */
     val label: String
@@ -22,8 +24,16 @@ data class ServiceStatus(
         }
 }
 
-internal fun sshFailureDetail(kind: SshFailureKind): String = when (kind) {
-    SshFailureKind.UNREACHABLE -> "Server not reachable. Check the host, port and your network or VPN."
+internal fun sshFailureStatus(kind: SshFailureKind, vpnActive: Boolean, now: Long): ServiceStatus {
+    val vpnHint = shouldHintAtVpn(kind, vpnActive)
+    return ServiceStatus(CheckState.FAILED, sshFailureDetail(kind, vpnHint), now, vpnHint)
+}
+
+private fun sshFailureDetail(kind: SshFailureKind, vpnHint: Boolean): String = when (kind) {
+    SshFailureKind.UNREACHABLE ->
+        if (vpnHint) "Server not reachable. Is your VPN turned on? If you do not use one, check the host, port and your network."
+        else "Server not reachable. Check the host, port and your network."
+    SshFailureKind.INCOMPATIBLE -> "Server reached, but it supports only outdated encryption. Update its SSH server."
     SshFailureKind.AUTHENTICATION -> "Server reached, but sign-in was rejected. Check the username and the password or key."
     SshFailureKind.HOST_KEY -> "The server's host key changed. Verify the server before trusting it again."
 }

@@ -6,6 +6,13 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ActivityScenario
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.provider.Settings
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import org.robolectric.shadows.ShadowNetworkCapabilities
+import de.fgna.pocketdev.ssh.SshFailureKind
 import de.fgna.pocketdev.ssh.SshProfile
 import de.fgna.pocketdev.ssh.AuthMode
 import de.fgna.pocketdev.data.ProjectConfigRepository
@@ -113,6 +120,44 @@ class WorkspaceFlowTest {
         assertTrue(problem { it.copy(host = "server") }.contains("username"))
         assertTrue(problem { it.copy(username = "me", port = "70000") }.contains("port"))
         assertTrue(problem { it.copy(port = "22") }.contains("password"))
+    }
+
+    private fun setTransport(transport: Int) {
+        val connectivity = app.getSystemService(ConnectivityManager::class.java)
+        val capabilities = ShadowNetworkCapabilities.newInstance()
+        Shadows.shadowOf(capabilities).addTransportType(transport)
+        Shadows.shadowOf(connectivity).setNetworkCapabilities(connectivity.allNetworks.first(), capabilities)
+    }
+
+    @Test fun unreachableServerAsksForTheVpnOnlyWhenNoneIsActive() {
+        val unusedPort = java.net.ServerSocket(0).use { it.localPort }
+        SshProfileRepository(app).save(SshProfile("127.0.0.1", unusedPort, "me", "SHA256:x"), "secret")
+        setTransport(NetworkCapabilities.TRANSPORT_WIFI)
+        val question = "Is your VPN turned on?"
+        ActivityScenario.launch(InteractiveMainActivity::class.java).use {
+            waitFor(question)
+            click("VPN settings")
+            assertEquals(Settings.ACTION_VPN_SETTINGS, Shadows.shadowOf(app).nextStartedActivity.action)
+            // A failed command shows the reason and the same help next to its output.
+            compose.onNode(hasText("Run") and hasClickAction()).performScrollTo().performClick()
+            waitFor("Could not connect to 127.0.0.1")
+            assertEquals(2, compose.onAllNodesWithText("VPN settings").fetchSemanticsNodes().size)
+
+            setTransport(NetworkCapabilities.TRANSPORT_VPN)
+            compose.onAllNodesWithText("Check").onFirst().performScrollTo().performClick()
+            compose.waitUntil(15_000) {
+                compose.onAllNodesWithText(question, substring = true).fetchSemanticsNodes().isEmpty()
+            }
+            waitFor("Server not reachable. Check the host")
+            assertTrue(compose.onAllNodesWithText("VPN settings").fetchSemanticsNodes().isEmpty())
+        }
+    }
+
+    @Test fun onlyUnreachableServersHintAtTheVpn() {
+        for (kind in SshFailureKind.entries) {
+            assertEquals(kind == SshFailureKind.UNREACHABLE, shouldHintAtVpn(kind, vpnActive = false))
+            assertFalse(shouldHintAtVpn(kind, vpnActive = true))
+        }
     }
 
     @Test fun storedPasswordIsNotSentToAnotherServer() {

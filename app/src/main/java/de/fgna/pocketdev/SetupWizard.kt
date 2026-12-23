@@ -199,9 +199,16 @@ internal fun ServiceStatusRow(
                 Text(it, style = MaterialTheme.typography.bodySmall,
                     color = if (status.state == CheckState.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            if (status.vpnHint) VpnSettingsButton()
         }
         action?.invoke()
     }
+}
+
+@Composable
+internal fun VpnSettingsButton() {
+    val context = LocalContext.current
+    TextButton(onClick = { openVpnSettings(context) }) { Text("VPN settings") }
 }
 
 @Composable
