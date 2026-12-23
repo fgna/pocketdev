@@ -71,7 +71,7 @@ internal fun SetupWizard(
             if (step == 0) {
                 Text("Your development server", style = MaterialTheme.typography.titleLarge)
                 Text("PocketDev connects directly over SSH. Nothing needs to be installed on the server.", style = MaterialTheme.typography.bodyMedium)
-                SshProfileFields(state.editor, state.hasStoredSecret, onEditor)
+                SshProfileFields(state.editor, state.keepsStoredSecret, onEditor)
                 ServiceStatusRow("SSH server", state.sshStatus)
             } else {
                 Text("Forgejo (optional)", style = MaterialTheme.typography.titleLarge)
@@ -114,7 +114,7 @@ internal fun SetupWizard(
 @Composable
 internal fun SshProfileFields(
     state: ProfileEditorState,
-    hasStoredSecret: Boolean,
+    keepsStoredSecret: Boolean,
     onChange: ((ProfileEditorState) -> ProfileEditorState) -> Unit,
 ) {
     val plain = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri)
@@ -140,7 +140,7 @@ internal fun SshProfileFields(
             supportingText = {
                 Text(
                     when {
-                        hasStoredSecret -> "Leave empty to keep the stored one."
+                        keepsStoredSecret -> "Leave empty to keep the stored one."
                         password -> "Stored encrypted on this device."
                         else -> "Ed25519, ECDSA or RSA without a passphrase. Stored encrypted on this device."
                     },

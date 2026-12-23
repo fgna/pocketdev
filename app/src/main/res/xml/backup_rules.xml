@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- Android 11 and older. Secrets are encrypted with a key that never leaves the device, so a backup is useless. -->
-<full-backup-content>
-    <exclude domain="sharedpref" path="pocketdev-secrets.xml" />
-</full-backup-content>

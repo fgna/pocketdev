@@ -4,9 +4,9 @@ on:
   release:
     types:
       - published
-  # Releases created with GITHUB_TOKEN (e.g. publish-1.2.0.yml) do not trigger
-  # `release` events, so those workflows dispatch this one explicitly; it can
-  # also be started manually for an existing release tag.
+  # Releases created with GITHUB_TOKEN do not trigger `release`
+  # events, so a workflow creating them must dispatch this one; it can also
+  # be started manually for an existing release tag.
   workflow_dispatch:
     inputs:
       tag:
@@ -15,36 +15,59 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
 
 jobs:
-  build-sign-publish:
+  # Runs Gradle, plugins and dependencies. It never sees the signing key or a writable token, and uses no
+  # shared build cache.
+  build:
     if: startsWith(github.event.release.tag_name || inputs.tag, 'v')
     runs-on: ubuntu-latest
-    env:
-      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
     steps:
       - name: Verify release exists for tag
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName
       - name: Check out release tag
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          persist-credentials: false
           ref: refs/tags/${{ env.RELEASE_TAG }}
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
 
       - name: Make Gradle wrapper executable
         run: chmod +x gradlew
 
       - name: Test and build unsigned release APK
         run: ./gradlew clean testDebugUnitTest assembleRelease
+
+      - name: Hand over unsigned APK
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: unsigned-apk
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  # Holds the signing key, so it runs no code from the repository or its dependencies.
+  sign-publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Fetch unsigned APK
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: unsigned-apk
 
       - name: Restore release keystore
         env:
@@ -71,7 +94,7 @@ jobs:
           ZIPALIGN="$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION/zipalign"
           APKSIGNER="$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION/apksigner"
 
-          UNSIGNED_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+          UNSIGNED_APK="app-release-unsigned.apk"
           VERSION="${TAG#v}"
           SIGNED_APK="PocketDev-${VERSION}.apk"
 
@@ -109,4 +132,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ env.RELEASE_TAG }}
           APK: ${{ steps.sign.outputs.apk }}
-        run: gh release upload "$TAG" "$APK"
+        run: gh release upload "$TAG" "$APK" --repo "$GITHUB_REPOSITORY"

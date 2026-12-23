@@ -5,6 +5,7 @@ import net.schmizz.keepalive.KeepAliveProvider
 import net.schmizz.sshj.DefaultSecurityProviderConfig
 import net.schmizz.sshj.SSHClient
 import net.schmizz.sshj.common.Buffer
+import net.schmizz.sshj.common.Factory
 import net.schmizz.sshj.transport.verification.HostKeyVerifier
 import java.net.Inet4Address
 import java.net.InetAddress
@@ -78,6 +79,11 @@ internal object SshConnectionFactory {
                 KeyAlgorithms.RSASHA512(), KeyAlgorithms.RSASHA256(), KeyAlgorithms.EdDSA25519(),
                 KeyAlgorithms.ECDSASHANistp256(), KeyAlgorithms.ECDSASHANistp384(), KeyAlgorithms.ECDSASHANistp521(),
             ))
+            // SSHJ also offers broken algorithms such as 3DES, RC4, SHA-1 key exchange and MD5 checksums.
+            // Filtering keeps SSHJ's own removal of algorithms that the device does not support.
+            keyExchangeFactories = keyExchangeFactories.allowed(KEY_EXCHANGES)
+            cipherFactories = cipherFactories.allowed(CIPHERS)
+            macFactories = macFactories.allowed(MACS)
             if (keepAlive) setKeepAliveProvider(KeepAliveProvider.KEEP_ALIVE)
         }).also { client ->
             // Without this an unreachable server blocks until the operating system gives up.
@@ -117,5 +123,24 @@ internal object SshConnectionFactory {
         }
     }
 
+    /** The available algorithms among [names], in that order of preference. */
+    private fun <T> List<Factory.Named<T>>.allowed(names: List<String>): List<Factory.Named<T>> =
+        names.mapNotNull { name -> firstOrNull { it.name == name } }
+
+    // Supported by OpenSSH 6.7 (2014) and later. "ext-info-c" is a protocol marker, not a key exchange:
+    // without it servers do not announce RSA signatures with SHA-2.
+    private val KEY_EXCHANGES = listOf(
+        "curve25519-sha256", "curve25519-sha256@libssh.org",
+        "ecdh-sha2-nistp521", "ecdh-sha2-nistp384", "ecdh-sha2-nistp256",
+        "diffie-hellman-group18-sha512", "diffie-hellman-group16-sha512",
+        "diffie-hellman-group-exchange-sha256", "diffie-hellman-group14-sha256", "ext-info-c",
+    )
+    private val CIPHERS = listOf(
+        "aes256-ctr", "aes192-ctr", "aes128-ctr",
+        "aes256-gcm@openssh.com", "aes128-gcm@openssh.com", "chacha20-poly1305@openssh.com",
+    )
+    private val MACS = listOf(
+        "hmac-sha2-256-etm@openssh.com", "hmac-sha2-512-etm@openssh.com", "hmac-sha2-256", "hmac-sha2-512",
+    )
     private const val CONNECT_TIMEOUT_MS = 15_000
 }

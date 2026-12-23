@@ -120,6 +120,15 @@ data class PocketDevState(
     val commandSessionId: String?
         get() = activeTabId ?: SERVER_SESSION_ID.takeIf { profile != null }
 
+    /**
+     * Whether the edited profile may go on using the stored secret. A stored password is not a key and the other
+     * way round, and a password must never be sent to another server than the one it was entered for.
+     */
+    val keepsStoredSecret: Boolean
+        get() = hasStoredSecret && profile != null && profile.authMode == editor.authMode &&
+            (editor.authMode == AuthMode.PRIVATE_KEY ||
+                (profile.host == editor.host.trim() && profile.port == editor.port.toIntOrNull()))
+
     val terminalAvailable: Boolean
         get() = !command.running && hasStoredSecret && profile?.hostKeySha256?.isNotBlank() == true &&
             currentWorkingDirectory != null
@@ -280,13 +289,11 @@ class PocketDevViewModel(
     /** Save and immediately verify the connection. False when the entries need correction. */
     fun saveEditor(): Boolean {
         val editor = _state.value.editor
-        val previous = _state.value.profile
         val problem = when {
             editor.host.isBlank() || editor.host.any(Char::isWhitespace) -> "Enter the host name or IP address without spaces."
             editor.username.isBlank() -> "Enter the username."
             editor.port.toIntOrNull() !in 1..65535 -> "The port must be between 1 and 65535."
-            // A stored password is not a key, and the other way round.
-            editor.secret.isBlank() && (!_state.value.hasStoredSecret || previous?.authMode != editor.authMode) ->
+            editor.secret.isBlank() && !_state.value.keepsStoredSecret ->
                 if (editor.authMode == AuthMode.PASSWORD) "Enter the password." else "Paste the private key."
             else -> null
         }

@@ -9,7 +9,7 @@ import java.util.concurrent.TimeUnit
 import org.junit.Assume.assumeTrue
 
 /** A throwaway loopback OpenSSH server with generated keys. Tests are skipped where sshd is absent. */
-internal class LocalSshd(hostKeyType: String = "ed25519", clientKeyType: String = "ed25519") : AutoCloseable {
+internal class LocalSshd(hostKeyType: String = "ed25519", clientKeyType: String = "ed25519", options: String = "") : AutoCloseable {
     private val dir: File = Files.createTempDirectory("pocketdev-sshd").toFile()
     private val port = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
     private val server: Process
@@ -41,7 +41,7 @@ internal class LocalSshd(hostKeyType: String = "ed25519", clientKeyType: String 
             MaxStartups 50
             SetEnv HOME=$home
             Subsystem sftp internal-sftp
-            """.trimIndent() + "\n",
+            """.trimIndent() + "\n$options\n",
         )
         server = ProcessBuilder(sshd!!.path, "-D", "-e", "-f", "$dir/config")
             .redirectErrorStream(true).redirectOutput(File(dir, "log")).start()

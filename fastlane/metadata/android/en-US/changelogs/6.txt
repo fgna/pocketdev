@@ -5,3 +5,4 @@
 - Input button for running commands; choose between several APKs
 - Stop reliably ends remote commands, also while connecting
 - Fixed crash on lost connections and altered indentation in multi-line commands
+- Only modern SSH encryption; no cloud backup of server data

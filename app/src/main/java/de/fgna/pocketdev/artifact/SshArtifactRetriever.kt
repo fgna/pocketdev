@@ -83,7 +83,7 @@ class SshArtifactRetriever : ArtifactRetriever {
         destinationDir.mkdirs()
 
         // Use a fresh local filename for every retrieval. Android's package installer may
-        // reuse/carry cached state for an identical FileProvider URI even after the backing
+        // reuse/carry cached state for an identical file name even after the
         // cache file has been replaced, which can result in installing an older APK.
         val remoteName = remotePath.substringAfterLast('/').ifBlank { "pocketdev-build.apk" }
         val baseName = remoteName.removeSuffix(".apk")

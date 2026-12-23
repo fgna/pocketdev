@@ -38,6 +38,31 @@ class SshdIntegrationTest {
         assertEquals(0 to "ok", run(sshd, "printf ok"))
     }
 
+    @Test fun brokenAlgorithmsAreRefused() {
+        for (options in listOf(
+            "Ciphers 3des-cbc", "Ciphers aes128-cbc", "Ciphers aes128-ctr\nMACs hmac-sha1", "Ciphers aes128-ctr\nMACs hmac-md5",
+            "KexAlgorithms diffie-hellman-group1-sha1", "KexAlgorithms diffie-hellman-group14-sha1",
+        )) LocalSshd(options = options).use { sshd ->
+            val error = runCatching { SshConnectionFactory.withClient(sshd.profile, sshd.clientKey) {} }.exceptionOrNull()
+            assertEquals(options, true, error?.message?.contains("Unable to reach a settlement"))
+        }
+    }
+
+    @Test fun everyOfferedAlgorithmConnects() {
+        for (options in listOf(
+            "Ciphers aes256-ctr\nMACs hmac-sha2-256-etm@openssh.com", "Ciphers aes128-ctr\nMACs hmac-sha2-512-etm@openssh.com",
+            "Ciphers aes192-ctr\nMACs hmac-sha2-256", "Ciphers aes256-ctr\nMACs hmac-sha2-512",
+            "Ciphers aes256-gcm@openssh.com", "Ciphers aes128-gcm@openssh.com", "Ciphers chacha20-poly1305@openssh.com",
+        ) + listOf(
+            "curve25519-sha256@libssh.org", "ecdh-sha2-nistp256", "ecdh-sha2-nistp384", "ecdh-sha2-nistp521",
+            "diffie-hellman-group14-sha256", "diffie-hellman-group16-sha512", "diffie-hellman-group18-sha512",
+            "diffie-hellman-group-exchange-sha256",
+        ).map { "KexAlgorithms $it" }) LocalSshd(options = options).use { sshd ->
+            val result = runCatching { SshConnectionFactory.withClient(sshd.profile, sshd.clientKey) { it.isAuthenticated } }
+            assertEquals("$options: ${result.exceptionOrNull()}", true, result.getOrNull())
+        }
+    }
+
     @Test fun firstContactShowsTheFingerprintThatOpenSshPrints() {
         for (type in listOf("rsa", "ed25519", "ecdsa")) LocalSshd(type).use { sshd ->
             val events = runBlocking { withTimeout(20_000) {

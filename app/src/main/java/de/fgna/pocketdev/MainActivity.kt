@@ -216,7 +216,7 @@ fun PocketDevApp(
         }
 
         if (state.editorOpen) {
-            ProfileDialog(state.editor, state.hasStoredSecret, vm::updateEditor, vm::closeEditor) { withLanPermission { vm.saveEditor() } }
+            ProfileDialog(state.editor, state.keepsStoredSecret, vm::updateEditor, vm::closeEditor) { withLanPermission { vm.saveEditor() } }
         }
 
         if (projectSwitcherOpen) {
@@ -956,7 +956,7 @@ private fun IssueDraftDialog(
 @Composable
 private fun ProfileDialog(
     state: ProfileEditorState,
-    hasStoredSecret: Boolean,
+    keepsStoredSecret: Boolean,
     onChange: ((ProfileEditorState) -> ProfileEditorState) -> Unit,
     onDismiss: () -> Unit,
     onSave: () -> Unit,
@@ -965,7 +965,7 @@ private fun ProfileDialog(
         onDismissRequest = onDismiss,
         title = { Text("SSH server") },
         text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState())) { SshProfileFields(state, hasStoredSecret, onChange) }
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) { SshProfileFields(state, keepsStoredSecret, onChange) }
         },
         confirmButton = { TextButton(onClick = onSave) { Text("Save") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
