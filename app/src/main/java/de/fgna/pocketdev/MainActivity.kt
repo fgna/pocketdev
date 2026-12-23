@@ -4,9 +4,11 @@ import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import de.fgna.pocketdev.project.GitProvider
+import de.fgna.pocketdev.project.RepositorySettings
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
@@ -99,13 +101,15 @@ fun PocketDevApp(
 ) {
     val state by vm.state.collectAsState()
     val context = LocalContext.current
-    var issueDraft by remember { mutableStateOf<DiagnosticIssueDraft?>(null) }
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    var issueDraft by remember(state.project?.id, state.project?.provider, state.project?.githubRepository, state.repositories) { mutableStateOf<DiagnosticIssueDraft?>(null) }
     var projectSwitcherOpen by remember { mutableStateOf(false) }
     var tunnelOpen by rememberSaveable { mutableStateOf(false) }
     val tunnelState by LocalPortForwardRuntime.state.collectAsState()
     LaunchedEffect(navigationRequest) {
         when (navigationRequest) {
             "Server" -> vm.openEditor()
+            "Settings" -> settingsOpen = true
             "Projects" -> projectSwitcherOpen = true
             else -> Unit
         }
@@ -143,6 +147,7 @@ fun PocketDevApp(
             PocketDevHome(
                 state = state,
                 onConfigure = vm::openEditor,
+                onSettings = { settingsOpen = true },
                 onTunnel = { tunnelOpen = true },
                 tunnelState = tunnelState,
                 onProjects = { projectSwitcherOpen = true },
@@ -231,17 +236,23 @@ fun PocketDevApp(
             )
         }
 
+        if (settingsOpen) {
+            RepositorySettingsDialog(state.repositories, { settingsOpen = false }, vm::saveRepositories)
+        }
+
         if (state.quickImportOpen) {
+            var provider by rememberSaveable { mutableStateOf(state.repositories.defaultProvider) }
             var repositoryInput by remember { mutableStateOf("") }
             AlertDialog(
                 onDismissRequest = vm::closeQuickImport,
-                title = { Text("Add from GitHub") },
+                title = { Text("Add from $provider") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ProviderPicker(state.repositories, provider, !state.quickImportBusy) { provider = it }
                         OutlinedTextField(
                             value = repositoryInput,
                             onValueChange = { repositoryInput = it },
-                            label = { Text("GitHub repository") },
+                            label = { Text("$provider repository") },
                             placeholder = { Text("fgna/ae") },
                             singleLine = true,
                             enabled = !state.quickImportBusy,
@@ -254,7 +265,7 @@ fun PocketDevApp(
                 },
                 confirmButton = {
                     TextButton(
-                        onClick = { vm.importFromGitHub(repositoryInput) },
+                        onClick = { vm.importRepository(repositoryInput, provider) },
                         enabled = repositoryInput.isNotBlank() && !state.quickImportBusy,
                     ) { Text("Add project") }
                 },
@@ -262,7 +273,7 @@ fun PocketDevApp(
                     Row {
                         TextButton(onClick = {
                             vm.closeQuickImport()
-                            vm.openNewProjectEditor()
+                            vm.openNewProjectEditor(provider)
                         }, enabled = !state.quickImportBusy) { Text("Advanced") }
                         TextButton(onClick = vm::closeQuickImport, enabled = !state.quickImportBusy) { Text("Cancel") }
                     }
@@ -273,6 +284,7 @@ fun PocketDevApp(
         if (state.projectEditorOpen) {
             ProjectDialog(
                 state = state.projectEditor,
+                repositories = state.repositories,
                 editingExisting = state.projectEditorId != null,
                 profiles = state.actionProfiles,
                 profileUseCount = state.projects.count { it.actionProfileId == state.projectEditor.actionProfileId },
@@ -305,14 +317,20 @@ fun PocketDevApp(
         }
 
         issueDraft?.let { draft ->
-            val repository = state.project?.githubRepository.orEmpty()
+            val project = state.project ?: return@let
+            val scope = rememberCoroutineScope()
+            val destination = runCatching {
+                state.repositories.endpoint(project.provider).web(project.githubRepository)
+            }
             IssueDraftDialog(
                 draft = draft,
-                repository = repository,
+                destination = destination,
+                provider = project.provider,
                 onDismiss = { issueDraft = null },
-                onOpenGitHub = { title, body ->
-                    openGitHubIssueDraft(context, repository, title, body)
-                    issueDraft = null
+                onOpen = { title, body ->
+                    scope.launch {
+                        if (openRepository(context, state.repositories, project, title to body)) issueDraft = null
+                    }
                 },
             )
         }
@@ -340,6 +358,7 @@ fun PocketDevApp(
 private fun PocketDevHome(
     state: PocketDevState,
     onConfigure: () -> Unit,
+    onSettings: () -> Unit,
     onTunnel: () -> Unit,
     tunnelState: LocalPortForwardState,
     onProjects: () -> Unit,
@@ -444,6 +463,10 @@ private fun PocketDevHome(
                                     onClick = { navigationMenuOpen = false; onConfigure() },
                                 )
                                 DropdownMenuItem(
+                                    text = { Text("Settings") },
+                                    onClick = { navigationMenuOpen = false; onSettings() },
+                                )
+                                DropdownMenuItem(
                                     text = { Text("Projects") },
                                     onClick = { navigationMenuOpen = false; onProjects() },
                                 )
@@ -535,6 +558,16 @@ private fun PocketDevHome(
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                     Text(project.name, style = MaterialTheme.typography.titleMedium)
                                     Text(project.remotePath, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    if (project.provider == GitProvider.Forgejo && state.repositories.forgejo == null) {
+                                        Text(RepositorySettings.MISSING, color = MaterialTheme.colorScheme.error)
+                                    } else if (project.githubRepository.isNotBlank()) {
+                                        val context = LocalContext.current
+                                        val scope = rememberCoroutineScope()
+                                        val url = runCatching { state.repositories.endpoint(project.provider).web(project.githubRepository) }
+                                        TextButton(enabled = url.isSuccess, onClick = {
+                                            scope.launch { openRepository(context, state.repositories, project) }
+                                        }) { Text(url.getOrNull() ?: "Check repository in Projects") }
+                                    }
                                     state.currentGitBranch?.let { branch ->
                                         Text("branch · $branch", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
@@ -752,12 +785,12 @@ private fun ProjectCreateDialog(
                 Text("PocketDev could not find the configured project folder:")
                 Text(project.remotePath, style = MaterialTheme.typography.bodySmall)
                 if (willClone) {
-                    Text("Create it by cloning ${project.githubRepository} from GitHub. The Git SSH key will be unlocked first if needed.")
+                    Text("Create it by cloning ${project.githubRepository} from ${project.provider}. The Git SSH key will be unlocked first if needed.")
                     if (gitKeyStatus != GitKeyStatus.READY) {
                         Text("Git key is not ready yet; Create will ask for its passphrase.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 } else {
-                    Text("No GitHub repository is configured, so PocketDev will create an empty directory.")
+                    Text("No Git repository is configured, so PocketDev will create an empty directory.")
                 }
                 Text("The original command will continue automatically after creation succeeds.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -778,7 +811,7 @@ private fun GitKeyUnlockDialog(
         title = { Text("Unlock Git key") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Enter the passphrase for the GitHub SSH key on the development server. PocketDev sends it only to ssh-add and does not store it.")
+                Text("Enter the passphrase for the Git SSH key on the development server. PocketDev sends it only to ssh-add and does not store it.")
                 OutlinedTextField(
                     value = passphrase,
                     onValueChange = { passphrase = it },
@@ -879,26 +912,30 @@ private fun ProjectSwitcherDialog(
 @Composable
 private fun IssueDraftDialog(
     draft: DiagnosticIssueDraft,
-    repository: String,
+    destination: Result<String>,
+    provider: GitProvider,
     onDismiss: () -> Unit,
-    onOpenGitHub: (String, String) -> Unit,
+    onOpen: (String, String) -> Unit,
 ) {
     var title by remember(draft) { mutableStateOf(draft.title) }
     var body by remember(draft) { mutableStateOf(draft.body) }
-    val repositoryValid = Regex("^[^/\\s]+/[^/\\s]+$").matches(repository.trim())
+    val repositoryValid = destination.isSuccess
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("GitHub issue draft") },
+        title = { Text("$provider issue draft") },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(if (repositoryValid) repository else "Configure a GitHub repository as owner/name first.", style = MaterialTheme.typography.bodySmall, color = if (repositoryValid) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
+                Text(destination.getOrElse { it.message ?: "Check repository settings." }, style = MaterialTheme.typography.bodySmall, color = if (repositoryValid) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
+                if (destination.getOrNull()?.startsWith("http://") == true) {
+                    Text("HTTP sends this draft unencrypted.", color = MaterialTheme.colorScheme.error)
+                }
                 OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Title") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = body, onValueChange = { body = it }, label = { Text("Body") }, modifier = Modifier.fillMaxWidth(), minLines = 12)
-                Text("Review the redacted diagnostic before opening GitHub. PocketDev does not submit the issue.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Review before opening $provider. The browser receives the draft in the URL. PocketDev does not submit it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
-        confirmButton = { TextButton(onClick = { onOpenGitHub(title.trim(), body) }, enabled = repositoryValid && title.isNotBlank() && body.isNotBlank()) { Text("Open in GitHub") } },
+        confirmButton = { TextButton(onClick = { onOpen(title.trim(), body) }, enabled = repositoryValid && title.isNotBlank() && body.isNotBlank()) { Text("Open in $provider") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
@@ -977,15 +1014,3 @@ private fun openApk(context: Context, path: String) {
             Toast.makeText(context, "Could not start APK install: ${error.message}", Toast.LENGTH_LONG).show()
         }
 }
-
-private fun openGitHubIssueDraft(context: Context, repository: String, title: String, body: String) {
-    val repo = repository.trim()
-    if (!Regex("^[^/\\s]+/[^/\\s]+$").matches(repo)) {
-        Toast.makeText(context, "Configure the GitHub repository as owner/name first.", Toast.LENGTH_LONG).show()
-        return
-    }
-    val uri = Uri.Builder().scheme("https").authority("github.com").appendPath(repo.substringBefore('/')).appendPath(repo.substringAfter('/')).appendPath("issues").appendPath("new").appendQueryParameter("title", title).appendQueryParameter("body", body).build()
-    val intent = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    runCatching { context.startActivity(intent) }.onFailure { Toast.makeText(context, "Could not open GitHub: ${it.message}", Toast.LENGTH_LONG).show() }
-}
-

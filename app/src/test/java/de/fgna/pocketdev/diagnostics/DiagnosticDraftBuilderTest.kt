@@ -47,6 +47,12 @@ class DiagnosticDraftBuilderTest {
         assertTrue(draft.body.contains("<redacted>"))
     }
 
+    @Test fun hidesHttpCredentialsBeforeTruncation() {
+        val safe = DiagnosticDraftBuilder.redact("https://user:pass@forge/me/app Authorization: token secret123")
+        assertFalse(safe.contains("user:pass"))
+        assertFalse(safe.contains("secret123"))
+    }
+
     @Test
     fun truncatesVeryLargeOutput() {
         val draft = DiagnosticDraftBuilder.build(

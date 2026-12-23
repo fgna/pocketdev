@@ -19,13 +19,13 @@ object DiagnosticDraftBuilder {
         require(exitCode != 0) { "A diagnostic draft is only available for failed commands." }
 
         val safeCommand = redact(command.command.trim())
-        val rawOutput = command.combinedOutput.trim()
+        val rawOutput = redact(command.combinedOutput.trim())
         val boundedOutput = if (rawOutput.length <= MAX_OUTPUT_CHARS) {
             rawOutput
         } else {
             "[output truncated to last $MAX_OUTPUT_CHARS characters]\n" + rawOutput.takeLast(MAX_OUTPUT_CHARS)
         }
-        val safeOutput = redact(boundedOutput).replace("```", "``\u200B`")
+        val safeOutput = boundedOutput.replace("```", "``\u200B`")
 
         val title = "[${project.name}] Command failed (exit $exitCode)"
         val body = buildString {
@@ -52,7 +52,12 @@ object DiagnosticDraftBuilder {
         return DiagnosticIssueDraft(title = title, body = body)
     }
 
-    internal fun redact(value: String): String = secretAssignment.replace(value) { match ->
+    private val urlCredentials = Regex("""(?i)(https?://)[^\s/@]+@""")
+    private val authHeader = Regex("""(?i)(authorization:\s*(?:bearer|basic|token)\s+)\S+""")
+
+    internal fun redact(value: String): String = secretAssignment.replace(
+        value.replace(urlCredentials, "$1<redacted>@").replace(authHeader, "$1<redacted>"),
+    ) { match ->
         "${match.groupValues[1]}${match.groupValues[2]}<redacted>"
     }
 }

@@ -15,7 +15,10 @@ import de.fgna.pocketdev.project.ProjectAction
 import de.fgna.pocketdev.project.ProjectCommandBuilder
 import de.fgna.pocketdev.project.ProjectConfig
 import de.fgna.pocketdev.project.ProjectProvisioning
-import de.fgna.pocketdev.project.GitHubQuickImport
+import de.fgna.pocketdev.data.RepositorySettingsStore
+import de.fgna.pocketdev.project.GitProvider
+import de.fgna.pocketdev.project.QuickImport
+import de.fgna.pocketdev.project.RepositorySettings
 import de.fgna.pocketdev.project.ActionProfile
 import de.fgna.pocketdev.project.ActionProfileTemplates
 import de.fgna.pocketdev.project.ActionProfileResolver
@@ -93,6 +96,7 @@ data class PocketDevState(
     val gitKeyMessage: String? = null,
     val gitKeyUnlockOpen: Boolean = false,
     val pendingProjectCreate: ProjectCreateRequest? = null,
+    val repositories: RepositorySettings = RepositorySettings(),
     val quickImportOpen: Boolean = false,
     val quickImportBusy: Boolean = false,
     val quickImportError: String? = null,
@@ -124,6 +128,7 @@ class PocketDevViewModel(
     private val savedStateHandle: SavedStateHandle,
 ) : AndroidViewModel(application) {
     private val repository = SshProfileRepository(application)
+    private val providerStore = RepositorySettingsStore(application)
     private val projectRepository = ProjectConfigRepository(application)
     private val actionProfileRepository = ActionProfileRepository(application)
     private val executor = SshjCommandExecutor()
@@ -212,6 +217,7 @@ class PocketDevViewModel(
                     testCommand = current.testCommand,
                     buildCommand = current.buildCommand,
                     githubRepository = current.githubRepository,
+                    provider = current.provider,
                     apkPath = current.apkPath,
                     actionProfileId = current.actionProfileId,
                     actions = runCatching { ProjectCommandBuilder.configuredActions(current, it.actionProfiles) }.getOrDefault(emptyList()),
@@ -227,16 +233,19 @@ class PocketDevViewModel(
         if (!_state.value.quickImportBusy) updateState { it.copy(quickImportOpen = false, quickImportError = null) }
     }
 
-    fun importFromGitHub(input: String) {
+    fun saveRepositories(settings: RepositorySettings) {
+        providerStore.save(settings)
+        updateState { it.copy(repositories = settings) }
+    }
+
+    fun importRepository(input: String, provider: GitProvider) {
         if (_state.value.quickImportBusy) return
-        val repo = runCatching { GitHubQuickImport.parse(input) }.getOrElse { error ->
+        val (repo, command) = runCatching {
+            val endpoint = _state.value.repositories.endpoint(provider)
+            val name = endpoint.parse(input)
+            name to QuickImport.command(endpoint, name)
+        }.getOrElse { error ->
             updateState { it.copy(quickImportError = error.message) }
-            return
-        }
-        val existing = _state.value.projects.firstOrNull { it.githubRepository.equals(repo, ignoreCase = true) }
-        if (existing != null) {
-            selectProject(existing.id)
-            updateState { it.copy(quickImportOpen = false, quickImportError = null) }
             return
         }
         val profile = _state.value.profile
@@ -248,14 +257,13 @@ class PocketDevViewModel(
         updateState { it.copy(quickImportBusy = true, quickImportError = null) }
         viewModelScope.launch {
             var output = ""
-            var errorOutput = ""
             var exitCode: Int? = null
             var failure: String? = null
             val commandId = "quick-import"
             try {
-                executor.execute(profile = profile, secret = secret, command = GitSshAgent.wrap(GitHubQuickImport.command(repo)), commandId = commandId).collect { event ->
+                executor.execute(profile = profile, secret = secret, command = GitSshAgent.wrap(command), commandId = commandId).collect { event ->
                     when (event) {
-                        is CommandEvent.Output -> if (event.stream == OutputStreamKind.STDOUT) output += event.text else errorOutput += event.text
+                        is CommandEvent.Output -> if (event.stream == OutputStreamKind.STDOUT) output += event.text
                         is CommandEvent.Completed -> exitCode = event.exitCode
                         is CommandEvent.ConnectionFailed -> failure = event.message
                         is CommandEvent.HostKeyTrustRequired -> failure = "Confirm the SSH server host key in Server settings first."
@@ -265,7 +273,16 @@ class PocketDevViewModel(
                 val path = output.lineSequence().firstOrNull { it.startsWith("POCKETDEV_IMPORT_OK:") }
                     ?.removePrefix("POCKETDEV_IMPORT_OK:")?.trim()
                 if (failure == null && exitCode == 0 && path != null && path.startsWith("/")) {
+                    val existing = _state.value.projects.firstOrNull {
+                        it.provider == provider && it.githubRepository.equals(repo, ignoreCase = true) && it.remotePath == path
+                    }
+                    if (existing != null) {
+                        selectProject(existing.id)
+                        updateState { it.copy(quickImportOpen = false, quickImportBusy = false, quickImportError = null) }
+                        return@launch
+                    }
                     val project = ProjectConfig(
+                        provider = provider,
                         name = repo.substringAfter('/'), remotePath = path,
                         githubRepository = repo, testCommand = "(cd android && ./gradlew test)",
                         buildCommand = "(cd android && ./gradlew assembleDebug)",
@@ -285,8 +302,8 @@ class PocketDevViewModel(
                     val message = when {
                         output.contains("POCKETDEV_IMPORT_CONFLICT") -> "The Projects folder already contains a different checkout. Use Advanced to select another location."
                         failure != null -> failure!!
-                        exitCode == 23 -> "Git clone failed. Check GitHub SSH access and unlock your Git key."
-                        else -> errorOutput.trim().take(250).ifBlank { "Could not import repository (exit $exitCode)." }
+                        exitCode == 23 -> "Git clone failed. Verify the $provider SSH host key and Git key on the server."
+                        else -> "Could not import repository (exit $exitCode). Check origin and server access."
                     }
                     updateState { it.copy(quickImportBusy = false, quickImportError = message) }
                 }
@@ -296,11 +313,11 @@ class PocketDevViewModel(
         }
     }
 
-    fun openNewProjectEditor() = updateState {
+    fun openNewProjectEditor(provider: GitProvider = _state.value.repositories.defaultProvider) = updateState {
         it.copy(
             projectEditorOpen = true,
             projectEditorId = null,
-            projectEditor = ProjectEditorState(),
+            projectEditor = ProjectEditorState(provider = provider),
         )
     }
 
@@ -352,6 +369,7 @@ class PocketDevViewModel(
             return
         }
         val project = runCatching {
+            state.repositories.endpoint(editor.provider)
             editor.toProject(state.projectEditorId.orEmpty(), state.actionProfiles, previous?.commandFavorites.orEmpty())
         }.getOrElse { error ->
             updateState { it.copy(projectEditor = editor.copy(error = error.message)) }
@@ -366,6 +384,16 @@ class PocketDevViewModel(
             else _state.value.tabSelection.add(collection.activeProject!!.id, "tab-${UUID.randomUUID()}")
         updateState {
             var sessions = ensureSessions(collection.projects, it.sessions, tabs)
+            // A failure from the old repository must not become a draft for the new one.
+            if (previous != null && (previous.provider != project.provider ||
+                    previous.githubRepository != project.githubRepository)) {
+                projectTabs.forEach { tab ->
+                    sessions[tab.id]?.let { session ->
+                        val updated = session.copy(command = session.command.copy(exitCode = null))
+                        sessions = sessions + (tab.id to updated)
+                    }
+                }
+            }
             if (previous != null && previous.remotePath != project.remotePath) {
                 tabs.tabs.filter { tab -> tab.projectId == project.id }.forEach { tab ->
                     sessions[tab.id]?.let { session ->
@@ -382,10 +410,10 @@ class PocketDevViewModel(
             )
         }
         persistTabs(tabs)
-        tabs.activeTabId?.let { tabId ->
-            _state.value.sessions[tabId]?.let { persistSession(tabId, it) }
-            refreshGitBranch(tabId)
+        tabs.tabs.filter { it.projectId == collection.activeProjectId }.forEach { tab ->
+            _state.value.sessions[tab.id]?.let { persistSession(tab.id, it) }
         }
+        tabs.activeTabId?.let(::refreshGitBranch)
     }
 
     fun selectProject(projectId: String) {
@@ -758,7 +786,7 @@ class PocketDevViewModel(
         val profile = _state.value.profile ?: return
         val secret = repository.loadSecret()
         if (secret.isNullOrBlank()) return
-        val command = runCatching { ProjectProvisioning.createCommand(project) }.getOrElse { error ->
+        val command = runCatching { ProjectProvisioning.createCommand(project, _state.value.repositories) }.getOrElse { error ->
             updateSession(request.tabId) { session ->
                 session.copy(command = session.command.copy(connectionError = error.message ?: "Project could not be created."))
             }
@@ -1150,6 +1178,7 @@ class PocketDevViewModel(
             tab.id to restoreSession(tab.id, project.remotePath)
         } + (SERVER_SESSION_ID to restoreSession(SERVER_SESSION_ID, null))
         return PocketDevState(
+            repositories = providerStore.load(),
             actionProfiles = actionProfileRepository.load(),
             profile = stored?.profile,
             hasStoredSecret = stored?.hasSecret == true,
@@ -1160,4 +1189,3 @@ class PocketDevViewModel(
         )
     }
 }
-
