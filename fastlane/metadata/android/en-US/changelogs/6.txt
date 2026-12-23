@@ -1,0 +1,5 @@
+- Connect to an SSH server and run commands without configuring a Git provider or project.
+- Open an interactive SSH terminal and select text from its scrollback.
+- Tap Input beside Stop to reply to a running command even when no prompt appears.
+- Recognize token, API key and keytool prompts and mask sensitive replies by default.
+- Choose which APK to download when a project produces several builds.
