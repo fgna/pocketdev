@@ -108,7 +108,7 @@ class SshdIntegrationTest {
                     while (events.none { it is CommandEvent.Output }) Thread.sleep(20)
                     assertTrue(SshjCommandExecutor.cancelMatching("stop"))
                     job.join()
-                    assertEquals(CommandEvent.Completed(130), events.last())
+                    assertEquals(130, (events.last() as CommandEvent.Completed).exitCode)
                 }
             }
             val pid = pidFile.readText().trim()
@@ -173,7 +173,7 @@ class SshdIntegrationTest {
                     }
                     while (!SshjCommandExecutor.cancelMatching("connecting")) Thread.sleep(20)
                     job.join()
-                    assertEquals(CommandEvent.Completed(130), events.last())
+                    assertEquals(130, (events.last() as CommandEvent.Completed).exitCode)
                     assertEquals(0, SshjCommandExecutor.activeUserCommandCount())
                 }
             }
@@ -193,7 +193,7 @@ class SshdIntegrationTest {
                     withContext(Dispatchers.IO) { assertTrue(SshjCommandExecutor.cancelMatching("early-$delayMs")) }
                     job.join()
                 }
-                assertEquals(CommandEvent.Completed(130), events.last())
+                assertEquals(130, (events.last() as CommandEvent.Completed).exitCode)
             }
         }
     }
