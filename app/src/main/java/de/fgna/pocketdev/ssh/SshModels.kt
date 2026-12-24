@@ -38,7 +38,10 @@ sealed interface CommandEvent {
     data class SudoPasswordSubmitted(val generation: Long) : CommandEvent
     data class HostKeyTrustRequired(val fingerprint: String) : CommandEvent
     data class Output(val stream: OutputStreamKind, val text: String) : CommandEvent
-    data class Completed(val exitCode: Int) : CommandEvent
+    /** [confirmed] is false after a Stop if the server did not report that the command is over. */
+    data class Completed(val exitCode: Int, val confirmed: Boolean = true) : CommandEvent
+    /** Attached again to a command that kept running. Its latest output follows once more. */
+    data object Resumed : CommandEvent
     data class ConnectionFailed(
         val message: String,
         val kind: SshFailureKind = SshFailureKind.UNREACHABLE,
@@ -114,6 +117,10 @@ object CommandStateReducer {
     fun reduce(current: CommandUiState, event: CommandEvent): CommandUiState = when (event) {
         CommandEvent.Connecting -> current.copy(running = true, connectionError = null, awaitingSudoPassword = false, sudoPromptGeneration = 0, inputPrompt = null, inputPromptGeneration = 0, startedAtMs = System.currentTimeMillis(), lastActivityAtMs = null, codexAction = if (CodexProgress.enabled(current.command)) "Connecting" else null, codexNeedsInput = false, pendingCodexLine = "", discardingCodexLine = false, remoteLogPrefix = null)
         CommandEvent.Connected -> current.copy(running = true)
+        CommandEvent.Resumed -> current.copy(
+            running = true, stdout = "", stderr = "", outputTail = null, outputTruncated = false,
+            awaitingSudoPassword = false, sudoPromptGeneration = 0, inputPrompt = null,
+        )
         CommandEvent.SudoPasswordRequired -> current.copy(running = true, awaitingSudoPassword = true, sudoPromptGeneration = current.sudoPromptGeneration + 1)
         is CommandEvent.SudoPasswordSubmitted -> if (event.generation == current.sudoPromptGeneration) current.copy(awaitingSudoPassword = false) else current
         is CommandEvent.HostKeyTrustRequired -> current.copy(running = false, awaitingSudoPassword = false, inputPrompt = null)

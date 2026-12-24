@@ -24,8 +24,17 @@ A stage runs every time, and says so, if PocketDev cannot be sure: no Git checko
 
 If sources change while tests or a build run, the result does not count and the stage fails.
 
+## When the connection drops
+
+Tests and builds keep running on the server when the phone loses its connection, for example after changing networks. PocketDev tries to connect again for up to 30 minutes, shows the latest output and continues with the result. A command never starts twice. **Stop** also works meanwhile: PocketDev then connects again to end the command and says so if it cannot reach the server. The short checks between the stages are repeated a few times.
+
+The output is kept in `~/.cache/pocketdev/jobs` on the server, readable only for your account, and removed by a later Get APK after an hour. Input such as a sudo password is passed on but not written there.
+
+This needs `setsid` from util-linux, which Linux servers normally have. Without it, commands run as before and end or fail with the connection. A server that ends all processes of a user at logout (`KillUserProcesses=yes` in systemd) also ends these commands.
+
 ## Limits
 
+- PocketDev only attaches again while it is running. If Android ends the app, the command goes on, but its result is not used.
 - Services, databases or files outside the project that tests use are not compared. Use **More → Test** or **More → Build** to run a step in any case.
 - An APK path in the project settings must name a file that the Build command creates.
 - The stage list is kept while the app runs. After a restart the list is empty, but earlier results still count.

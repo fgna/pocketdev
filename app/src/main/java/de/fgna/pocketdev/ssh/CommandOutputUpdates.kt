@@ -30,7 +30,7 @@ internal fun Flow<CommandEvent>.commandOutputUpdates(
         when {
             event is CommandEvent.Output && event.stream == OutputStreamKind.STDOUT -> parser.accept(event.text)
             else -> {
-                if (event is CommandEvent.Completed || event is CommandEvent.ConnectionFailed) parser.finish()
+                if (event is CommandEvent.Completed || event is CommandEvent.ConnectionFailed || event is CommandEvent.Resumed) parser.finish()
                 if (event is CommandEvent.HostKeyTrustRequired) trustFingerprint = event.fingerprint
                 state = CommandStateReducer.reduce(state, event)
             }

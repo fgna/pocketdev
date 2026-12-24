@@ -1,5 +1,6 @@
 package de.fgna.pocketdev.ssh
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
@@ -158,11 +159,11 @@ class SshjCommandExecutor : SshCommandExecutor {
                 stderrJob.join()
             }
             val exitCode = if (cancelledCommands.contains(controlKey)) 130 else remote.exitStatus ?: -1
-            completion = CommandEvent.Completed(exitCode)
+            completion = CommandEvent.Completed(exitCode, confirmed = remote.exitStatus != null || exitCode != 130)
         } catch (error: Exception) {
             currentCoroutineContext().ensureActive()
             if (cancelledCommands.contains(controlKey)) {
-                completion = CommandEvent.Completed(130)
+                completion = CommandEvent.Completed(130, confirmed = false)
             } else {
                 completion = CommandEvent.ConnectionFailed(
                     error.message ?: error::class.java.simpleName, sshFailureKind(error),
@@ -221,12 +222,26 @@ class SshjCommandExecutor : SshCommandExecutor {
         private val activeCommandListeners = ConcurrentHashMap.newKeySet<(Int) -> Unit>()
         private val cancelledCommands = ConcurrentHashMap.newKeySet<String>()
 
-        fun activeUserCommandCount(): Int =
-            (activeUserCommands + connectingCommands.keys).distinct().size
+        /** Commands that go on without a connection. Each can be stopped at any time, also between two connections. */
+        private val detachedCommands = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
+
+        internal fun holdDetached(commandId: String): CompletableDeferred<Unit> = CompletableDeferred<Unit>().also {
+            detachedCommands[commandId] = it
+            notifyActiveCommandListeners()
+        }
+
+        internal fun releaseDetached(commandId: String, stop: CompletableDeferred<Unit>) {
+            detachedCommands.remove(commandId, stop)
+            notifyActiveCommandListeners()
+        }
+
+        private fun userCommands() = (activeUserCommands + connectingCommands.keys + detachedCommands.keys).distinct()
+
+        fun activeUserCommandCount(): Int = userCommands().size
 
         fun cancelAllActiveUserCommands(): Int {
             // Each Stop may wait for its process, and callers include the notification on the main thread.
-            val commandIds = (activeUserCommands + connectingCommands.keys).distinct()
+            val commandIds = userCommands()
             commandIds.forEach { commandId ->
                 thread(name = "pocketdev-stop", isDaemon = true) { cancelMatching(commandId) }
             }
@@ -277,9 +292,11 @@ class SshjCommandExecutor : SshCommandExecutor {
          * because a command without a terminal receives no hangup.
          */
         fun cancelMatching(commandId: String): Boolean {
+            val detached = detachedCommands[commandId]
+            detached?.complete(Unit)
             val active = activeCommands[commandId]
             if (active == null) {
-                val connecting = connectingCommands[commandId] ?: return false
+                val connecting = connectingCommands[commandId] ?: return detached != null
                 cancelledCommands += commandId
                 // A polite disconnect leaves a running key exchange waiting for its timeout. The closed socket ends it.
                 runCatching { connecting.socket?.close() }
