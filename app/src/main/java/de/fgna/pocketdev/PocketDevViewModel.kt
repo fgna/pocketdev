@@ -27,6 +27,7 @@ import de.fgna.pocketdev.project.RepositorySettings
 import de.fgna.pocketdev.project.ActionProfile
 import de.fgna.pocketdev.project.ActionProfileTemplates
 import de.fgna.pocketdev.project.ActionProfileResolver
+import de.fgna.pocketdev.project.TypedCommand
 import de.fgna.pocketdev.project.WorkspaceTab
 import de.fgna.pocketdev.project.WorkspaceTabSelection
 import de.fgna.pocketdev.ssh.AuthMode
@@ -1001,17 +1002,6 @@ class PocketDevViewModel(
         updateSession(tabId) { it.copy(command = it.command.copy(command = command), findsGradle = false) }
     }
 
-    fun prepareParentDirectory(): Boolean {
-        val project = _state.value.project ?: return false
-        val tabId = _state.value.activeTabId ?: return false
-        val session = _state.value.sessions[tabId] ?: return false
-        if (session.command.running) return false
-        updateSession(tabId) {
-            it.copy(command = it.command.copy(command = "cd .. && pwd"), findsGradle = false)
-        }
-        return true
-    }
-
     /** Fails without changing anything when local commits or edits stand in the way. */
     fun preparePullMain(): Boolean = prepareProjectHome("git switch main && git pull --ff-only")
 
@@ -1054,11 +1044,14 @@ class PocketDevViewModel(
         }
         val session = _state.value.sessions[tabId] ?: return
         if (session.command.running) return
-        val commandText = session.command.command.trim()
+        val commandText = TypedCommand.repair(session.command.command.trim())
         if (commandText.isEmpty()) return
+        if (commandText != session.command.command.trim()) {
+            updateSession(tabId) { it.copy(command = it.command.copy(command = commandText)) }
+        }
 
         if (project != null && !skipProjectCheck) {
-            // Typed commands run exactly as entered, even if they match a button.
+            // Typed commands are never pointed at Gradle, even if they match a button.
             val findsGradle = session.findsGradle && session.workingDirectory == project.remotePath
             updateSession(tabId) {
                 it.copy(command = it.command.copy(running = true, executedCommand = it.command.command.trim(), startedAtMs = null, inputPrompt = null, inputPromptGeneration = 0, stdout = "", stderr = "", outputTail = "", outputTruncated = false, discardingCodexLine = false, exitCode = null, connectionError = null))
