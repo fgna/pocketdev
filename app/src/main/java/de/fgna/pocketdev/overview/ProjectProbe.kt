@@ -20,6 +20,8 @@ data class ProjectProbe(
     val dirty: Boolean = false,
     val unfinished: Boolean = false,
     val apks: Map<String, String> = emptyMap(),
+    /** Whether the Gradle files use the Android plugin, or null if that was not checked. */
+    val androidPlugin: Boolean? = null,
     /** Null if the GitHub command line tool is missing or not signed in on the server. */
     val pullRequests: Int? = null,
     val issues: Int? = null,
@@ -27,23 +29,45 @@ data class ProjectProbe(
     enum class State { OK, MISSING, NO_GIT, NO_REMOTE, OFFLINE }
 }
 
-/** One script for all projects of a server. It fetches, but never changes a branch, the index or a file. */
+/** One script for all projects of a server. It reads new commits, but never changes a ref, the index or a file. */
 internal object ProjectProbeScript {
     data class Request(val id: String, val path: String, val android: Boolean, val apkPath: String, val gitHubRepository: String?)
 
     private const val PROJECT = "POCKETDEV_PROJECT:"
     private const val END = "POCKETDEV_PROJECT_END"
 
-    fun build(requests: List<Request>): String = functions + "\n" + requests.joinToString("\n") { request ->
-        val arguments = listOf(request.path, request.gitHubRepository.orEmpty()).joinToString(" ", transform = ProjectCommandBuilder::shellQuote)
-        "echo ${ProjectCommandBuilder.shellQuote(PROJECT + request.id)}\npocketdev_overview $arguments\n" +
-            (if (request.android) "(\n${ApkWorkflowScripts.listApks(request.path, request.apkPath)}\n) 2>/dev/null\n" else "") + "echo $END"
-    } + "\nexit 0"
+    /** So many projects are checked at the same time. */
+    private const val PARALLEL = 4
+
+    fun build(requests: List<Request>): String {
+        val names = requests.indices.map { "pocketdev_project_$it" }
+        val projects = requests.zip(names) { request, name ->
+            val arguments = listOf(request.path, request.gitHubRepository.orEmpty()).joinToString(" ", transform = ProjectCommandBuilder::shellQuote)
+            "$name() {\necho ${ProjectCommandBuilder.shellQuote(PROJECT + request.id)}\npocketdev_overview $arguments\n" +
+                (if (request.android) "pocketdev_android ${ProjectCommandBuilder.shellQuote(request.path)}\n(\n${ApkWorkflowScripts.listApks(request.path, request.apkPath)}\n) 2>/dev/null\n" else "") + "echo $END\n}"
+        }
+        // Each report goes through a file of its own, so that reports never mix.
+        val batches = names.chunked(PARALLEL).joinToString("\n") { batch ->
+            batch.joinToString("\n") { "$it >\"\$pocketdev_reports/$it\" &" } + "\nwait\ncat " + batch.joinToString(" ") { "\"\$pocketdev_reports/$it\"" }
+        }
+        return (listOf(functions) + projects + listOf(
+            "(", "pocketdev_reports=\"\$(mktemp -d 2>/dev/null)\"", "if [ -n \"\$pocketdev_reports\" ]; then",
+            "trap 'rm -rf \"\$pocketdev_reports\"' EXIT", batches, "else", names.joinToString("\n").ifEmpty { ":" }, "fi", ")", "exit 0",
+        )).joinToString("\n")
+    }
 
     // Runs in the login shell: no globs and no unquoted variables, which zsh treats differently.
     private val functions = """
         export GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0
         pocketdev_limit() { if command -v timeout >/dev/null 2>&1; then timeout 45 "__ARGS__"; else "__ARGS__"; fi; }
+        pocketdev_android() { (
+          cd "@1" 2>/dev/null || exit
+          if [ -n "@(find . -maxdepth 5 -type f \( -name '*.gradle' -o -name '*.gradle.kts' -o -name '*.versions.toml' \) -not -path '*/.*/*' -not -path '*/node_modules/*' -exec grep -lE 'com\.android|libs\.plugins\.android' {} + 2>/dev/null | head -n 1)" ]; then
+            echo android:yes
+          else
+            echo android:no
+          fi
+        ); }
         pocketdev_overview() { (
           cd "@1" 2>/dev/null || { echo state:MISSING; exit; }
           git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo state:NO_GIT; exit; }
@@ -58,15 +82,28 @@ internal object ProjectProbeScript {
             if [ -n "@default" ]; then main="@{default#origin/}"; fi
           fi
           printf 'main:%s\n' "@main"
-          if ! error="@(pocketdev_limit git fetch --quiet origin "+refs/heads/@{main}:refs/remotes/origin/@main" </dev/null 2>&1)"; then
-            printf 'state:OFFLINE\ndetail:%s\n' "@(printf '%s\n' "@error" | grep . | head -n 1)"
+          # No ref and no FETCH_HEAD is written, because a pull may run in this checkout at the same time.
+          if ! answer="@(pocketdev_limit git ls-remote origin "refs/heads/@main" </dev/null 2>&1)"; then
+            printf 'state:OFFLINE\ndetail:%s\n' "@(printf '%s\n' "@answer" | grep . | head -n 1)"
             exit
           fi
+          upstream="@(printf '%s\n' "@answer" | sed -n 's/^\([0-9a-f]\{40,64\}\)[[:space:]].*/\1/p' | head -n 1)"
+          if [ -z "@upstream" ]; then printf 'state:OFFLINE\ndetail:origin has no branch %s\n' "@main"; exit; fi
+          if ! git cat-file -e "@upstream^{commit}" 2>/dev/null; then
+            # Git before 2.29 always writes FETCH_HEAD.
+            separate=""
+            if git fetch -h 2>&1 | grep -q write-fetch-head; then separate=--no-write-fetch-head; fi
+            error="@(pocketdev_limit git -c gc.auto=0 -c maintenance.auto=false fetch --quiet --no-tags @{separate:+"@separate"} --refmap= origin "refs/heads/@main" </dev/null 2>&1)"
+            if ! git cat-file -e "@upstream^{commit}" 2>/dev/null; then
+              printf 'state:OFFLINE\ndetail:%s\n' "@(printf '%s\n' "@{error:-The new commits could not be read}" | grep . | head -n 1)"
+              exit
+            fi
+          fi
           echo state:OK
-          printf 'upstream:%s\n' "@(git log -1 --format='%H %ct' "refs/remotes/origin/@main" --)"
+          printf 'upstream:%s\n' "@(git log -1 --format='%H %ct' "@upstream" --)"
           printf 'head:%s\n' "@(git rev-parse -q --verify HEAD)"
           printf 'branch:%s\n' "@(git symbolic-ref --short -q HEAD)"
-          printf 'distance:%s\n' "@(git rev-list --left-right --count "HEAD...refs/remotes/origin/@main" 2>/dev/null)"
+          printf 'distance:%s\n' "@(git rev-list --left-right --count "HEAD...@upstream" 2>/dev/null)"
           if [ -n "@(git status --porcelain 2>/dev/null | head -n 1)" ]; then echo dirty:yes; fi
           for state in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply; do
             if [ -e "@(git rev-parse --git-path "@state")" ]; then echo unfinished:yes; fi
@@ -94,7 +131,7 @@ internal object ProjectProbeScript {
             head = values["head"].orEmpty(), branch = values["branch"].orEmpty(),
             ahead = distance?.get(0) ?: 0, behind = distance?.get(1) ?: 0,
             dirty = "dirty" in values, unfinished = "unfinished" in values,
-            apks = ApkWorkflowScripts.parseApks(report),
+            apks = ApkWorkflowScripts.parseApks(report), androidPlugin = values["android"]?.let { it == "yes" },
             pullRequests = numbers("counts")?.get(0), issues = numbers("counts")?.get(1),
         )
     }

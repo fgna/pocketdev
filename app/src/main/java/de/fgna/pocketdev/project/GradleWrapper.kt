@@ -51,7 +51,7 @@ internal object GradleWrapper {
     /** Why the default [command] cannot run even after [locate], or null if its folder has a wrapper. */
     fun problem(command: String, searchOutput: String): String? {
         val folders = folders(searchOutput)
-        if (folders.isEmpty()) return "This project has no Gradle wrapper (gradlew). Get APK, Test and Build only work for Android apps that include it."
+        if (folders.isEmpty()) return "This project has no Gradle wrapper (gradlew). For an app that is built in another way, enter your own Test and Build commands under Projects → Edit."
         val folder = folderOf(locate(command, searchOutput)) ?: return null
         if (folder.removePrefix("./").removeSuffix("/").let { if (it == ".") "" else it } in folders) return null
         return "Several folders have a Gradle wrapper: ${folders.sorted().joinToString()}. Enter the right one in the Test and Build commands under Projects → Edit."

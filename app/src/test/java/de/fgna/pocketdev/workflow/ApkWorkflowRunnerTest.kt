@@ -37,7 +37,7 @@ class ApkWorkflowRunnerTest {
         write("make.sh", "test ! -e fail-build || exit 8; mkdir -p app/build/outputs/apk/debug; cat src.txt > app/build/outputs/apk/debug/app-debug.apk; echo built")
         write("src.txt", "one")
         write("app/build.gradle", "plugins { id 'java' }")
-        write(".gitignore", "build/\n.gradle/\nlocal.properties\n")
+        write(".gitignore", "build/\n.gradle/\n.cache/\ntarget/\nlocal.properties\n")
         commit()
         run(project, "git push -q -u origin HEAD")
     }
@@ -144,6 +144,18 @@ class ApkWorkflowRunnerTest {
         getApk(test = "sh check.sh again")
         assertEquals(listOf("sh check.sh again"), commands)
         assertEquals("The command changed", reports.first { it.stages[1].status == StageStatus.RUNNING && it.stages[1].note.isNotBlank() }.stages[1].note)
+    }
+
+    @Test fun largeCachesDoNotForceARepetition() {
+        write("core/Cargo.toml", "[package]")
+        commit()
+        getApk()
+        run(project, "mkdir -p .cache/ci core/target target; cd .cache/ci; seq 3100 | xargs touch; cd ../../core/target; seq 3100 | xargs touch")
+        assertStages(getApk(), passed, reused, reused, passed)
+        // Without Cargo.toml next to it, target may be anything.
+        write("target/file", "x")
+        getApk()
+        assertEquals(listOf(test, build), commands)
     }
 
     @Test fun missingOrReplacedApkIsBuiltAgainWithoutTesting() {
