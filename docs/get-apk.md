@@ -11,6 +11,8 @@ Below the stages, **Install** shows whether exactly this APK is already installe
 
 Tap **Output** next to a stage to see what it printed. **Stop** ends the running stage. The next Get APK continues with what is still valid. The single steps remain available under **More**, where **Download existing APK** fetches what is on the server without checking or building.
 
+Some projects build their app with a script or in an embedded project and have no Gradle wrapper of their own. Get APK then skips Tests and Build and fetches the APK that is already on the server. The Build stage says when it was written. To build it as well, enter the script as the project's own Build command.
+
 ## When a stage is not repeated
 
 Tests show *Already passed* and Build shows *Cached* only if the same command succeeded before with the same inputs. PocketDev compares:

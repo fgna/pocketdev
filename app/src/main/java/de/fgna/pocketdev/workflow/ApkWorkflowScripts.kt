@@ -141,6 +141,10 @@ internal object ApkWorkflowScripts {
         (if (configured.isBlank()) "" else ProjectCommandBuilder.shellQuote(configured).let { "if [ -f $it ]; then sha256sum -- $it; fi\n" }) +
         "exit 0"
 
+    /** When a file was written, in the time zone of the server. */
+    fun modified(projectPath: String, path: String): String = enter(projectPath) +
+        "date -r ${ProjectCommandBuilder.shellQuote("./$path")} '+%Y-%m-%d %H:%M' 2>/dev/null\nexit 0"
+
     fun parseApks(output: String): Map<String, String> = output.lineSequence()
         .mapNotNull { Regex("^([0-9a-f]{64}) [ *](?:\\./)?(.+)$").matchEntire(it.trimEnd('\r')) }
         .associate { it.groupValues[2] to it.groupValues[1] }.toSortedMap()
