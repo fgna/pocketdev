@@ -3,6 +3,6 @@
 - SSH terminal for full-screen programs, with hidden password input
 - Ed25519 and ECDSA keys; SHA-256 host fingerprints
 - Input button for running commands; choose between several APKs
-- Stop reliably ends remote commands, also while connecting
+- Pull main button; Stop reliably ends remote commands
 - Fixed crash on lost connections and altered indentation in multi-line commands
 - Only modern SSH encryption; no cloud backup of server data

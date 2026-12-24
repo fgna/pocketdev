@@ -12,6 +12,7 @@ import java.net.InetAddress
 import java.security.MessageDigest
 import java.security.PublicKey
 import java.util.Base64
+import java.util.concurrent.TimeUnit
 
 /** Shared command/tunnel trust and authentication boundary. Discovery never authenticates. */
 internal object SshConnectionFactory {
@@ -44,7 +45,13 @@ internal object SshConnectionFactory {
                 } else {
                     candidate.addHostKeyVerifier(profile.hostKeySha256.trim())
                 }
-                candidate.connect(target, profile.port)
+                try {
+                    candidate.connect(target, profile.port)
+                } catch (error: IllegalStateException) {
+                    // SSHJ says only "Not connected" if the handshake failed very quickly; join() throws the reason.
+                    candidate.transport.join(1, TimeUnit.SECONDS)
+                    throw error
+                }
                 return candidate
             } catch (error: Exception) {
                 lastFailure = error
@@ -116,7 +123,7 @@ internal object SshConnectionFactory {
                     client.loadKeys(secret, null, null)
                 } catch (error: java.io.IOException) {
                     throw SshConnectException("The stored private key could not be read. Paste the complete key, " +
-                        "including its BEGIN and END lines.", SshFailureKind.AUTHENTICATION, error)
+                        "including its BEGIN and END lines. (${error.message})", SshFailureKind.AUTHENTICATION, error)
                 }
                 client.authPublickey(profile.username, keys)
             }

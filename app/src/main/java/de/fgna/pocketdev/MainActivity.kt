@@ -175,6 +175,7 @@ fun PocketDevApp(
                 onLoadCommandFavorite = vm::loadCommandFavorite,
                 onRun = runWithLanPermission,
                 onProjectHome = { if (vm.prepareProjectHome()) runWithLanPermission() },
+                onPullMain = { if (vm.preparePullMain()) runWithLanPermission() },
                 onParentDirectory = { if (vm.prepareParentDirectory()) runWithLanPermission() },
                 onCopy = { text -> copyText(context, text) },
                 onUnlockGitKey = vm::openGitKeyUnlock,
@@ -398,6 +399,7 @@ private fun PocketDevHome(
     onLoadCommandFavorite: (String, String) -> Unit,
     onRun: () -> Unit,
     onProjectHome: () -> Unit,
+    onPullMain: () -> Unit,
     onParentDirectory: () -> Unit,
     onCopy: (String) -> Unit,
     onUnlockGitKey: () -> Unit,
@@ -724,6 +726,7 @@ private fun PocketDevHome(
                             if (state.currentWorkingDirectory != home) {
                                 TextButton(onClick = onProjectHome, enabled = canChangeDirectory) { Text("Project home") }
                             }
+                            TextButton(onClick = onPullMain, enabled = canChangeDirectory) { Text("Pull main") }
                         }
                         execution.favoriteError?.let { message ->
                             Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
