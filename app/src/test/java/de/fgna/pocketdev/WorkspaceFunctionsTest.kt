@@ -524,13 +524,13 @@ class WorkspaceFunctionsTest {
         assertEquals(sshd.profile.hostKeySha256, vm.state.value.pendingHostKeyFingerprint)
         vm.rejectPendingHostKey()
         assertNull(vm.state.value.pendingHostKeyFingerprint)
-        assertEquals("", SshProfileRepository(app).load()!!.profile.hostKeySha256)
+        assertEquals("", SshProfileRepository(app).load().servers.single().hostKeySha256)
         vm.runCommand()
         vm.await("question") { it.pendingHostKeyFingerprint != null && !it.command.running }
         vm.trustPendingHostKey()
         vm.finish()
         assertEquals("hi", vm.state.value.command.stdout.trim())
-        assertEquals(sshd.profile.hostKeySha256, SshProfileRepository(app).load()!!.profile.hostKeySha256)
+        assertEquals(sshd.profile.hostKeySha256, SshProfileRepository(app).load().servers.single().hostKeySha256)
     }
 
     @Test fun commandInputReachesTheRunningCommand() = LocalSshd().use { sshd ->
@@ -551,7 +551,7 @@ class WorkspaceFunctionsTest {
             val vm = connect(first)
             vm.run("cd ~; mkdir old; cd old")
             assertEquals("${first.home}/old", vm.state.value.currentWorkingDirectory)
-            vm.openEditor()
+            vm.openEditor("default")
             vm.updateEditor { it.copy(port = second.profile.port.toString(), secret = second.clientKey) }
             assertTrue(vm.saveEditor())
             vm.await("question") { it.pendingHostKeyFingerprint != null }

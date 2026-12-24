@@ -25,6 +25,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import de.fgna.pocketdev.ServerPicker
 import de.fgna.pocketdev.ui.PocketDevNavigationMenu
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -151,6 +152,10 @@ fun FileTransferScreen(
             state.message?.let { Text(it, color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.bodySmall) }
 
             TransferSection(title = "Server") {
+                ServerPicker(state.servers, state.serverId, !state.busy, vm::selectServer)
+                state.servers.firstOrNull { it.id == state.serverId }?.let {
+                    Text(it.account, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 OutlinedTextField(
                     value = state.serverPath,
                     onValueChange = vm::setServerPath,

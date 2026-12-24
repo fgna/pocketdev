@@ -1,5 +1,8 @@
 package de.fgna.pocketdev.ssh
 
+/** The first server. Projects saved before there could be several belong to it. */
+const val DEFAULT_SERVER_ID = "default"
+
 data class SshProfile(
     val host: String,
     val port: Int = 22,
@@ -7,7 +10,16 @@ data class SshProfile(
     val hostKeySha256: String = "",
     val authMode: AuthMode = AuthMode.PASSWORD,
     val loginShell: Boolean = true,
-)
+    val id: String = DEFAULT_SERVER_ID,
+    val name: String = "",
+) {
+    val account: String get() = "$username@$host" + if (port == 22) "" else ":$port"
+    val label: String get() = name.ifBlank { host }
+    /** Name and account, without repeating the host for a server without a name. */
+    val description: String get() = if (name.isBlank()) account else "$name · $account"
+
+    fun sameAccount(other: SshProfile) = host == other.host && port == other.port && username == other.username
+}
 
 enum class AuthMode {
     PASSWORD,

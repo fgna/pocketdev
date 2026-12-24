@@ -24,10 +24,12 @@ class PtyTerminalSession {
         secret: String,
         directory: String,
         size: () -> Pair<Int, Int>,
+        /** Typed after changing to [directory], for example to start an agent. */
+        startCommand: String? = null,
         onOutput: (String) -> Unit,
     ): Unit = withContext(Dispatchers.IO) {
         require(profile.hostKeySha256.isNotBlank()) { "Trust this SSH host in PocketDev first." }
-        require(directory.startsWith("/")) { "Project path must be absolute." }
+        val startup = projectStartupCommand(directory, startCommand)
         check(active.compareAndSet(false, true)) { "PTY session is already running" }
         PtyActivityRegistry.begin(activityId)
         try {
@@ -51,7 +53,7 @@ class PtyTerminalSession {
             // A failed initial write also aborts the PTY instead of showing a misleading shell.
             val stream = remote.outputStream
             check(active.get() && runCatching {
-                stream.write(projectStartupCommand(directory).toByteArray(Charsets.UTF_8))
+                stream.write(startup.toByteArray(Charsets.UTF_8))
                 stream.flush()
             }.isSuccess) { "Could not initialize the remote project directory." }
             // Only now: input typed earlier would run first and could then read this command as its answer.
@@ -107,12 +109,18 @@ class PtyTerminalSession {
     }
 
     companion object {
-        internal fun projectStartupCommand(directory: String): String {
+        /** Stands for the home directory, whose path is unknown before the first connection. */
+        const val HOME = "~"
+
+        internal fun projectStartupCommand(directory: String, startCommand: String? = null): String {
+            require(startCommand == null || startCommand.none(Char::isISOControl)) { "The start command must be a single line." }
+            val start = startCommand?.let { "$it\n" }.orEmpty()
+            if (directory == HOME) return "cd\n$start"
             require(directory.startsWith("/") && '\n' !in directory && '\r' !in directory) {
                 "Project directory must be a valid absolute path."
             }
             val quoted = "'" + directory.replace("'", "'\\''") + "'"
-            return "cd $quoted || { echo 'PocketDev: project directory unavailable' >&2; exit 1; }\n"
+            return "cd $quoted || { echo 'PocketDev: project directory unavailable' >&2; exit 1; }\n$start"
         }
     }
 }

@@ -32,7 +32,8 @@ import de.fgna.pocketdev.ssh.SshProfile
 
 @Composable
 internal fun LocalPortForwardDialog(
-    profile: SshProfile?,
+    current: SshProfile?,
+    servers: List<SshProfile>,
     hasStoredSecret: Boolean,
     state: LocalPortForwardState,
     onDismiss: () -> Unit,
@@ -49,6 +50,8 @@ internal fun LocalPortForwardDialog(
     var remotePort by rememberSaveable { mutableStateOf(config.remotePort.toString()) }
     var validationError by rememberSaveable { mutableStateOf<String?>(null) }
     val busy = state is LocalPortForwardState.Starting || state is LocalPortForwardState.Active
+    // A running tunnel belongs to the server it was started for.
+    val profile = if (busy) servers.firstOrNull { it.id == config.serverId } else current
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -58,7 +61,7 @@ internal fun LocalPortForwardDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(profile?.let { "${it.username}@${it.host}:${it.port}" } ?: "Configure Server first.")
+                Text(profile?.let { it.description } ?: "Add a server first.")
                 Text(localPortForwardStatus(state), color = if (state is LocalPortForwardState.Failed)
                     MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
                 Text("Phone 127.0.0.1 only → server destination. Keep this tunnel active while signing in through your browser. Other apps on this phone can access the local port.")
@@ -69,7 +72,7 @@ internal fun LocalPortForwardDialog(
                 OutlinedTextField(remotePort, { remotePort = it }, label = { Text("Destination port") },
                     enabled = !busy, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
                 if (profile?.hostKeySha256.isNullOrBlank() || !hasStoredSecret) {
-                    Text("Connect and trust the host, and save SSH credentials in Server before starting.")
+                    Text("Connect and trust the host, and save SSH credentials in Servers before starting.")
                 }
                 validationError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 Text("Codex: run codex login, start 1455 → 127.0.0.1:1455, then open its printed sign-in URL in your browser. Return and run codex login status. Stop the tunnel when finished.")
@@ -83,6 +86,7 @@ internal fun LocalPortForwardDialog(
                                 localPort.toIntOrNull() ?: throw IllegalArgumentException("Local port must be in 1..65535"),
                                 remoteHost,
                                 remotePort.toIntOrNull() ?: throw IllegalArgumentException("Remote port must be in 1..65535"),
+                                profile!!.id,
                             )
                         }
                         requested.onSuccess {

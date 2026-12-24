@@ -49,7 +49,7 @@ class ProjectWebPageTest {
     @Test fun pageSurvivesReloadAndOlderRowsStillLoad() {
         val row = ProjectConfigCodec.encode(listOf(project))
         assertEquals(listOf(project), ProjectConfigCodec.decode(row))
-        val older = row.split("|").dropLast(1).joinToString("|")
+        val older = row.split("|").dropLast(2).joinToString("|")
         assertEquals(listOf(project.copy(webPage = "")), ProjectConfigCodec.decode(older))
     }
 

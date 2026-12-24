@@ -11,6 +11,8 @@ data class LocalPortForwardConfig(
     val localPort: Int,
     val remoteHost: String,
     val remotePort: Int,
+    /** The server that carries the tunnel, whichever one is on screen later. */
+    val serverId: String = DEFAULT_SERVER_ID,
 ) {
     init {
         require(localPort in VALID_PORTS) { "Local port must be in 1..65535" }

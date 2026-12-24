@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import de.fgna.pocketdev.data.SshProfileRepository
+import de.fgna.pocketdev.ssh.DEFAULT_SERVER_ID
 import de.fgna.pocketdev.ssh.LocalPortForwardConfig
 import de.fgna.pocketdev.ssh.LocalPortForwardFailure
 import de.fgna.pocketdev.ssh.LocalPortForwardSession
@@ -42,8 +43,8 @@ internal object LocalPortForwardRuntime {
             try {
                 // Credentials never enter an Intent, saved UI state or a key file.
                 val repository = SshProfileRepository(context.applicationContext)
-                val profile = repository.load()?.profile
-                val secret = repository.loadSecret()
+                val profile = repository.find(config.serverId)
+                val secret = repository.loadSecret(config.serverId)
                 if (profile == null || secret.isNullOrBlank()) current.fail(LocalPortForwardFailure.SSH_CREDENTIALS_MISSING)
                 else current.run(profile, secret)
             } catch (_: Exception) {
@@ -112,6 +113,7 @@ class LocalPortForwardService : Service() {
                 intent?.getIntExtra("localPort", 1455) ?: 1455,
                 intent?.getStringExtra("remoteHost") ?: "127.0.0.1",
                 intent?.getIntExtra("remotePort", 1455) ?: 1455,
+                intent?.getStringExtra("serverId") ?: DEFAULT_SERVER_ID,
             )
         }.getOrElse { stopSelf(startId); return START_NOT_STICKY }
         // Never recreate a tunnel from a null redelivery after process death.
@@ -201,10 +203,20 @@ class LocalPortForwardService : Service() {
             try {
                 context.startForegroundService(Intent(context, LocalPortForwardService::class.java).setAction(ACTION_START)
                     .putExtra("localPort", config.localPort).putExtra("remoteHost", config.remoteHost)
-                    .putExtra("remotePort", config.remotePort))
+                    .putExtra("remotePort", config.remotePort).putExtra("serverId", config.serverId))
             } catch (_: Exception) {
                 LocalPortForwardRuntime.reject(config)
             }
+        }
+
+        /** Ends the tunnel of this server only. */
+        fun stop(context: Context, serverId: String) {
+            val config = when (val state = LocalPortForwardRuntime.state.value) {
+                is LocalPortForwardState.Starting -> state.config
+                is LocalPortForwardState.Active -> state.config
+                else -> return
+            }
+            if (config.serverId == serverId) stop(context)
         }
 
         fun stop(context: Context) {
@@ -222,8 +234,8 @@ internal fun localPortForwardStatus(state: LocalPortForwardState): String = when
     is LocalPortForwardState.Active -> "Active · 127.0.0.1:${state.config.localPort} → ${state.config.remoteHost}:${state.config.remotePort}"
     is LocalPortForwardState.Failed -> when (state.failure) {
         LocalPortForwardFailure.LOCAL_PORT_UNAVAILABLE -> "Tunnel stopped · local port unavailable. Stop the other listener or choose another local port."
-        LocalPortForwardFailure.SSH_HOST_UNVERIFIED -> "Tunnel stopped · connect and trust the SSH host in Server first."
-        LocalPortForwardFailure.SSH_CREDENTIALS_MISSING -> "Tunnel stopped · save SSH credentials in Server first."
+        LocalPortForwardFailure.SSH_HOST_UNVERIFIED -> "Tunnel stopped · connect and trust the SSH host in Servers first."
+        LocalPortForwardFailure.SSH_CREDENTIALS_MISSING -> "Tunnel stopped · save SSH credentials in Servers first."
         LocalPortForwardFailure.SSH_CONNECTION_FAILED -> "Tunnel stopped · SSH connection failed. Check network, credentials and pinned host key, then restart."
         LocalPortForwardFailure.SSH_DISCONNECTED -> "Tunnel stopped · SSH disconnected. Check the network and restart the tunnel."
         LocalPortForwardFailure.LISTENER_FAILED -> "Tunnel stopped · forwarding failed. Check the remote listener and SSH AllowTcpForwarding, then restart."

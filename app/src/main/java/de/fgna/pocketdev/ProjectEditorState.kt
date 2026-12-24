@@ -1,5 +1,6 @@
 package de.fgna.pocketdev
 
+import de.fgna.pocketdev.ssh.DEFAULT_SERVER_ID
 import de.fgna.pocketdev.project.GitProvider
 import de.fgna.pocketdev.project.ActionDefinition
 import de.fgna.pocketdev.project.ActionProfile
@@ -19,6 +20,7 @@ data class ProjectEditorState(
     val actions: List<ActionDefinition> = ActionProfileTemplates.android.actions,
     val error: String? = null,
     val provider: GitProvider = GitProvider.GitHub,
+    val serverId: String = DEFAULT_SERVER_ID,
     val webPage: String = "",
 ) {
     /** The dialog and save path must validate the same normalized configuration. */
@@ -31,7 +33,7 @@ data class ProjectEditorState(
         require(actions.map { it.id }.distinct().size == actions.size) { "Duplicate action IDs" }
         val android = actionProfileId == ActionProfileTemplates.android.id
         val base = ProjectConfig(
-            provider = provider, id = id, name = name.trim(), remotePath = remotePath.trim(),
+            provider = provider, serverId = serverId, id = id, name = name.trim(), remotePath = remotePath.trim(),
             testCommand = if (android) actions.firstOrNull { it.id == "test" }?.command ?: testCommand else testCommand,
             buildCommand = if (android) actions.firstOrNull { it.id == "build" }?.command ?: buildCommand else buildCommand,
             githubRepository = githubRepository.trim(), apkPath = apkPath.trim(),

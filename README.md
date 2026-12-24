@@ -18,6 +18,7 @@ The project deliberately stays a control surface rather than becoming a miniatur
 
 - Guided setup and connection status for SSH and Forgejo.
 - Direct SSH connection with pinned host keys and protected credentials.
+- Several SSH servers with separate credentials, and AI agents such as Claude Code or Codex that start on their server with one tap. See [Servers and agents](docs/servers-and-agents.md).
 - Multiple saved projects, parallel workspace tabs and custom tab names.
 - GitHub and self-hosted Forgejo repository import, reuse of existing remote checkouts and automatic cloning when needed.
 - Remembered working directory, Git branch display and project-specific multi-line command favorites.
