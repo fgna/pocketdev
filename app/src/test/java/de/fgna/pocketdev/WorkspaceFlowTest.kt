@@ -58,6 +58,8 @@ class WorkspaceFlowTest {
 
     @Before fun prepare() {
         FakeAndroidKeyStore.install()
+        // Android keeps this factory for the whole process, here with the application and data of an earlier test.
+        androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory::class.java.getDeclaredField("_instance").apply { isAccessible = true }.set(null, null)
         Shadows.shadowOf(app).grantPermissions(Manifest.permission.NEARBY_WIFI_DEVICES, Manifest.permission.POST_NOTIFICATIONS)
     }
 
@@ -170,6 +172,25 @@ class WorkspaceFlowTest {
         assertEquals(vm.state.value.command.stderr, 0, vm.state.value.command.exitCode)
         assertEquals(project.path, vm.state.value.currentWorkingDirectory)
         assertTrue(File(project, "new.txt").isFile)
+    }
+
+    @Test fun getApkCanBeRemovedFromAProjectWithoutGradle(): Unit = LocalSshd().use { sshd ->
+        val project = File(sshd.home, "tool").apply { mkdirs() }
+        SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+        ProjectConfigRepository(app).upsert(ProjectConfig("tool", project.path, "(cd android && ./gradlew test)", "(cd android && ./gradlew assembleDebug)"))
+        ActivityScenario.launch(InteractiveMainActivity::class.java).use {
+            val test = hasText("Test") and hasClickAction()
+            compose.waitUntilAtLeastOneExists(hasText("More") and hasClickAction() and isEnabled(), 15_000)
+            compose.onNode(hasText("More") and hasClickAction()).performScrollTo().performClick()
+            compose.waitUntilAtLeastOneExists(test, 15_000)
+            compose.onAllNodes(test).onLast().performClick()
+            val remove = hasText("Not an Android app? Remove Get APK") and isEnabled()
+            compose.waitUntilAtLeastOneExists(remove, 15_000)
+            compose.onNode(remove).performScrollTo().performClick()
+            compose.waitUntilDoesNotExist(hasText("Get APK"), 15_000)
+            compose.onNode(remove).assertDoesNotExist()
+            compose.onNode(hasText("Git status") and hasClickAction()).assertExists()
+        }
     }
 
     @Test fun workspaceButtonsDoWhatTheySay() = LocalSshd().use { sshd ->

@@ -6,6 +6,8 @@ object GitHubQuickImport {
 }
 
 object QuickImport {
+    const val GRADLE_MARKER = "POCKETDEV_IMPORT_GRADLE"
+
     fun command(endpoint: RepositoryEndpoint, repo: String): String {
         val ssh = ProjectCommandBuilder.shellQuote(endpoint.cloneUrl(repo))
         val name = repo.substringAfter('/')
@@ -26,6 +28,8 @@ object QuickImport {
               git clone $ssh "${'$'}target" || exit 23
             fi
             printf 'POCKETDEV_IMPORT_OK:%s\n' "${'$'}target"
+            gradle=${'$'}(cd "${'$'}target" && find . -maxdepth 4 \( -name gradlew -o -name settings.gradle -o -name settings.gradle.kts \) -not -path '*/.*/*' -not -path '*/node_modules/*' 2>/dev/null | head -n 1)
+            [ -z "${'$'}gradle" ] || printf '$GRADLE_MARKER\n'
         """.trimIndent()
     }
 }

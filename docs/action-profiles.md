@@ -14,6 +14,10 @@ commands can be edited independently for each repository. For projects with
 `gradlew` in the repository root, use `./gradlew test` and
 `./gradlew assembleDebug` instead. Existing saved commands are retained.
 
+Importing a repository selects Android / Gradle only if it contains Gradle files; every other
+repository becomes a General project. If an Android project has no Gradle wrapper, Get APK, Test and
+Build with their default commands do not start, and PocketDev offers to turn it into a General project.
+
 Test and Build of an Android project look for the Android SDK on the server: `sdk.dir` in
 `local.properties`, `ANDROID_HOME` or `ANDROID_SDK_ROOT` (also from the login shell), then the usual
 folders such as `~/Android/Sdk`. The SDK is passed to Gradle as an environment variable; no file is

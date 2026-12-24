@@ -10,6 +10,7 @@ import de.fgna.pocketdev.diagnostics.DiagnosticDraftBuilder
 import de.fgna.pocketdev.project.ActionDefinition
 import de.fgna.pocketdev.project.ActionProfileTemplates
 import de.fgna.pocketdev.project.GitProvider
+import de.fgna.pocketdev.project.ProjectCommandBuilder
 import de.fgna.pocketdev.project.ProjectConfig
 import de.fgna.pocketdev.ssh.LocalSshd
 import de.fgna.pocketdev.ssh.SshjCommandExecutor
@@ -127,9 +128,18 @@ class WorkspaceFunctionsTest {
             vm.run()
             return vm.state.value.command.command
         }
-        // Nothing found: the command runs as configured and says what is missing.
+        // Nothing found: the command does not start and the reason is shown.
         assertEquals(test, press("test"))
-        assertNotEquals(0, vm.state.value.command.exitCode)
+        assertEquals(1, vm.state.value.command.exitCode)
+        assertTrue(vm.state.value.command.combinedOutput.contains("no Gradle wrapper"))
+        assertTrue(vm.state.value.gradleMissing)
+        // A linked wrapper counts as well.
+        val elsewhere = gradle("shared")
+        java.nio.file.Files.createSymbolicLink(File(app, "gradlew").toPath(), elsewhere.toPath())
+        assertEquals("./gradlew test", press("test"))
+        assertEquals("$app test", vm.state.value.command.stdout.trim())
+        assertFalse(vm.state.value.gradleMissing)
+        assertTrue(File(app, "gradlew").delete())
         val root = gradle("app")
         assertEquals("./gradlew test", press("test"))
         assertEquals("$app test", vm.state.value.command.stdout.trim())
@@ -149,6 +159,30 @@ class WorkspaceFunctionsTest {
             assertNotEquals(0, vm.state.value.command.exitCode)
         }
         assertEquals(test, ProjectConfigRepository(this.app).load().projects.single().testCommand)
+    }
+
+    @Test fun projectsWithoutGradleLoseTheAndroidButtons() = LocalSshd().use { sshd ->
+        val origin = publish(sshd, "me/tool")
+        git(sshd.home, "clone", "-q", origin.path, "tool")
+        val project = File(sshd.home, "tool").path
+        val vm = connect(sshd, ProjectConfig("tool", project, "(cd android && ./gradlew test)", "(cd android && ./gradlew assembleDebug)",
+            commandFavorites = listOf("ls")))
+        assertEquals(listOf(StageStatus.FAILED, StageStatus.PENDING, StageStatus.PENDING, StageStatus.PENDING), vm.fetch())
+        assertTrue(vm.state.value.workflow!!.stages[0].note.contains("no Gradle wrapper"))
+        assertNull(vm.state.value.command.executedCommand)
+        assertTrue(vm.state.value.gradleMissing)
+
+        vm.useWithoutAndroid()
+        assertNull(vm.state.value.workflow)
+        assertFalse(vm.state.value.gradleMissing)
+        val saved = ProjectConfigRepository(app).load().projects.single()
+        assertEquals(ActionProfileTemplates.generic.id, saved.actionProfileId)
+        assertEquals(listOf("ls"), saved.commandFavorites)
+        assertEquals(listOf("git-status"), ProjectCommandBuilder.availableActions(saved).map { it.id })
+        assertEquals(saved.actionProfileId, vm.state.value.project!!.actionProfileId)
+        assertTrue(vm.prepareProjectAction("git-status"))
+        vm.run()
+        assertEquals(0, vm.state.value.command.exitCode)
     }
 
     @Test fun testAndBuildReceiveTheAndroidSdk() = LocalSshd().use { sshd ->
@@ -436,12 +470,20 @@ class WorkspaceFunctionsTest {
         import("me/tool")
         assertFalse(vm.state.value.quickImportOpen)
         assertEquals(1, vm.state.value.projects.size)
+        // Only a project with Gradle files gets the Android buttons.
+        assertEquals(ActionProfileTemplates.generic.id, vm.state.value.project!!.actionProfileId)
+        git(sshd.home, "clone", "-q", publish(sshd, "me/phone").path, "Projects/phone")
+        git(File(sshd.home, "Projects/phone"), "remote", "set-url", "origin", "git@github.com:me/phone.git")
+        folder(sshd, "Projects/phone/android").resolve("settings.gradle.kts").writeText("")
+        import("me/phone")
+        assertNull(vm.state.value.quickImportError)
+        assertEquals(ActionProfileTemplates.android.id, vm.state.value.project!!.actionProfileId)
         folder(sshd, "Projects/taken")
         import("me/taken")
         assertTrue(vm.state.value.quickImportError!!.contains("different checkout"))
         import("me/absent")
         assertTrue(vm.state.value.quickImportError!!.contains("clone failed"))
-        assertEquals(1, vm.state.value.projects.size)
+        assertEquals(2, vm.state.value.projects.size)
     }
 
     @Test fun lockedGitKeyIsUnlockedBeforeCloning() = LocalSshd().use { sshd ->

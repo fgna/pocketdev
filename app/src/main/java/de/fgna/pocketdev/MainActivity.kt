@@ -179,6 +179,7 @@ fun PocketDevApp(
                 onRenameTab = vm::renameTab,
                 onProjectAction = runProjectAction,
                 onGetApk = { withLanPermission { vm.getApk() } },
+                onUseWithoutAndroid = vm::useWithoutAndroid,
                 onDownloadArtifact = { withLanPermission { vm.downloadLatestApk() } },
                 onOpenArtifact = { path -> scope.launch { openApk(context, path) } },
                 onCommandChange = vm::setCommand,
@@ -428,6 +429,7 @@ private fun PocketDevHome(
     onRenameTab: (String, String) -> Unit,
     onProjectAction: (String) -> Unit,
     onGetApk: () -> Unit,
+    onUseWithoutAndroid: () -> Unit,
     onDownloadArtifact: () -> Unit,
     onOpenArtifact: (String) -> Unit,
     onCommandChange: (String) -> Unit,
@@ -705,6 +707,11 @@ private fun PocketDevHome(
                                     enabled = profile.hostKeySha256.isNotBlank() && state.hasStoredSecret && !busy,
                                 ) { Text("Get APK") }
                                 state.workflow?.let { ApkWorkflowView(it) }
+                                if (state.gradleMissing && project.actionProfileId == ActionProfileTemplates.android.id) {
+                                    OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = onUseWithoutAndroid, enabled = !busy) {
+                                        Text("Not an Android app? Remove Get APK")
+                                    }
+                                }
                                 artifact.localPath?.let { localPath ->
                                     OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { onOpenArtifact(localPath) }, enabled = !artifact.downloading) { Text("Open APK") }
                                 }

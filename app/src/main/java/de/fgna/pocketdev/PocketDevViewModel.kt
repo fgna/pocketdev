@@ -94,6 +94,8 @@ data class ProjectSessionState(
     val findsGradle: Boolean = false,
     /** The command field holds the unedited Test or Build command of an Android project. */
     val needsAndroidSdk: Boolean = false,
+    /** The last Get APK, Test or Build found no Gradle wrapper in the project. */
+    val gradleMissing: Boolean = false,
 )
 
 data class ProjectCreateRequest(
@@ -218,6 +220,8 @@ data class PocketDevState(
 
     val workflow: ApkWorkflow?
         get() = activeTabId?.let { sessions[it]?.workflow }
+    val gradleMissing: Boolean
+        get() = activeTabId?.let { sessions[it]?.gradleMissing } == true
     val artifact: ArtifactDownloadState
         get() = activeTabId?.let { sessions[it]?.artifact } ?: ArtifactDownloadState()
 
@@ -658,6 +662,8 @@ class PocketDevViewModel(
                         name = repo.substringAfter('/'), remotePath = path,
                         githubRepository = repo, testCommand = "(cd android && ./gradlew test)",
                         buildCommand = "(cd android && ./gradlew assembleDebug)",
+                        actionProfileId = if (output.lineSequence().any { it.trim() == QuickImport.GRADLE_MARKER }) ActionProfileTemplates.android.id
+                            else ActionProfileTemplates.generic.id,
                     )
                     val collection = projectRepository.upsert(project, makeActive = true)
                     val tabs = _state.value.tabSelection.add(collection.activeProject!!.id, "tab-${UUID.randomUUID()}")
@@ -1017,7 +1023,7 @@ class PocketDevViewModel(
 
         updateSession(tabId) {
             it.copy(
-                run = it.run + 1, workingDirectory = target.project.remotePath, findsGradle = false, needsAndroidSdk = false,
+                run = it.run + 1, workingDirectory = target.project.remotePath, findsGradle = false, needsAndroidSdk = false, gradleMissing = false,
                 command = it.command.started().copy(executedCommand = null), artifact = ArtifactDownloadState(), workflow = ApkWorkflow(),
             )
         }
@@ -1028,10 +1034,46 @@ class PocketDevViewModel(
             } catch (choice: MultipleApkCandidatesException) {
                 offerApks(target, choice, resumesWorkflow = true)
             } finally {
-                updateSession(tabId) { it.copy(command = it.command.copy(running = false), artifact = it.artifact.copy(downloading = false)) }
+                updateSession(tabId) {
+                    it.copy(
+                        command = it.command.copy(running = false), artifact = it.artifact.copy(downloading = false),
+                        gradleMissing = runner.gradleMissing,
+                    )
+                }
             }
             refreshGitKeyStatus(target.profile.id)
             refreshGitBranch(tabId)
+        }
+    }
+
+    /** Turns a project that is no Android app into a general one: Get APK and the default Test and Build disappear. */
+    fun useWithoutAndroid() {
+        val state = _state.value
+        val tabId = state.activeTabId ?: return
+        val project = state.projects.firstOrNull { it.id == state.project?.id } ?: return
+        if (project.actionProfileId != ActionProfileTemplates.android.id) return
+        val busy = state.tabSelection.tabs.any { tab ->
+            tab.projectId == project.id && state.sessions[tab.id]?.let { it.command.running || it.artifact.downloading } == true
+        }
+        fun fail(message: String) = updateSession(tabId) { it.copy(artifact = it.artifact.copy(error = message)) }
+        if (busy) return fail("Wait for this project's command or download to finish.")
+        val changed = project.copy(
+            actionProfileId = ActionProfileTemplates.generic.id,
+            customActions = project.customActions.filterNot { GradleWrapper.isDefaultAction(it.id, it.command.trim()) },
+        )
+        val collection = runCatching { projectRepository.upsert(changed, makeActive = false) }.getOrElse { return fail(saveFailureMessage(it)) }
+        updateState {
+            it.copy(
+                projects = collection.projects,
+                project = it.project?.takeIf { current -> current.id == project.id }
+                    ?.copy(actionProfileId = changed.actionProfileId, customActions = changed.customActions) ?: it.project,
+            )
+        }
+        state.tabSelection.tabs.filter { it.projectId == project.id }.forEach { tab ->
+            updateSession(tab.id) {
+                if (!it.gradleMissing) it.copy(workflow = null)
+                else it.copy(workflow = null, gradleMissing = false, findsGradle = false, needsAndroidSdk = false, command = CommandUiState(command = ""))
+            }
         }
     }
 
@@ -1393,7 +1435,7 @@ class PocketDevViewModel(
             // Typed commands are never pointed at Gradle, even if they match a button.
             val findsGradle = session.findsGradle && session.workingDirectory == project.remotePath
             updateSession(tabId) {
-                it.copy(run = it.run + 1, command = it.command.started())
+                it.copy(run = it.run + 1, command = it.command.started(), gradleMissing = false)
             }
             viewModelScope.launch {
                 var stdout = ""
@@ -1448,6 +1490,16 @@ class PocketDevViewModel(
                         } else it
                     }
                     continues -> {
+                        val problem = if (findsGradle) GradleWrapper.problem(commandText, stdout) else null
+                        if (problem != null) {
+                            updateSession(tabId) { current ->
+                                current.copy(
+                                    command = current.command.copy(running = false, exitCode = 1, stderr = problem, outputTail = problem),
+                                    gradleMissing = GradleWrapper.isMissing(stdout),
+                                )
+                            }
+                            return@launch
+                        }
                         if (findsGradle) updateSession(tabId) { current ->
                             current.copy(command = current.command.copy(command = GradleWrapper.locate(commandText, stdout)))
                         }

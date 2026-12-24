@@ -37,13 +37,29 @@ internal object GradleWrapper {
 
     /** Prints one marked line for each wrapper near the top of the project and never fails. */
     fun searchCommand(projectPath: String): String =
-        "(cd ${ProjectCommandBuilder.shellQuote(projectPath)} && find . -maxdepth 4 -name gradlew -type f " +
-            "-not -path '*/.*/*' -not -path '*/node_modules/*' | sed 's/^/$MARKER/') 2>/dev/null || true"
+        "(cd ${ProjectCommandBuilder.shellQuote(projectPath)} || exit 0; find . -maxdepth 4 -name gradlew -type f " +
+            "-not -path '*/.*/*' -not -path '*/node_modules/*' | sed 's/^/$MARKER/'; " +
+            // find skips links, but the usual places work with them too.
+            "for folder in . ./android; do [ ! -f \"\$folder/gradlew\" ] || printf '$MARKER%s/gradlew\\n' \"\$folder\"; done) 2>/dev/null || true"
+
+    private fun folders(searchOutput: String): List<String> = searchOutput.lineSequence().filter { it.startsWith("$MARKER./") }
+        .map { it.trim().removePrefix("$MARKER./").removeSuffix("gradlew").removeSuffix("/") }.distinct().toList()
+
+    /** Whether the project has no wrapper at all, which usually means that it is not an Android app. */
+    fun isMissing(searchOutput: String): Boolean = folders(searchOutput).isEmpty()
+
+    /** Why the default [command] cannot run even after [locate], or null if its folder has a wrapper. */
+    fun problem(command: String, searchOutput: String): String? {
+        val folders = folders(searchOutput)
+        if (folders.isEmpty()) return "This project has no Gradle wrapper (gradlew). Get APK, Test and Build only work for Android apps that include it."
+        val folder = folderOf(locate(command, searchOutput)) ?: return null
+        if (folder.removePrefix("./").removeSuffix("/").let { if (it == ".") "" else it } in folders) return null
+        return "Several folders have a Gradle wrapper: ${folders.sorted().joinToString()}. Enter the right one in the Test and Build commands under Projects → Edit."
+    }
 
     /** The command for the folder found by [searchCommand], or [command] itself when it fits or nothing is certain. */
     fun locate(command: String, searchOutput: String): String {
-        val folders = searchOutput.lineSequence().filter { it.startsWith("$MARKER./") }
-            .map { it.trim().removePrefix("$MARKER./").removeSuffix("gradlew").removeSuffix("/") }.toList()
+        val folders = folders(searchOutput)
         val match = inFolder.matchEntire(command)
         val current = match?.groupValues?.get(1)?.removePrefix("./")?.removeSuffix("/").orEmpty()
         if (folders.isEmpty() || current in folders || !isPlainCommand(command)) return command
