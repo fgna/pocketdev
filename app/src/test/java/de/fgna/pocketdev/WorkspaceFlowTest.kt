@@ -188,9 +188,14 @@ class WorkspaceFlowTest {
         }
         fun gone(text: String) = compose.waitUntilDoesNotExist(hasText(text), 15_000)
         ActivityScenario.launch(InteractiveMainActivity::class.java).use {
-            waitFor("cd ..")
+            waitFor("Pull main")
             compose.onNode(hasText("Project home")).assertDoesNotExist()
-            press("cd ..")
+            fun bounds(text: String) = compose.onNode(hasText(text) and hasClickAction()).getUnclippedBoundsInRoot()
+            assertEquals(bounds("Git status").top, bounds("Pull main").top)
+            assertTrue(bounds("Git status").right < bounds("Pull main").left)
+            assertEquals(bounds("Test").top, bounds("Build").top)
+            compose.onNode(hasSetTextAction()).performScrollTo().performTextReplacement("cd. .")
+            press("Run")
             waitFor("Project home")
             press("Project home")
             gone("Project home")

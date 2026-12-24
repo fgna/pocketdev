@@ -176,7 +176,6 @@ fun PocketDevApp(
                 onRun = runWithLanPermission,
                 onProjectHome = { if (vm.prepareProjectHome()) runWithLanPermission() },
                 onPullMain = { if (vm.preparePullMain()) runWithLanPermission() },
-                onParentDirectory = { if (vm.prepareParentDirectory()) runWithLanPermission() },
                 onCopy = { text -> copyText(context, text) },
                 onUnlockGitKey = vm::openGitKeyUnlock,
                 onRefreshGitKey = vm::refreshGitKeyStatus,
@@ -400,7 +399,6 @@ private fun PocketDevHome(
     onRun: () -> Unit,
     onProjectHome: () -> Unit,
     onPullMain: () -> Unit,
-    onParentDirectory: () -> Unit,
     onCopy: (String) -> Unit,
     onUnlockGitKey: () -> Unit,
     onRefreshGitKey: () -> Unit,
@@ -643,17 +641,24 @@ private fun PocketDevHome(
                                 Text("Select an available profile in Projects → Edit.", color = MaterialTheme.colorScheme.error)
                             }
                             var pendingAction by remember(project.id, project.actionProfileId, project.customActions, project.actionOrder, state.actionProfiles) { mutableStateOf<ActionDefinition?>(null) }
-                            actions.chunked(3).forEach { group ->
+                            // Pull main (null) belongs next to Git status. Four buttons look better as two pairs.
+                            val buttons = actions.toMutableList<ActionDefinition?>().apply {
+                                add(actions.indexOfFirst { it.id == "git-status" } + 1, null)
+                            }
+                            buttons.chunked(if (buttons.size == 4) 2 else 3).forEach { group ->
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     group.forEach { action ->
                                         OutlinedButton(
                                             modifier = Modifier.weight(1f),
                                             onClick = {
-                                                if (action.requiresConfirmation) pendingAction = action
-                                                else onProjectAction(action.id)
+                                                when {
+                                                    action == null -> onPullMain()
+                                                    action.requiresConfirmation -> pendingAction = action
+                                                    else -> onProjectAction(action.id)
+                                                }
                                             },
-                                            enabled = !busy,
-                                        ) { Text(action.label) }
+                                            enabled = !busy && (action != null || state.hasStoredSecret),
+                                        ) { Text(action?.label ?: "Pull main") }
                                     }
                                 }
                             }
@@ -721,13 +726,10 @@ private fun PocketDevHome(
                                 onFavoriteChange = onCommandFavoriteChange,
                                 onLoad = onLoadCommandFavorite,
                             )
-                            val canChangeDirectory = profile != null && state.hasStoredSecret && !busy
-                            TextButton(onClick = onParentDirectory, enabled = canChangeDirectory) { Text("cd ..") }
                             val home = state.projects.firstOrNull { it.id == project.id }?.remotePath ?: project.remotePath
                             if (state.currentWorkingDirectory != home) {
-                                TextButton(onClick = onProjectHome, enabled = canChangeDirectory) { Text("Project home") }
+                                TextButton(onClick = onProjectHome, enabled = profile != null && state.hasStoredSecret && !busy) { Text("Project home") }
                             }
-                            TextButton(onClick = onPullMain, enabled = canChangeDirectory) { Text("Pull main") }
                         }
                         execution.favoriteError?.let { message ->
                             Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
