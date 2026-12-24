@@ -21,6 +21,7 @@ import de.fgna.pocketdev.project.ProjectConfig
 import de.fgna.pocketdev.project.ProjectProvisioning
 import de.fgna.pocketdev.data.RepositorySettingsStore
 import de.fgna.pocketdev.project.GitProvider
+import de.fgna.pocketdev.project.AndroidSdk
 import de.fgna.pocketdev.project.GradleWrapper
 import de.fgna.pocketdev.project.QuickImport
 import de.fgna.pocketdev.project.RepositorySettings
@@ -51,6 +52,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.delay
 import java.io.File
 import java.util.UUID
 
@@ -69,8 +72,12 @@ data class ProjectSessionState(
     val artifact: ArtifactDownloadState = ArtifactDownloadState(),
     val workingDirectory: String? = null,
     val gitBranch: String? = null,
+    /** Counts the commands started here, so that Stop never reaches the next one. */
+    val run: Int = 0,
     /** The command field holds an unedited default Test or Build command. */
     val findsGradle: Boolean = false,
+    /** The command field holds the unedited Test or Build command of an Android project. */
+    val needsAndroidSdk: Boolean = false,
 )
 
 data class ProjectCreateRequest(
@@ -149,6 +156,8 @@ data class PocketDevState(
     val currentGitBranch: String?
         get() = activeTabId?.let { sessions[it]?.gitBranch }
 }
+
+private const val STOP_TIMEOUT_MS = 10_000L
 
 class PocketDevViewModel(
     application: Application,
@@ -682,6 +691,8 @@ class PocketDevViewModel(
             session.copy(
                 workingDirectory = project.remotePath, command = session.command.copy(command = command),
                 findsGradle = GradleWrapper.isDefaultAction(actionId, command),
+                needsAndroidSdk = actionId in setOf("test", "build") &&
+                    _state.value.actionProfiles.firstOrNull { it.id == project.actionProfileId }?.supportsApk == true,
             )
         }
         return true
@@ -939,7 +950,7 @@ class PocketDevViewModel(
 
         updateState { it.copy(pendingProjectCreate = null) }
         updateSession(request.tabId) {
-            it.copy(command = it.command.copy(running = true, executedCommand = it.command.command.trim(), startedAtMs = null, inputPrompt = null, inputPromptGeneration = 0, stdout = "", stderr = "", outputTail = "", outputTruncated = false, discardingCodexLine = false, exitCode = null, connectionError = null))
+            it.copy(run = it.run + 1, command = it.command.copy(running = true, executedCommand = it.command.command.trim(), startedAtMs = null, inputPrompt = null, inputPromptGeneration = 0, stdout = "", stderr = "", outputTail = "", outputTruncated = false, discardingCodexLine = false, exitCode = null, connectionError = null))
         }
         viewModelScope.launch {
             var result: CommandUiState? = null
@@ -999,7 +1010,7 @@ class PocketDevViewModel(
 
     fun setCommand(command: String) {
         val tabId = _state.value.commandSessionId ?: return
-        updateSession(tabId) { it.copy(command = it.command.copy(command = command), findsGradle = false) }
+        updateSession(tabId) { it.copy(command = it.command.copy(command = command), findsGradle = false, needsAndroidSdk = false) }
     }
 
     /** Fails without changing anything when local commits or edits stand in the way. */
@@ -1017,9 +1028,27 @@ class PocketDevViewModel(
                 workingDirectory = project.remotePath,
                 command = it.command.copy(command = command),
                 findsGradle = false,
+                needsAndroidSdk = false,
             )
         }
         return true
+    }
+
+    /**
+     * Stops the command that runs in this tab now. It first checks its folder over a connection of its own, and a
+     * Stop between the two connections finds nothing, so this repeats it until that run is over.
+     */
+    suspend fun stopCommand(tabId: String): Boolean = withContext(Dispatchers.IO) {
+        val run = _state.value.sessions[tabId]?.run
+        fun running() = _state.value.sessions[tabId]?.let { it.run == run && it.command.running } == true
+        var found = false
+        withTimeoutOrNull(STOP_TIMEOUT_MS) {
+            while (running()) {
+                if (runCatching { executor.cancel(tabId) }.getOrDefault(false)) found = true
+                delay(50)
+            }
+        }
+        found || !running()
     }
 
     fun runCommand(tabId: String? = _state.value.commandSessionId) {
@@ -1039,11 +1068,11 @@ class PocketDevViewModel(
         }
         val secret = repository.loadSecret()
         if (secret.isNullOrBlank()) {
-            updateSession(tabId) { it.copy(command = it.command.copy(connectionError = "No authentication secret is stored.")) }
+            updateSession(tabId) { it.copy(command = it.command.copy(running = false, connectionError = "No authentication secret is stored.")) }
             return
         }
         val session = _state.value.sessions[tabId] ?: return
-        if (session.command.running) return
+        if (session.command.running && !skipProjectCheck) return
         val commandText = TypedCommand.repair(session.command.command.trim())
         if (commandText.isEmpty()) return
         if (commandText != session.command.command.trim()) {
@@ -1054,7 +1083,7 @@ class PocketDevViewModel(
             // Typed commands are never pointed at Gradle, even if they match a button.
             val findsGradle = session.findsGradle && session.workingDirectory == project.remotePath
             updateSession(tabId) {
-                it.copy(command = it.command.copy(running = true, executedCommand = it.command.command.trim(), startedAtMs = null, inputPrompt = null, inputPromptGeneration = 0, stdout = "", stderr = "", outputTail = "", outputTruncated = false, discardingCodexLine = false, exitCode = null, connectionError = null))
+                it.copy(run = it.run + 1, command = it.command.copy(running = true, executedCommand = it.command.command.trim(), startedAtMs = null, inputPrompt = null, inputPromptGeneration = 0, stdout = "", stderr = "", outputTail = "", outputTruncated = false, discardingCodexLine = false, exitCode = null, connectionError = null))
             }
             viewModelScope.launch {
                 var stdout = ""
@@ -1088,7 +1117,9 @@ class PocketDevViewModel(
                         else -> Unit
                     }
                 }
-                updateSession(tabId) { current -> current.copy(command = current.command.copy(running = false)) }
+                val continues = !hostKeyPending && connectionError == null && exitCode == 0 && stdout.contains(ProjectProvisioning.EXISTS_MARKER)
+                // The command itself still belongs to this run: showing it as ended in between would lose a Stop.
+                if (!continues) updateSession(tabId) { current -> current.copy(command = current.command.copy(running = false)) }
                 when {
                     hostKeyPending -> Unit
                     connectionError != null -> updateSession(tabId) { current ->
@@ -1105,7 +1136,7 @@ class PocketDevViewModel(
                             it.copy(pendingProjectCreate = ProjectCreateRequest(projectId = project.id, command = commandText, tabId = tabId))
                         } else it
                     }
-                    stdout.contains(ProjectProvisioning.EXISTS_MARKER) -> {
+                    continues -> {
                         if (findsGradle) updateSession(tabId) { current ->
                             current.copy(command = current.command.copy(command = GradleWrapper.locate(commandText, stdout)))
                         }
@@ -1124,7 +1155,8 @@ class PocketDevViewModel(
             ?.takeIf { it.startsWith("/") }
             ?: project?.remotePath
         val projectCommand = runCatching {
-            ProjectCommandBuilder.trackedInDirectory(workingDirectory, commandText, tabId)
+            val prepared = if (project != null && session.needsAndroidSdk) AndroidSdk.prepare(commandText) + "\n" + commandText else commandText
+            ProjectCommandBuilder.trackedInDirectory(workingDirectory, prepared, tabId)
         }.getOrElse { error ->
             updateSession(tabId) { current ->
                 current.copy(command = current.command.copy(running = false, connectionError = error.message ?: "Project command is invalid."))
@@ -1133,7 +1165,7 @@ class PocketDevViewModel(
         }
 
         updateSession(tabId) {
-            it.copy(command = it.command.copy(running = true, executedCommand = it.command.command.trim(), startedAtMs = null, inputPrompt = null, inputPromptGeneration = 0, stdout = "", stderr = "", outputTail = "", outputTruncated = false, discardingCodexLine = false, exitCode = null, connectionError = null))
+            it.copy(run = if (skipProjectCheck) it.run else it.run + 1, command = it.command.copy(running = true, executedCommand = it.command.command.trim(), startedAtMs = null, inputPrompt = null, inputPromptGeneration = 0, stdout = "", stderr = "", outputTail = "", outputTruncated = false, discardingCodexLine = false, exitCode = null, connectionError = null))
         }
 
         val executedCommand = if (CodexProgress.enabled(commandText)) codexLoggedCommand(projectCommand) else projectCommand

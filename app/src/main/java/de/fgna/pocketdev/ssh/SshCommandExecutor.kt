@@ -281,8 +281,8 @@ class SshjCommandExecutor : SshCommandExecutor {
             if (active == null) {
                 val connecting = connectingCommands[commandId] ?: return false
                 cancelledCommands += commandId
-                runCatching { connecting.disconnect() }
-                runCatching { connecting.close() }
+                // A polite disconnect leaves a running key exchange waiting for its timeout. The closed socket ends it.
+                runCatching { connecting.socket?.close() }
                 return true
             }
             if (!cancelledCommands.add(commandId)) return true // Stop is already in progress.

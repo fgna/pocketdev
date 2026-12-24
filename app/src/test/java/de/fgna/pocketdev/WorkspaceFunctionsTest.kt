@@ -150,6 +150,50 @@ class WorkspaceFunctionsTest {
         assertEquals(test, ProjectConfigRepository(this.app).load().projects.single().testCommand)
     }
 
+    @Test fun testAndBuildReceiveTheAndroidSdk() = LocalSshd().use { sshd ->
+        val project = folder(sshd, "app/android/app").parentFile!!
+        File(project, "app/build.gradle").writeText("plugins { id 'com.android.application' }")
+        File(project, "gradlew").apply { writeText("#!/bin/sh\necho \"sdk=${'$'}ANDROID_HOME\"\n"); setExecutable(true, false) }
+        val sdk = folder(sshd, "Android/Sdk/platforms").parent!!
+        val vm = connect(sshd, ProjectConfig("app", project.parent!!, "(cd android && ./gradlew test)", "(cd android && ./gradlew assembleDebug)"))
+        for (action in listOf("test", "build")) {
+            assertTrue(vm.prepareProjectAction(action))
+            vm.run()
+            assertEquals("sdk=$sdk", vm.state.value.command.stdout.trim())
+        }
+        assertEquals("(cd android && ./gradlew assembleDebug)", vm.state.value.command.command)
+        // A typed command stays untouched, even with the same text.
+        vm.run("(cd android && ./gradlew assembleDebug)")
+        assertEquals("sdk=", vm.state.value.command.stdout.trim())
+
+        File(project, "local.properties").writeText("sdk.dir=/gone\n")
+        assertTrue(vm.prepareProjectAction("test"))
+        vm.run()
+        assertEquals(1, vm.state.value.command.exitCode)
+        assertEquals("", vm.state.value.command.stdout.trim())
+        assertTrue(vm.state.value.command.stderr, vm.state.value.command.stderr.contains("/gone"))
+        assertEquals(project.parent, vm.state.value.currentWorkingDirectory)
+    }
+
+    @Test fun stopEndsItsOwnCommandAndNeverTheNextOne() = LocalSshd().use { sshd ->
+        val vm = connect(sshd, ProjectConfig("app", folder(sshd, "app").path, "", ""))
+        val tab = vm.state.value.activeTabId!!
+        // Stop at different moments: while the folder is checked, between both connections and while the command runs.
+        for (delayMs in listOf(0L, 60, 120, 180, 240, 300, 360, 450, 600)) {
+            vm.setCommand("read -r x")
+            vm.runCommand()
+            val stopped = java.util.concurrent.CompletableFuture.supplyAsync {
+                Thread.sleep(delayMs)
+                kotlinx.coroutines.runBlocking { vm.stopCommand(tab) }
+            }
+            vm.finish()
+            assertEquals("after $delayMs ms", 130, vm.state.value.command.exitCode)
+            vm.run("echo next")
+            assertEquals("after $delayMs ms", 0, vm.state.value.command.exitCode)
+            assertTrue(stopped.get(5, TimeUnit.SECONDS))
+        }
+    }
+
     @Test fun issueDraftNamesTheCommandThatFailed() = LocalSshd().use { sshd ->
         val vm = connect(sshd, ProjectConfig("app", folder(sshd, "app").path, "", ""))
         vm.run("echo broken; exit 3")

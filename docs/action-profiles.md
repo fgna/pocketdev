@@ -14,6 +14,12 @@ commands can be edited independently for each repository. For projects with
 `gradlew` in the repository root, use `./gradlew test` and
 `./gradlew assembleDebug` instead. Existing saved commands are retained.
 
+Test and Build of an Android project look for the Android SDK on the server: `sdk.dir` in
+`local.properties`, `ANDROID_HOME` or `ANDROID_SDK_ROOT` (also from the login shell), then the usual
+folders such as `~/Android/Sdk`. The SDK is passed to Gradle as an environment variable; no file is
+changed. If none is found, or `sdk.dir` names a missing folder, Gradle does not start and the output
+shows the command that sets the right folder. Commands you type yourself run unchanged.
+
 For each action, use **Edit** to change its button label, multiline shell command,
 and confirmation setting. Use the checkbox to hide/show the button and **Up/Down**
 to reorder it. Additional actions can be removed. Inherited actions can be disabled.

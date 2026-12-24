@@ -21,7 +21,7 @@ The project deliberately stays a control surface rather than becoming a miniatur
 - Multiple saved projects, parallel workspace tabs and custom tab names.
 - GitHub and self-hosted Forgejo repository import, reuse of existing remote checkouts and automatic cloning when needed.
 - Remembered working directory, Git branch display and project-specific multi-line command favorites.
-- One-tap **Pull main**, Test / Build actions and reusable Android, Docker Compose and custom action profiles. Test and Build find the folder that contains the Gradle wrapper.
+- One-tap **Pull main**, Test / Build actions and reusable Android, Docker Compose and custom action profiles. Test and Build find the folder that contains the Gradle wrapper and the Android SDK.
 - Streaming command output, exit status, Copy, Stop/Ctrl-C and automatic input dialogs for recognized prompts, including sudo.
 - Interactive SSH terminal (PTY) with a text selection and copy mode for retained terminal output.
 - Human-readable progress for Codex JSON jobs and server-side logs.
@@ -43,7 +43,7 @@ You need an Android device running Android 8.0 (API 26) or newer and an existing
 6. Choose an action profile and adjust the project commands to match your build environment. Use the command field or saved favorites for other tasks.
 7. For Android projects, build the APK on the server and use **Get APK**. If multiple artifacts are discovered, select the intended file; PocketDev remembers the selection for the project and verifies its SHA-256 before installation.
 
-For interactive CLI tools, use the SSH terminal. The command runner opens an Input dialog for recognized prompts, and you can tap **Input** beside **Stop** for silent waits. Manual replies start masked.
+For interactive CLI tools, use the SSH terminal. The command runner opens an Input dialog for recognized prompts; a command that waits silently needs the terminal.
 
 PocketDev 1.x is maintained through GitHub issues. Features described here reflect the development branch and may be newer than the latest published APK.
 
