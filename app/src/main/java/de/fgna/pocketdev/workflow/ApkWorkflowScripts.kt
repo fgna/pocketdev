@@ -1,0 +1,138 @@
+package de.fgna.pocketdev.workflow
+
+import de.fgna.pocketdev.project.AndroidSdk
+import de.fgna.pocketdev.project.ProjectCommandBuilder
+
+/** Scripts of the Get APK workflow. They run in the login shell, so they avoid globs, which zsh treats as errors. */
+internal object ApkWorkflowScripts {
+    private const val NOTE = "POCKETDEV_NOTE:"
+    private const val SOURCES = "POCKETDEV_SOURCES:"
+    private const val SURROUNDINGS = "POCKETDEV_SURROUNDINGS:"
+    private const val UNKNOWN = "POCKETDEV_UNKNOWN:"
+
+    private fun shell(template: String) = template.trimIndent().replace("@", "$").replace("__UPSTREAM__", "@{upstream}")
+
+    private fun enter(projectPath: String) =
+        "cd ${ProjectCommandBuilder.shellQuote(projectPath)} 2>/dev/null || { echo 'The project folder does not exist on the server.' >&2; exit 3; }\n"
+
+    /** Fast-forwards the current branch if that is safe. Fails without changing anything when it is not. */
+    fun update(projectPath: String): String = enter(projectPath) + shell(
+        """
+        if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then echo '${NOTE}Not a Git checkout'; exit 0; fi
+        for state in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply; do
+          if [ -e "@(git rev-parse --git-path "@state")" ]; then
+            echo 'A merge or rebase is not finished. Complete or abort it first.' >&2; exit 4
+          fi
+        done
+        branch="@(git symbolic-ref --short -q HEAD)" || { echo '${NOTE}No branch is checked out, used as it is'; exit 0; }
+        upstream="@(git rev-parse --abbrev-ref --symbolic-full-name '__UPSTREAM__' 2>/dev/null)" ||
+          { printf '${NOTE}%s has no upstream branch\n' "@branch"; exit 0; }
+        remote="@(git config --get "branch.@branch.remote")"
+        if [ "@remote" != . ] && ! GIT_TERMINAL_PROMPT=0 git fetch --quiet "@remote" </dev/null >&2; then
+          printf 'Could not check %s for changes.\n' "@upstream" >&2; exit 5
+        fi
+        ahead="@(git rev-list --count '__UPSTREAM__..HEAD')"
+        behind="@(git rev-list --count 'HEAD..__UPSTREAM__')"
+        if [ "@behind" = 0 ]; then
+          if [ "@ahead" = 0 ]; then printf '${NOTE}%s is up to date\n' "@branch"
+          else printf '${NOTE}%s is up to date, not pushed: %s\n' "@branch" "@ahead"; fi
+        elif [ "@ahead" != 0 ]; then
+          printf '%s and %s have diverged (own commits: %s, new: %s). Merge or rebase first. Nothing was changed.\n' "@branch" "@upstream" "@ahead" "@behind" >&2
+          exit 4
+        elif git -c merge.autoStash=false merge --ff-only --quiet '__UPSTREAM__' </dev/null >&2; then
+          printf '${NOTE}%s updated, new commits: %s\n' "@branch" "@behind"
+        else
+          printf 'Local edits are in the way of new commits (%s). Commit or undo them first. Nothing was changed.\n' "@behind" >&2
+          exit 4
+        fi
+        """,
+    )
+
+    fun note(output: String): String = output.lineSequence().lastOrNull { it.startsWith(NOTE) }?.removePrefix(NOTE)?.trim().orEmpty()
+
+    /**
+     * Hashes everything a build can depend on: commit, branch, local edits, untracked and ignored files, environment,
+     * Java, SDK packages and the user's Gradle settings. Build outputs are left out. Contents count, not timestamps.
+     */
+    fun fingerprint(projectPath: String, command: String): String =
+        enter(projectPath) + AndroidSdk.prepare(command) + "\n" + fingerprint
+
+    private val fingerprint = shell(
+        """
+        export GIT_OPTIONAL_LOCKS=0
+        pocketdev_hash() { sha256sum | cut -d' ' -f1; }
+        pocketdev_gradle_folder() { [ -e "@1/build.gradle" ] || [ -e "@1/build.gradle.kts" ] || [ -e "@1/settings.gradle" ] || [ -e "@1/settings.gradle.kts" ]; }
+        # Reads names from git ls-files and prints a hash for each file that is not a build output.
+        pocketdev_files() {
+          while IFS= read -r name; do
+            case "@name" in
+              \"*) echo '${UNKNOWN}A file name has special characters'; continue ;;
+              .gradle/|*/.gradle/|.kotlin/|*/.kotlin/|.idea/|*/.idea/|.cxx/|*/.cxx/|.externalNativeBuild/|*/.externalNativeBuild/) continue ;;
+              build/) if pocketdev_gradle_folder .; then continue; fi ;;
+              */build/) if pocketdev_gradle_folder "@{name%build/}"; then continue; fi ;;
+            esac
+            case "@name" in
+              */)
+                files="@(find "./@name" -type d \( -name .gradle -o -name .kotlin -o -name .cxx -o \( -name build -exec sh -c 'test -e "@1/../build.gradle" || test -e "@1/../build.gradle.kts"' _ {} \; \) \) -prune -o \( -type f -o -type l \) -print 2>/dev/null | head -n 3001)"
+                if [ "@(printf '%s\n' "@files" | wc -l)" -gt 3000 ]; then
+                  printf '${UNKNOWN}%s has too many files to check\n' "@name"
+                else
+                  find "./@name" -type d \( -name .gradle -o -name .kotlin -o -name .cxx -o \( -name build -exec sh -c 'test -e "@1/../build.gradle" || test -e "@1/../build.gradle.kts"' _ {} \; \) \) -prune -o \( -type f -o -type l \) -exec sha256sum {} + 2>&1 | sort
+                fi ;;
+              *) sha256sum "./@name" 2>&1 ;;
+            esac
+          done
+        }
+        if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+          echo '${UNKNOWN}Not a Git checkout'
+          exit 0
+        fi
+        if ! git rev-parse -q --verify HEAD >/dev/null; then
+          echo '${UNKNOWN}The project has no commit yet'
+          exit 0
+        fi
+        cd "@(git rev-parse --show-toplevel)" || exit 1
+        [ ! -e .gitmodules ] || echo '${UNKNOWN}Submodules are not checked'
+        [ -z "@(git ls-files -v | grep '^[a-zS]' | head -n 1)" ] || echo '${UNKNOWN}Git is told to ignore changes in a file'
+        if git grep -qE 'SNAPSHOT|mavenLocal|latest\.(release|integration)|[0-9.:]\+["'"'"']|includeBuild.*\.\./' -- '*.gradle' '*.gradle.kts' '*.versions.toml' 2>/dev/null; then
+          echo '${UNKNOWN}Dependencies can change without a new version'
+        fi
+        untracked="@(git ls-files -o --exclude-standard --directory --no-empty-directory | pocketdev_files)"
+        ignored="@(git ls-files -oi --exclude-standard --directory --no-empty-directory | pocketdev_files)"
+        printf '%s\n%s\n' "@untracked" "@ignored" | grep '^$UNKNOWN' | head -n 1
+        sources="@({ git rev-parse HEAD; git symbolic-ref -q HEAD; git diff HEAD --binary --no-ext-diff --no-textconv --no-color; printf '%s\n' "@untracked"; } | pocketdev_hash)"
+        gradle_home="@{GRADLE_USER_HOME:-@HOME/.gradle}"
+        surroundings="@({
+          printf '%s\n' "@ignored" "@POCKETDEV_ANDROID_SDK"
+          uname -sm
+          env | grep -vE '^(SSH_|XDG_|DBUS_|SYSTEMD_|JOURNAL_|INVOCATION_|MEMORY_PRESSURE|WSL|POCKETDEV|GIT_OPTIONAL_LOCKS|_=|SHLVL=|PWD=|OLDPWD=|TERM)' | sort
+          if [ -n "@JAVA_HOME" ]; then "@JAVA_HOME/bin/java" -version 2>&1; else java -version 2>&1; fi
+          if [ -n "@POCKETDEV_ANDROID_SDK" ]; then find "@POCKETDEV_ANDROID_SDK/" -maxdepth 3 -name source.properties -exec sha256sum {} + 2>/dev/null | sort; fi
+          for file in "@gradle_home/gradle.properties" "@gradle_home/init.gradle" "@gradle_home/init.gradle.kts"; do
+            if [ -f "@file" ]; then sha256sum "@file"; fi
+          done
+          if [ -d "@gradle_home/init.d" ]; then find "@gradle_home/init.d/" -type f -exec sha256sum {} + | sort; fi
+        } | pocketdev_hash)"
+        printf '$SOURCES%s\n$SURROUNDINGS%s\n' "@sources" "@surroundings"
+        """,
+    )
+
+    fun parseFingerprint(output: String): Fingerprint {
+        val lines = output.lines()
+        fun value(prefix: String) = lines.firstOrNull { it.startsWith(prefix) }?.removePrefix(prefix)?.trim()?.ifBlank { null }
+        val sources = value(SOURCES)
+        val surroundings = value(SURROUNDINGS)
+        return Fingerprint(sources, surroundings, value(UNKNOWN)
+            ?: if (sources == null || surroundings == null) "The project state could not be read" else null)
+    }
+
+    /** SHA-256 and project-relative path of every APK that can be chosen. */
+    fun listApks(projectPath: String, configured: String): String = enter(projectPath) +
+        "find . -type f -name '*.apk' -path '*/build/outputs/apk/*' -exec sha256sum {} +\n" +
+        (if (configured.isBlank()) "" else ProjectCommandBuilder.shellQuote(configured).let { "if [ -f $it ]; then sha256sum -- $it; fi\n" }) +
+        "exit 0"
+
+    fun parseApks(output: String): Map<String, String> = output.lineSequence()
+        .mapNotNull { Regex("^([0-9a-f]{64}) [ *](?:\\./)?(.+)$").matchEntire(it.trimEnd('\r')) }
+        .associate { it.groupValues[2] to it.groupValues[1] }.toSortedMap()
+}

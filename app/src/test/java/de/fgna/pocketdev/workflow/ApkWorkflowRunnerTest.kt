@@ -1,0 +1,265 @@
+package de.fgna.pocketdev.workflow
+
+import de.fgna.pocketdev.project.MultipleApkCandidatesException
+import java.io.File
+import java.nio.file.Files
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Test
+
+/** Runs the real scripts in a shell on a real Git checkout with a small stand-in for Gradle. */
+class ApkWorkflowRunnerTest {
+    private val root: File = Files.createTempDirectory("pocketdev-workflow").toFile()
+    private val home = File(root, "home").apply { mkdirs() }
+    private val origin = File(root, "origin.git")
+    private val project = File(root, "app")
+    private val apk get() = File(project, "app/build/outputs/apk/debug/app-debug.apk")
+    private var evidence = ApkEvidence()
+    private val environment = mutableMapOf<String, String>()
+    private val commands = mutableListOf<String>()
+    private val retrieved = mutableListOf<Pair<String, String>>()
+    private val reports = mutableListOf<ApkWorkflow>()
+    private var shell = "bash"
+    private var during: () -> Unit = {}
+    private var cancelAt: String? = null
+    private var retrieveError: Exception? = null
+
+    private val test = "sh check.sh"
+    private val build = "sh make.sh"
+
+    @Before fun prepare() {
+        run(root, "git init -q --bare -b main origin.git && git clone -q origin.git app 2>/dev/null")
+        write("check.sh", "test ! -e fail-tests || { echo broken test; exit 7; }; echo tests ran")
+        write("make.sh", "test ! -e fail-build || exit 8; mkdir -p app/build/outputs/apk/debug; cat src.txt > app/build/outputs/apk/debug/app-debug.apk; echo built")
+        write("src.txt", "one")
+        write("app/build.gradle", "plugins { id 'java' }")
+        write(".gitignore", "build/\n.gradle/\nlocal.properties\n")
+        commit()
+        run(project, "git push -q -u origin HEAD")
+    }
+
+    @After fun clean() { root.deleteRecursively() }
+
+    private fun write(name: String, text: String) = File(project, name).apply { parentFile!!.mkdirs() }.writeText(text)
+    private fun commit(directory: File = project) = run(directory, "git add -A && git -c user.name=t -c user.email=t@example.org commit -q -m change")
+
+    private fun run(directory: File, script: String, shell: String = "bash"): RemoteResult {
+        val errors = File(root, "errors")
+        val process = ProcessBuilder(shell, "-c", script).directory(directory).redirectError(errors).apply {
+            environment().apply {
+                clear()
+                putAll(mapOf("PATH" to System.getenv("PATH").orEmpty(), "HOME" to home.path, "SHELL" to "/bin/sh"))
+                putAll(environment)
+            }
+        }.start()
+        val output = process.inputStream.bufferedReader().readText()
+        return RemoteResult(process.waitFor(), output, errors.readText()).also {
+            check(directory == home || it.exitCode == 0) { "$script\n$it" }
+        }
+    }
+
+    /** Changes the project from another checkout. */
+    private fun publish(name: String, text: String) {
+        val other = File(root, "other")
+        if (!other.exists()) run(root, "git clone -q origin.git other")
+        run(other, "git pull -q")
+        File(other, name).writeText(text)
+        commit(other)
+        run(other, "git push -q")
+    }
+
+    private fun getApk(apkPath: String = "", test: String? = this.test, build: String? = this.build): Map<ApkStage, StageStatus> {
+        commands.clear()
+        reports.clear()
+        val host = object : ApkWorkflowHost {
+            override suspend fun probe(script: String) = run(home, script, shell)
+            override suspend fun execute(command: String, preparation: String): RemoteResult {
+                commands += command
+                if (command == cancelAt) return RemoteResult(130, "half")
+                return run(home, "cd '$project'\n$preparation\n$command", shell).also { during() }
+            }
+            override suspend fun retrieve(path: String, sha256: String) {
+                retrieveError?.let { throw it }
+                assertEquals(sha256, run(project, "sha256sum '$path'").output.take(64))
+                retrieved += path to File(project, path).readText()
+            }
+            override fun report(workflow: ApkWorkflow) { reports += workflow }
+            override fun loadEvidence() = evidence
+            override fun saveEvidence(evidence: ApkEvidence) { this@ApkWorkflowRunnerTest.evidence = evidence }
+        }
+        runBlocking {
+            ApkWorkflowRunner(project.path, apkPath, test?.let { WorkflowAction(it, false) }, build?.let { WorkflowAction(it, false) }, host).run()
+        }
+        return reports.last().stages.associate { it.stage to it.status }
+    }
+
+    private fun assertStages(actual: Map<ApkStage, StageStatus>, vararg expected: StageStatus) =
+        assertEquals(reports.last().toString(), expected.toList(), ApkStage.entries.map(actual::getValue))
+
+    private fun note(stage: ApkStage) = reports.last().stages.first { it.stage == stage }.note
+
+    private val passed = StageStatus.PASSED
+    private val reused = StageStatus.REUSED
+    private val failed = StageStatus.FAILED
+    private val pending = StageStatus.PENDING
+
+    @Test fun unchangedInputsAreReusedAndEveryChangeRunsAgain() {
+        for (name in listOf("bash", "sh")) {
+            shell = name
+            evidence = ApkEvidence()
+            assertStages(getApk(), passed, passed, passed, passed)
+            assertEquals(listOf(test, build), commands)
+            assertEquals(evidence.toString(), true, evidence.test != null && evidence.build != null)
+            assertStages(getApk(), passed, reused, reused, passed)
+            assertEquals(emptyList<String>(), commands)
+        }
+        // Time stamps alone mean nothing.
+        File(project, "src.txt").setLastModified(1_000_000_000_000)
+        assertStages(getApk(), passed, reused, reused, passed)
+        val changes = mapOf<String, () -> Unit>(
+            "edit" to { write("src.txt", "two") },
+            "same size edit" to { write("src.txt", "owt") },
+            "commit" to { commit() },
+            "new file" to { write("app/src/New.kt", "x") },
+            "edited new file" to { write("app/src/New.kt", "y") },
+            "ignored settings" to { write("local.properties", "a=1") },
+            "environment" to { environment["FLAVOR"] = "blue" },
+            "Gradle settings" to { File(home, ".gradle").apply { mkdirs() }.resolve("gradle.properties").writeText("a=1") },
+            "branch" to { run(project, "git switch -q -c feature") },
+        )
+        for ((name, change) in changes) {
+            change()
+            getApk()
+            assertEquals(name, listOf(test, build), commands)
+            assertStages(getApk(), passed, reused, reused, passed)
+        }
+        // Outputs of a build are no inputs.
+        write("app/build/tmp/x", "x")
+        write(".gradle/cache", "x")
+        assertStages(getApk(), passed, reused, reused, passed)
+        getApk(test = "sh check.sh again")
+        assertEquals(listOf("sh check.sh again"), commands)
+        assertEquals("The command changed", reports.first { it.stages[1].status == StageStatus.RUNNING && it.stages[1].note.isNotBlank() }.stages[1].note)
+    }
+
+    @Test fun missingOrReplacedApkIsBuiltAgainWithoutTesting() {
+        getApk()
+        apk.writeText("other bytes")
+        assertStages(getApk(), passed, reused, passed, passed)
+        assertEquals(listOf(build), commands)
+        apk.delete()
+        assertStages(getApk(), passed, reused, passed, passed)
+        assertEquals(listOf(build), commands)
+        assertEquals("one", retrieved.last().second)
+    }
+
+    @Test fun newCommitsArriveOnlyWhenThatIsSafe() {
+        getApk()
+        publish("src.txt", "new")
+        write("notes.txt", "my own")
+        assertStages(getApk(), passed, passed, passed, passed)
+        assertEquals("main updated, new commits: 1", note(ApkStage.CHECK))
+        assertEquals("new", retrieved.last().second)
+        assertEquals("my own", File(project, "notes.txt").readText())
+
+        publish("src.txt", "newer")
+        write("src.txt", "my edit")
+        run(project, "git config merge.autoStash true")
+        assertStages(getApk(), failed, pending, pending, pending)
+        assertTrue(note(ApkStage.CHECK), note(ApkStage.CHECK).startsWith("Local edits are in the way of new commits (1)"))
+        assertEquals("my edit", File(project, "src.txt").readText())
+        commit()
+        assertStages(getApk(), failed, pending, pending, pending)
+        assertTrue(note(ApkStage.CHECK), note(ApkStage.CHECK).startsWith("main and origin/main have diverged (own commits: 1, new: 1)"))
+        assertEquals("my edit", File(project, "src.txt").readText())
+        assertEquals(emptyList<String>(), commands)
+
+        run(project, "git reset -q --hard origin/main && git remote set-url origin /gone")
+        assertStages(getApk(), failed, pending, pending, pending)
+        assertEquals("Could not check origin/main for changes.", note(ApkStage.CHECK))
+        run(project, "git switch -q --detach")
+        assertEquals(passed, getApk()[ApkStage.CHECK])
+        assertEquals("No branch is checked out, used as it is", note(ApkStage.CHECK))
+    }
+
+    @Test fun failuresAndStopKeepWhatIsStillValid() {
+        write("fail-tests", "")
+        assertStages(getApk(), passed, failed, pending, pending)
+        assertTrue(reports.last().stages[1].output.contains("broken test"))
+        File(project, "fail-tests").delete()
+        cancelAt = build
+        assertStages(getApk(), passed, passed, StageStatus.CANCELLED, pending)
+        cancelAt = null
+        assertStages(getApk(), passed, reused, passed, passed)
+        retrieveError = IllegalStateException("connection lost")
+        assertStages(getApk(), passed, reused, reused, failed)
+        assertEquals("connection lost", note(ApkStage.RETRIEVE))
+        retrieveError = null
+        write("fail-build", "")
+        assertStages(getApk(), passed, passed, failed, pending)
+        assertStages(getApk(), passed, reused, failed, pending)
+        assertEquals(null, evidence.build)
+    }
+
+    @Test fun sourcesThatChangeMeanwhileInvalidateTheResult() {
+        during = { write("src.txt", "edited meanwhile") }
+        assertStages(getApk(), passed, failed, pending, pending)
+        assertEquals(null, evidence.test)
+        assertTrue(note(ApkStage.TEST).startsWith("Sources changed"))
+        // An ignored file is no source, but the result must not be reused.
+        during = { write("local.properties", "time=${System.nanoTime()}") }
+        assertStages(getApk(), passed, passed, passed, passed)
+        assertEquals(ApkEvidence(), evidence)
+        during = {}
+        assertStages(getApk(), passed, passed, passed, passed)
+        assertEquals(listOf(test, build), commands)
+    }
+
+    @Test fun uncertainStateAlwaysRunsAgain() {
+        val reasons = listOf<Pair<String, () -> Unit>>(
+            "Dependencies can change without a new version" to { write("app/build.gradle", "implementation 'a:b:1.+'") },
+            "Git is told to ignore changes in a file" to { write("app/build.gradle", ""); run(project, "git update-index --skip-worktree src.txt") },
+            "Submodules are not checked" to { run(project, "git update-index --no-skip-worktree src.txt"); write(".gitmodules", "") },
+        )
+        for ((reason, change) in reasons) {
+            change()
+            repeat(2) {
+                assertStages(getApk(), passed, passed, passed, passed)
+                assertEquals("Runs every time: $reason", note(ApkStage.TEST))
+            }
+        }
+        File(project, ".git").renameTo(File(root, "moved"))
+        repeat(2) { assertStages(getApk(), passed, passed, passed, passed) }
+        assertEquals("Not a Git checkout", note(ApkStage.CHECK))
+        assertEquals("Runs every time: Not a Git checkout", note(ApkStage.TEST))
+    }
+
+    @Test fun missingPartsAreExplained() {
+        assertStages(getApk(test = null), passed, StageStatus.SKIPPED, passed, passed)
+        assertStages(getApk(build = null), failed, pending, pending, pending)
+        assertStages(getApk(build = "true", apkPath = "out/app.apk"), passed, passed, passed, failed)
+        assertEquals("The build did not create out/app.apk", note(ApkStage.RETRIEVE))
+        project.renameTo(File(root, "away"))
+        project.mkdirs()
+        project.delete()
+        assertStages(getApk(), failed, pending, pending, pending)
+        assertEquals("The project folder does not exist on the server.", note(ApkStage.CHECK))
+    }
+
+    @Test fun severalApksAreChosenOnceWithoutBuildingAgain() {
+        val both = "$build && cp ${apk.relativeTo(project)} app/build/outputs/apk/debug/extra.apk"
+        try {
+            getApk(build = both)
+            fail("a choice was expected")
+        } catch (choice: MultipleApkCandidatesException) {
+            assertEquals(2, choice.candidates.size)
+        }
+        assertEquals("Choose the APK", note(ApkStage.RETRIEVE))
+        assertStages(getApk(build = both, apkPath = "app/build/outputs/apk/debug/extra.apk"), passed, reused, reused, passed)
+        assertEquals("app/build/outputs/apk/debug/extra.apk", retrieved.last().first)
+    }
+}

@@ -1,0 +1,39 @@
+package de.fgna.pocketdev.data
+
+import android.content.Context
+import de.fgna.pocketdev.project.ProjectConfig
+import de.fgna.pocketdev.ssh.SshProfile
+import de.fgna.pocketdev.workflow.ApkEvidence
+import de.fgna.pocketdev.workflow.StageEvidence
+import org.json.JSONObject
+
+/** Remembers successful tests and builds for each project on each server. Holds hashes, never file contents. */
+class ApkEvidenceStore(context: Context) {
+    private val prefs = context.getSharedPreferences("pocketdev-apk-evidence", Context.MODE_PRIVATE)
+
+    fun load(profile: SshProfile, project: ProjectConfig): ApkEvidence = runCatching {
+        val saved = JSONObject(prefs.getString(project.id, null) ?: return ApkEvidence())
+        if (saved.getString("place") != place(profile, project)) return ApkEvidence()
+        val apks = saved.getJSONObject("apks")
+        ApkEvidence(saved.stage("test"), saved.stage("build"), apks.keys().asSequence().associateWith(apks::getString))
+    }.getOrDefault(ApkEvidence())
+
+    fun save(profile: SshProfile, project: ProjectConfig, evidence: ApkEvidence) {
+        val json = JSONObject().put("place", place(profile, project)).put("apks", JSONObject(evidence.apks))
+        evidence.test?.let { json.put("test", it.json()) }
+        evidence.build?.let { json.put("build", it.json()) }
+        prefs.edit().putString(project.id, json.toString()).apply()
+    }
+
+    fun delete(projectId: String) = prefs.edit().remove(projectId).apply()
+
+    /** The same project on another server, account or folder starts without evidence. */
+    private fun place(profile: SshProfile, project: ProjectConfig) =
+        listOf(profile.username, profile.host, profile.port, profile.hostKeySha256, project.remotePath).joinToString("\n")
+
+    private fun JSONObject.stage(name: String) =
+        optJSONObject(name)?.let { StageEvidence(it.getString("command"), it.getString("sources"), it.getString("surroundings")) }
+
+    private fun StageEvidence.json() =
+        JSONObject().put("command", command).put("sources", sources).put("surroundings", surroundings)
+}

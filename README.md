@@ -41,7 +41,7 @@ You need an Android device running Android 8.0 (API 26) or newer and an existing
 4. Optionally add a project in Projects. Enter its remote directory manually or import a GitHub repository by identifier or URL. Repository cloning requires appropriate Git access on the server.
 5. Away from home, the server may be reachable only through a VPN. See [Reaching your server while away](docs/remote-access.md).
 6. Choose an action profile and adjust the project commands to match your build environment. Use the command field or saved favorites for other tasks.
-7. For Android projects, build the APK on the server and use **Get APK**. If multiple artifacts are discovered, select the intended file; PocketDev remembers the selection for the project and verifies its SHA-256 before installation.
+7. For Android projects, tap **Get APK**. It checks for changes, tests, builds and downloads, and skips what is still valid. See [Get APK](docs/get-apk.md). If multiple artifacts are discovered, select the intended file; PocketDev remembers the selection for the project and verifies its SHA-256 before installation.
 
 For interactive CLI tools, use the SSH terminal. The command runner opens an Input dialog for recognized prompts; a command that waits silently needs the terminal.
 

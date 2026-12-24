@@ -13,6 +13,7 @@ import de.fgna.pocketdev.project.GitProvider
 import de.fgna.pocketdev.project.ProjectConfig
 import de.fgna.pocketdev.ssh.LocalSshd
 import de.fgna.pocketdev.ssh.SshjCommandExecutor
+import de.fgna.pocketdev.workflow.StageStatus
 import java.io.File
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
@@ -173,6 +174,86 @@ class WorkspaceFunctionsTest {
         assertEquals("", vm.state.value.command.stdout.trim())
         assertTrue(vm.state.value.command.stderr, vm.state.value.command.stderr.contains("/gone"))
         assertEquals(project.parent, vm.state.value.currentWorkingDirectory)
+    }
+
+    private fun PocketDevViewModel.fetch(): List<StageStatus> {
+        getApk()
+        await("Get APK") { state -> !state.command.running && !state.artifact.downloading && state.workflow?.running == false }
+        return state.value.workflow!!.stages.map { it.status }
+    }
+
+    @Test fun getApkTestsBuildsAndDownloadsWithTheFewestSteps() = LocalSshd().use { sshd ->
+        val origin = publish(sshd, "me/app")
+        git(sshd.home, "clone", "-q", origin.path, "app")
+        val project = File(sshd.home, "app")
+        val gradle = File(project, "gradlew").apply {
+            writeText("#!/bin/sh\necho \"gradle ${'$'}*\"\nif [ -e wait ]; then read -r x; fi\n[ \"${'$'}1\" != assembleDebug ] || { mkdir -p app/build/outputs/apk/debug; cat src > app/build/outputs/apk/debug/app-debug.apk; }\n")
+            setExecutable(true, false)
+        }
+        File(project, "src").writeText("one")
+        File(project, "settings.gradle").writeText("")
+        File(project, "app").mkdirs()
+        File(project, "app/build.gradle").writeText("")
+        File(project, ".gitignore").writeText("build/\n")
+        git(project, "add", "-A")
+        git(project, "commit", "-q", "-m", "app")
+        val config = ProjectConfig("app", project.path, "(cd android && ./gradlew test)", "(cd android && ./gradlew assembleDebug)")
+        val vm = connect(sshd, config)
+        val passed = StageStatus.PASSED
+        val reused = StageStatus.REUSED
+        assertEquals(vm.state.value.workflow.toString(), listOf(passed, passed, passed, passed), vm.fetch())
+        assertTrue(vm.state.value.workflow!!.stages[1].output.contains("gradle test"))
+        assertEquals("one", File(vm.state.value.artifact.localPath!!).readText())
+        assertEquals("./gradlew assembleDebug", vm.state.value.command.executedCommand)
+
+        // A new process knows only what is stored.
+        val restarted = PocketDevViewModel(app, SavedStateHandle())
+        restarted.await("connection") { it.sshStatus.state == CheckState.OK }
+        assertEquals(restarted.state.value.workflow.toString(), listOf(passed, reused, reused, passed), restarted.fetch())
+        assertEquals("one", File(restarted.state.value.artifact.localPath!!).readText())
+
+        File(project, "src").writeText("two")
+        File(project, "wait").writeText("")
+        restarted.getApk()
+        restarted.await("tests") { it.command.stdout.contains("gradle test") }
+        // The other tab of this project must not interfere.
+        val tab = restarted.state.value.activeTabId!!
+        restarted.openTab(restarted.state.value.project!!.id)
+        restarted.getApk()
+        assertEquals("Get APK is already running in another tab of this project.", restarted.state.value.artifact.error)
+        restarted.selectTab(tab)
+        val stopped = java.util.concurrent.CompletableFuture.supplyAsync { kotlinx.coroutines.runBlocking { restarted.stopCommand(tab) } }
+        restarted.await("stop") { !it.command.running }
+        assertTrue(stopped.get(5, TimeUnit.SECONDS))
+        assertEquals(StageStatus.CANCELLED, restarted.state.value.workflow!!.stages[1].status)
+        assertTrue(File(project, "wait").delete())
+        assertEquals(restarted.state.value.workflow.toString(), listOf(passed, passed, passed, passed), restarted.fetch())
+        assertEquals("two", File(restarted.state.value.artifact.localPath!!).readText())
+
+        gradle.writeText("#!/bin/sh\necho broken; exit 9\n")
+        assertEquals(listOf(passed, StageStatus.FAILED, StageStatus.PENDING, StageStatus.PENDING), restarted.fetch())
+        // The failure can be reported like that of any other command.
+        assertEquals(9, restarted.state.value.command.exitCode)
+        assertEquals("./gradlew test", restarted.state.value.command.executedCommand)
+        assertNull(restarted.state.value.artifact.localPath)
+    }
+
+    @Test fun severalApksAreOfferedAndTheWorkflowGoesOn() = LocalSshd().use { sshd ->
+        val project = folder(sshd, "app")
+        val outputs = "app/build/outputs/apk/debug"
+        val vm = connect(sshd, ProjectConfig("app", project.path, "", "mkdir -p $outputs; echo a > $outputs/a.apk; echo b > $outputs/b.apk"))
+        vm.getApk()
+        vm.await("choice") { it.pendingApkChoices.size == 2 && !it.command.running }
+        vm.chooseApk("$outputs/b.apk")
+        vm.await("Get APK") { it.workflow?.ready == true && !it.artifact.downloading }
+        assertEquals("b\n", File(vm.state.value.artifact.localPath!!).readText())
+        assertEquals(StageStatus.SKIPPED, vm.state.value.workflow!!.stages[1].status)
+        assertEquals("$outputs/b.apk", ProjectConfigRepository(app).load().projects.single().apkPath)
+        // Without building, the menu entry fetches what is there.
+        File(project, "$outputs/b.apk").writeText("by hand")
+        vm.downloadLatestApk()
+        vm.await("download") { !it.artifact.downloading && it.artifact.localPath != null }
+        assertEquals("by hand", File(vm.state.value.artifact.localPath!!).readText())
     }
 
     @Test fun stopEndsItsOwnCommandAndNeverTheNextOne() = LocalSshd().use { sshd ->

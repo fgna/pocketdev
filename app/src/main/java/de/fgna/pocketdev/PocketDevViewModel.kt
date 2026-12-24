@@ -11,6 +11,13 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import de.fgna.pocketdev.artifact.ArtifactDownloadState
 import de.fgna.pocketdev.artifact.SshArtifactRetriever
+import de.fgna.pocketdev.data.ApkEvidenceStore
+import de.fgna.pocketdev.workflow.ApkEvidence
+import de.fgna.pocketdev.workflow.ApkWorkflow
+import de.fgna.pocketdev.workflow.ApkWorkflowHost
+import de.fgna.pocketdev.workflow.ApkWorkflowRunner
+import de.fgna.pocketdev.workflow.RemoteResult
+import de.fgna.pocketdev.workflow.WorkflowAction
 import de.fgna.pocketdev.data.ProjectConfigRepository
 import de.fgna.pocketdev.data.ActionProfileRepository
 import de.fgna.pocketdev.data.SshProfileRepository
@@ -70,6 +77,8 @@ data class ProfileEditorState(
 data class ProjectSessionState(
     val command: CommandUiState = CommandUiState(command = ""),
     val artifact: ArtifactDownloadState = ArtifactDownloadState(),
+    /** The last Get APK in this tab. */
+    val workflow: ApkWorkflow? = null,
     val workingDirectory: String? = null,
     val gitBranch: String? = null,
     /** Counts the commands started here, so that Stop never reaches the next one. */
@@ -107,6 +116,7 @@ data class PocketDevState(
     val tabSelection: WorkspaceTabSelection = WorkspaceTabSelection(emptyList(), null),
     val pendingApkChoices: List<String> = emptyList(),
     val pendingApkTabId: String? = null,
+    val pendingApkResumesWorkflow: Boolean = false,
     val projectEditorOpen: Boolean = false,
     val projectEditorId: String? = null,
     val projectEditor: ProjectEditorState = ProjectEditorState(),
@@ -147,6 +157,8 @@ data class PocketDevState(
     val command: CommandUiState
         get() = commandSessionId?.let { sessions[it]?.command } ?: CommandUiState(command = "pwd")
 
+    val workflow: ApkWorkflow?
+        get() = activeTabId?.let { sessions[it]?.workflow }
     val artifact: ArtifactDownloadState
         get() = activeTabId?.let { sessions[it]?.artifact } ?: ArtifactDownloadState()
 
@@ -156,6 +168,12 @@ data class PocketDevState(
     val currentGitBranch: String?
         get() = activeTabId?.let { sessions[it]?.gitBranch }
 }
+
+/** The same command field with the results of the previous run removed. */
+private fun CommandUiState.started() = copy(
+    running = true, executedCommand = command.trim(), startedAtMs = null, inputPrompt = null, inputPromptGeneration = 0,
+    stdout = "", stderr = "", outputTail = "", outputTruncated = false, discardingCodexLine = false, exitCode = null, connectionError = null,
+)
 
 private const val STOP_TIMEOUT_MS = 10_000L
 
@@ -170,6 +188,7 @@ class PocketDevViewModel(
     private val setupPrefs = application.getSharedPreferences("pocketdev-setup", Context.MODE_PRIVATE)
     private val executor = SshjCommandExecutor()
     private val artifactRetriever = SshArtifactRetriever()
+    private val apkEvidence = ApkEvidenceStore(application)
 
     private val _state = MutableStateFlow(loadInitialState())
     val state: StateFlow<PocketDevState> = _state.asStateFlow()
@@ -562,7 +581,7 @@ class PocketDevViewModel(
             if (previous != null && previous.remotePath != project.remotePath) {
                 tabs.tabs.filter { tab -> tab.projectId == project.id }.forEach { tab ->
                     sessions[tab.id]?.let { session ->
-                        sessions = sessions + (tab.id to session.copy(workingDirectory = project.remotePath, artifact = ArtifactDownloadState()))
+                        sessions = sessions + (tab.id to session.copy(workingDirectory = project.remotePath, artifact = ArtifactDownloadState(), workflow = null))
                     }
                 }
             }
@@ -671,6 +690,7 @@ class PocketDevViewModel(
             )
         }
         projectTabs.forEach { clearPersistedSession(it.id) }
+        apkEvidence.delete(projectId)
         persistTabs(tabs)
         tabs.activeTabId?.let(::refreshGitBranch)
     }
@@ -722,61 +742,146 @@ class PocketDevViewModel(
                 pendingApkTabId = null,
             )
         }
-        downloadLatestApk()
+        if (state.pendingApkResumesWorkflow) getApk() else downloadLatestApk()
     }
 
-    fun downloadLatestApk() {
-        val profile = _state.value.profile ?: return
-        val activeId = _state.value.project?.id ?: return
-        val project = _state.value.projects.firstOrNull { it.id == activeId } ?: return
-        if (!runCatching { ProjectCommandBuilder.actionProfile(project, _state.value.actionProfiles).supportsApk }.getOrDefault(false)) return
-        val tabId = _state.value.activeTabId ?: return
-        if (_state.value.sessions[tabId]?.artifact?.downloading == true) return
-        val secret = repository.loadSecret()
-        if (secret.isNullOrBlank()) {
-            updateSession(tabId) { it.copy(artifact = it.artifact.copy(error = "No authentication secret is stored.")) }
-            return
-        }
-        if (profile.hostKeySha256.isBlank()) {
-            updateSession(tabId) { it.copy(artifact = it.artifact.copy(error = "Trust the SSH server before downloading artifacts.")) }
-            return
-        }
+    private class ApkTarget(val profile: SshProfile, val secret: String, val project: ProjectConfig, val tabId: String)
 
-        updateSession(tabId) { it.copy(artifact = ArtifactDownloadState(downloading = true)) }
+    /** The active Android project if an APK can be fetched now; otherwise the reason is shown. */
+    private fun apkTarget(): ApkTarget? {
+        val state = _state.value
+        val profile = state.profile ?: return null
+        val project = state.projects.firstOrNull { it.id == state.project?.id } ?: return null
+        if (!runCatching { ProjectCommandBuilder.actionProfile(project, state.actionProfiles).supportsApk }.getOrDefault(false)) return null
+        val tabId = state.activeTabId ?: return null
+        if (state.sessions[tabId]?.artifact?.downloading == true) return null
+        val secret = repository.loadSecret()
+        val problem = when {
+            secret.isNullOrBlank() -> "No authentication secret is stored."
+            profile.hostKeySha256.isBlank() -> "Trust the SSH server before downloading artifacts."
+            else -> return ApkTarget(profile, secret, project, tabId)
+        }
+        updateSession(tabId) { it.copy(artifact = it.artifact.copy(error = problem)) }
+        return null
+    }
+
+    /** Downloads what is on the server without checking or building anything. */
+    fun downloadLatestApk() {
+        val target = apkTarget() ?: return
         viewModelScope.launch {
-            runCatching {
-                artifactRetriever.downloadLatestApk(
-                    profile = profile,
-                    secret = secret,
-                    project = project,
-                    destinationDir = File(getApplication<Application>().cacheDir, "artifacts/$tabId"),
-                )
-            }.onSuccess { downloaded ->
-                updateSession(tabId) {
-                    it.copy(
-                        artifact = ArtifactDownloadState(
-                            downloading = false,
-                            remotePath = downloaded.remotePath,
-                            localPath = downloaded.localFile.absolutePath,
-                            sizeBytes = downloaded.sizeBytes,
-                            sha256 = downloaded.sha256,
-                        ),
-                    )
-                }
-            }.onFailure { error ->
-                if (error is MultipleApkCandidatesException && _state.value.activeTabId == tabId) {
-                    updateState { it.copy(pendingApkChoices = error.candidates, pendingApkTabId = tabId) }
-                }
-                updateSession(tabId) {
-                    it.copy(
-                        artifact = ArtifactDownloadState(
-                            downloading = false,
-                            error = error.message ?: error::class.java.simpleName,
-                        ),
-                    )
+            runCatching { retrieveApk(target, target.project) }.onFailure { error ->
+                if (error is MultipleApkCandidatesException) offerApks(target, error, resumesWorkflow = false)
+                updateSession(target.tabId) {
+                    it.copy(artifact = ArtifactDownloadState(error = error.message ?: error::class.java.simpleName))
                 }
             }
         }
+    }
+
+    private fun offerApks(target: ApkTarget, choice: MultipleApkCandidatesException, resumesWorkflow: Boolean) {
+        if (_state.value.activeTabId != target.tabId) return
+        updateState {
+            it.copy(pendingApkChoices = choice.candidates, pendingApkTabId = target.tabId, pendingApkResumesWorkflow = resumesWorkflow)
+        }
+    }
+
+    private suspend fun retrieveApk(target: ApkTarget, project: ProjectConfig, expectedSha256: String? = null) {
+        updateSession(target.tabId) {
+            it.copy(command = it.command.copy(running = false), artifact = ArtifactDownloadState(downloading = true))
+        }
+        val downloaded = artifactRetriever.downloadLatestApk(
+            profile = target.profile,
+            secret = target.secret,
+            project = project,
+            destinationDir = File(getApplication<Application>().cacheDir, "artifacts/${target.tabId}"),
+            expectedSha256 = expectedSha256,
+        )
+        updateSession(target.tabId) {
+            it.copy(
+                artifact = ArtifactDownloadState(
+                    remotePath = downloaded.remotePath,
+                    localPath = downloaded.localFile.absolutePath,
+                    sizeBytes = downloaded.sizeBytes,
+                    sha256 = downloaded.sha256,
+                ),
+            )
+        }
+    }
+
+    /** Checks for changes, tests, builds and downloads. Stages with a valid earlier result are not repeated. */
+    fun getApk() {
+        val target = apkTarget() ?: return
+        val state = _state.value
+        val tabId = target.tabId
+        if (state.sessions[tabId]?.command?.running == true) return
+        fun fail(message: String) = updateSession(tabId) { it.copy(artifact = it.artifact.copy(error = message)) }
+        val busyElsewhere = state.tabSelection.tabs.any { tab ->
+            tab.id != tabId && tab.projectId == target.project.id && state.sessions[tab.id]?.let { it.workflow?.running == true && (it.command.running || it.artifact.downloading) } == true
+        }
+        if (busyElsewhere) return fail("Get APK is already running in another tab of this project.")
+        val actions = runCatching { ProjectCommandBuilder.availableActions(target.project, state.actionProfiles) }
+            .getOrElse { return fail(it.message ?: "Project action is not configured.") }
+        fun action(id: String) = actions.firstOrNull { it.id == id }?.command?.trim()
+            ?.let { WorkflowAction(it, GradleWrapper.isDefaultAction(id, it)) }
+
+        updateSession(tabId) {
+            it.copy(
+                run = it.run + 1, workingDirectory = target.project.remotePath, findsGradle = false, needsAndroidSdk = false,
+                command = it.command.started().copy(executedCommand = null), artifact = ArtifactDownloadState(), workflow = ApkWorkflow(),
+            )
+        }
+        val runner = ApkWorkflowRunner(target.project.remotePath, target.project.apkPath, action("test"), action("build"), workflowHost(target))
+        viewModelScope.launch {
+            try {
+                runner.run()
+            } catch (choice: MultipleApkCandidatesException) {
+                offerApks(target, choice, resumesWorkflow = true)
+            } finally {
+                updateSession(tabId) { it.copy(command = it.command.copy(running = false), artifact = it.artifact.copy(downloading = false)) }
+            }
+            refreshGitKeyStatus()
+            refreshGitBranch(tabId)
+        }
+    }
+
+    private fun workflowHost(target: ApkTarget) = object : ApkWorkflowHost {
+        private val tabId = target.tabId
+
+        override suspend fun probe(script: String): RemoteResult {
+            val output = StringBuilder()
+            val errors = StringBuilder()
+            var exitCode: Int? = null
+            executor.execute(target.profile, target.secret, GitSshAgent.wrap(script), commandId = tabId, interactiveSudo = false)
+                .trackConnection(target.profile).collect { event ->
+                    when (event) {
+                        is CommandEvent.Output -> (if (event.stream == OutputStreamKind.STDOUT) output else errors).append(event.text)
+                        is CommandEvent.Completed -> exitCode = event.exitCode
+                        is CommandEvent.ConnectionFailed -> errors.clear().append(event.message)
+                        else -> Unit
+                    }
+                }
+            return RemoteResult(exitCode, output.toString(), errors.toString())
+        }
+
+        override suspend fun execute(command: String, preparation: String): RemoteResult {
+            updateSession(tabId) { it.copy(command = it.command.copy(command = command).started()) }
+            val script = ProjectCommandBuilder.trackedInDirectory(target.project.remotePath, "$preparation\n$command", tabId)
+            var last = _state.value.sessions[tabId]?.command ?: CommandUiState()
+            executor.execute(target.profile, target.secret, GitSshAgent.wrap(script), commandId = tabId)
+                .trackConnection(target.profile).commandOutputUpdates(last, tabId).collect { update ->
+                    last = update.command
+                    // The workflow goes on after this command, and Stop has to reach whatever runs then.
+                    updateSession(tabId) { it.copy(command = last.copy(running = true)) }
+                }
+            return RemoteResult(last.exitCode.takeIf { last.connectionError == null }, last.combinedOutput, last.connectionError.orEmpty())
+        }
+
+        override suspend fun retrieve(path: String, sha256: String) =
+            retrieveApk(target, target.project.copy(apkPath = path), sha256)
+
+        override fun report(workflow: ApkWorkflow) = updateSession(tabId) { it.copy(workflow = workflow) }
+        override fun loadEvidence() = apkEvidence.load(target.profile, target.project)
+        override fun saveEvidence(evidence: ApkEvidence) = apkEvidence.save(target.profile, target.project, evidence)
     }
 
     fun trustPendingHostKey() {
@@ -950,7 +1055,7 @@ class PocketDevViewModel(
 
         updateState { it.copy(pendingProjectCreate = null) }
         updateSession(request.tabId) {
-            it.copy(run = it.run + 1, command = it.command.copy(running = true, executedCommand = it.command.command.trim(), startedAtMs = null, inputPrompt = null, inputPromptGeneration = 0, stdout = "", stderr = "", outputTail = "", outputTruncated = false, discardingCodexLine = false, exitCode = null, connectionError = null))
+            it.copy(run = it.run + 1, command = it.command.started())
         }
         viewModelScope.launch {
             var result: CommandUiState? = null
@@ -1083,7 +1188,7 @@ class PocketDevViewModel(
             // Typed commands are never pointed at Gradle, even if they match a button.
             val findsGradle = session.findsGradle && session.workingDirectory == project.remotePath
             updateSession(tabId) {
-                it.copy(run = it.run + 1, command = it.command.copy(running = true, executedCommand = it.command.command.trim(), startedAtMs = null, inputPrompt = null, inputPromptGeneration = 0, stdout = "", stderr = "", outputTail = "", outputTruncated = false, discardingCodexLine = false, exitCode = null, connectionError = null))
+                it.copy(run = it.run + 1, command = it.command.started())
             }
             viewModelScope.launch {
                 var stdout = ""
@@ -1165,7 +1270,7 @@ class PocketDevViewModel(
         }
 
         updateSession(tabId) {
-            it.copy(run = if (skipProjectCheck) it.run else it.run + 1, command = it.command.copy(running = true, executedCommand = it.command.command.trim(), startedAtMs = null, inputPrompt = null, inputPromptGeneration = 0, stdout = "", stderr = "", outputTail = "", outputTruncated = false, discardingCodexLine = false, exitCode = null, connectionError = null))
+            it.copy(run = if (skipProjectCheck) it.run else it.run + 1, command = it.command.started())
         }
 
         val executedCommand = if (CodexProgress.enabled(commandText)) codexLoggedCommand(projectCommand) else projectCommand
