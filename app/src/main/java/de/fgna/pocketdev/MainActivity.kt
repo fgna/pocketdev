@@ -69,6 +69,7 @@ import de.fgna.pocketdev.diagnostics.DiagnosticDraftBuilder
 import de.fgna.pocketdev.diagnostics.DiagnosticIssueDraft
 import de.fgna.pocketdev.project.ActionProfileTemplates
 import de.fgna.pocketdev.project.ActionDefinition
+import de.fgna.pocketdev.project.GradleWrapper
 import de.fgna.pocketdev.project.ProjectCommandBuilder
 import de.fgna.pocketdev.project.ProjectConfig
 import de.fgna.pocketdev.project.WorkspaceTabSelection
@@ -91,8 +92,7 @@ fun PocketDevApp(
     onFiles: (() -> Unit)? = null,
     onTerminal: (() -> Unit)? = null,
     onOverview: (() -> Unit)? = null,
-    onLocalModels: (() -> Unit)? = null,
-    onStartAgent: (AgentLaunch) -> Unit = {},
+    projectsWithoutApp: Set<String> = emptySet(),
     navigationRequest: String? = null,
     onNavigationHandled: () -> Unit = {},
 ) {
@@ -101,13 +101,11 @@ fun PocketDevApp(
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var issueDraft by remember(state.project?.id, state.project?.provider, state.project?.githubRepository, state.repositories) { mutableStateOf<DiagnosticIssueDraft?>(null) }
     var projectSwitcherOpen by remember { mutableStateOf(false) }
-    var agentsOpen by rememberSaveable { mutableStateOf(false) }
     var tunnelOpen by rememberSaveable { mutableStateOf(false) }
     val tunnelState by LocalPortForwardRuntime.state.collectAsState()
     LaunchedEffect(navigationRequest) {
         when (navigationRequest) {
             "Servers" -> vm.openServers()
-            "Agents" -> agentsOpen = true
             "Settings" -> settingsOpen = true
             "Projects" -> projectSwitcherOpen = true
             else -> Unit
@@ -162,14 +160,11 @@ fun PocketDevApp(
                 onConfigure = vm::openServers,
                 onSettings = { settingsOpen = true },
                 onTunnel = { tunnelOpen = true },
-                onAgents = { agentsOpen = true },
-                onStartAgent = { launch -> withLanPermission { onStartAgent(launch) } },
                 tunnelState = tunnelState,
                 onProjects = { projectSwitcherOpen = true },
                 onFiles = onFiles,
                 onTerminal = onTerminal,
                 onOverview = onOverview,
-                onLocalModels = onLocalModels,
                 onSelectProject = { tabId ->
                     vm.selectTab(tabId)
                     issueDraft = null
@@ -179,6 +174,7 @@ fun PocketDevApp(
                 onRenameTab = vm::renameTab,
                 onProjectAction = runProjectAction,
                 onGetApk = { withLanPermission { vm.getApk() } },
+                projectsWithoutApp = projectsWithoutApp,
                 onUseWithoutAndroid = vm::useWithoutAndroid,
                 onDownloadArtifact = { withLanPermission { vm.downloadLatestApk() } },
                 onOpenArtifact = { path -> scope.launch { openApk(context, path) } },
@@ -198,15 +194,6 @@ fun PocketDevApp(
                         issueDraft = DiagnosticDraftBuilder.build(project, state.command)
                     }
                 },
-            )
-        }
-
-        if (agentsOpen) {
-            AgentsDialog(
-                state = state,
-                onStart = { launch -> agentsOpen = false; withLanPermission { onStartAgent(launch) } },
-                onSelect = vm::selectAgent, onTest = { withLanPermission { vm.testAgent(it) } },
-                onSave = vm::saveAgent, onRemove = vm::removeAgent, onDismiss = { agentsOpen = false },
             )
         }
 
@@ -415,20 +402,18 @@ private fun PocketDevHome(
     onConfigure: () -> Unit,
     onSettings: () -> Unit,
     onTunnel: () -> Unit,
-    onAgents: () -> Unit,
-    onStartAgent: (AgentLaunch) -> Unit,
     tunnelState: LocalPortForwardState,
     onProjects: () -> Unit,
     onFiles: (() -> Unit)?,
     onTerminal: (() -> Unit)?,
     onOverview: (() -> Unit)?,
-    onLocalModels: (() -> Unit)?,
     onSelectProject: (String) -> Unit,
     onOpenTab: (String) -> Unit,
     onCloseTab: (String) -> Unit,
     onRenameTab: (String, String) -> Unit,
     onProjectAction: (String) -> Unit,
     onGetApk: () -> Unit,
+    projectsWithoutApp: Set<String>,
     onUseWithoutAndroid: () -> Unit,
     onDownloadArtifact: () -> Unit,
     onOpenArtifact: (String) -> Unit,
@@ -534,14 +519,6 @@ private fun PocketDevHome(
                                     onClick = { navigationMenuOpen = false; onConfigure() },
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Agents") },
-                                    onClick = { navigationMenuOpen = false; onAgents() },
-                                )
-                                if (onLocalModels != null) DropdownMenuItem(
-                                    text = { Text("Local models") },
-                                    onClick = { navigationMenuOpen = false; onLocalModels() },
-                                )
-                                DropdownMenuItem(
                                     text = { Text("Settings") },
                                     onClick = { navigationMenuOpen = false; onSettings() },
                                 )
@@ -613,9 +590,6 @@ private fun PocketDevHome(
                             }
                             if (onTerminal != null && state.terminalAvailable) {
                                 OutlinedButton(onClick = onTerminal) { Text("Open SSH terminal") }
-                            }
-                            state.agents.on(profile.id)?.let { state.agentLaunch(it.id) }?.let { launch ->
-                                OutlinedButton(onClick = { onStartAgent(launch) }, enabled = !busy) { Text("Start ${launch.agent.name}") }
                             }
                             OutlinedButton(onClick = onProjects, enabled = !busy) { Text("Projects") }
                         }
@@ -700,11 +674,16 @@ private fun PocketDevHome(
                             // Get APK tests and builds by itself, so the single steps move into the menu.
                             val (steps, direct) = actions.partition { android && it.id in setOf("test", "build") }
                             var confirmGetApk by remember(project.id) { mutableStateOf(false) }
+                            // Imported projects may have the Android buttons without being an app. An own Build command counts at once.
+                            val noAppFound = project.id in projectsWithoutApp &&
+                                steps.none { it.id == "build" && !GradleWrapper.isDefaultAction("build", it.command.trim()) }
+                            val startGetApk = { if (steps.any { it.requiresConfirmation }) confirmGetApk = true else onGetApk() }
+                            val canGetApk = profile.hostKeySha256.isNotBlank() && state.hasStoredSecret
                             if (android) {
-                                Button(
+                                if (!noAppFound) Button(
                                     modifier = Modifier.fillMaxWidth(),
-                                    onClick = { if (steps.any { it.requiresConfirmation }) confirmGetApk = true else onGetApk() },
-                                    enabled = profile.hostKeySha256.isNotBlank() && state.hasStoredSecret && !busy,
+                                    onClick = startGetApk,
+                                    enabled = canGetApk && !busy,
                                 ) { Text("Get APK") }
                                 state.workflow?.let { ApkWorkflowView(it) }
                                 if (state.gradleMissing && project.actionProfileId == ActionProfileTemplates.android.id) {
@@ -713,6 +692,7 @@ private fun PocketDevHome(
                                     }
                                 }
                                 artifact.localPath?.let { localPath ->
+                                    InstallStatusView(localPath, artifact.sha256)
                                     OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { onOpenArtifact(localPath) }, enabled = !artifact.downloading) { Text("Open APK") }
                                 }
                             }
@@ -748,7 +728,8 @@ private fun PocketDevHome(
                                         modifier = Modifier.weight(1f),
                                         steps = steps,
                                         enabled = !busy,
-                                        canDownload = profile.hostKeySha256.isNotBlank() && state.hasStoredSecret,
+                                        canDownload = canGetApk,
+                                        onGetApk = startGetApk.takeIf { noAppFound },
                                         onStep = { action -> if (action.requiresConfirmation) pendingAction = action else onProjectAction(action.id) },
                                         onDownload = onDownloadArtifact,
                                     )
@@ -770,13 +751,6 @@ private fun PocketDevHome(
                             }
 
                             WebPageButton(project.webPage, profile.host)
-                            state.agents.on(profile.id)?.let { agent ->
-                                val launch = state.agentLaunch(agent.id)
-                                OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = launch != null && !busy, onClick = { launch?.let(onStartAgent) }) {
-                                    Text("Start ${agent.name}")
-                                }
-                            }
-
                             artifact.localPath?.let { localPath ->
                                 Text(
                                     "APK: ${artifact.remotePath ?: File(localPath).name}\nSHA-256: ${artifact.sha256 ?: "unknown"}" +
@@ -811,7 +785,6 @@ private fun PocketDevHome(
                         FlowRow(modifier = Modifier.fillMaxWidth(), itemVerticalAlignment = Alignment.CenterVertically) {
                             CommandFavorites(
                                 project = project,
-                                command = execution.command,
                                 canLoad = !busy,
                                 onFavoriteChange = onCommandFavoriteChange,
                                 onLoad = onLoadCommandFavorite,
@@ -830,6 +803,9 @@ private fun PocketDevHome(
                         onValueChange = onCommandChange,
                         modifier = Modifier.fillMaxWidth(),
                         placeholder = { Text("Command") },
+                        trailingIcon = project?.takeIf { execution.command.isNotBlank() }?.let {
+                            { FavoriteStar(it, execution.command, onCommandFavoriteChange) }
+                        },
                         // Grows with the text instead of reserving empty space.
                         minLines = 2,
                         maxLines = 6,
@@ -981,6 +957,8 @@ private fun StepsMenu(
     steps: List<ActionDefinition>,
     enabled: Boolean,
     canDownload: Boolean,
+    /** Set if no app was found and Get APK has no button of its own. */
+    onGetApk: (() -> Unit)?,
     onStep: (ActionDefinition) -> Unit,
     onDownload: () -> Unit,
 ) {
@@ -990,6 +968,9 @@ private fun StepsMenu(
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             steps.forEach { action ->
                 DropdownMenuItem(text = { Text(action.label) }, onClick = { open = false; onStep(action) })
+            }
+            onGetApk?.let { getApk ->
+                DropdownMenuItem(text = { Text("Get APK") }, enabled = canDownload, onClick = { open = false; getApk() })
             }
             DropdownMenuItem(text = { Text("Download existing APK") }, enabled = canDownload, onClick = { open = false; onDownload() })
         }

@@ -10,9 +10,6 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import de.fgna.pocketdev.artifact.ArtifactDownloadState
-import de.fgna.pocketdev.agent.AgentCollection
-import de.fgna.pocketdev.agent.AgentProfile
-import de.fgna.pocketdev.agent.AgentRepository
 import de.fgna.pocketdev.artifact.SshArtifactRetriever
 import de.fgna.pocketdev.data.ApkEvidenceStore
 import de.fgna.pocketdev.workflow.ApkEvidence
@@ -22,6 +19,7 @@ import de.fgna.pocketdev.workflow.ApkWorkflowRunner
 import de.fgna.pocketdev.workflow.RemoteResult
 import de.fgna.pocketdev.workflow.WorkflowAction
 import de.fgna.pocketdev.data.ProjectConfigRepository
+import de.fgna.pocketdev.data.RemovedFeatures
 import de.fgna.pocketdev.data.ActionProfileRepository
 import de.fgna.pocketdev.data.SshProfileRepository
 import de.fgna.pocketdev.project.MultipleApkCandidatesException
@@ -128,13 +126,7 @@ data class ServerConnection(
     val gitKeyMessage: String? = null,
 )
 
-/** An agent with the exact server and folder it will be started in. */
-data class AgentLaunch(val agent: AgentProfile, val server: SshProfile, val directory: String)
-
 data class PocketDevState(
-    val agents: AgentCollection = AgentCollection(),
-    /** The latest test result of each agent. */
-    val agentChecks: Map<String, String> = emptyMap(),
     val servers: List<SshProfile> = emptyList(),
     val connections: Map<String, ServerConnection> = emptyMap(),
     /** The server for new projects and while no project is open. */
@@ -187,15 +179,6 @@ data class PocketDevState(
     val gitKeyStatus: GitKeyStatus get() = connection(profile?.id).gitKeyStatus
     val gitKeyMessage: String? get() = connection(profile?.id).gitKeyMessage
     val gitKeyUnlockOpen: Boolean get() = gitKeyUnlockServerId != null
-
-    /** Null while the agent's own server cannot be used. Another server never takes its place. */
-    fun agentLaunch(agentId: String): AgentLaunch? {
-        val agent = agents.agents.firstOrNull { it.id == agentId } ?: return null
-        val server = servers.firstOrNull { it.id == agent.serverId } ?: return null
-        if (server.hostKeySha256.isBlank() || !connection(server.id).hasSecret) return null
-        val directory = if (profile?.id == server.id) currentWorkingDirectory else null
-        return AgentLaunch(agent, server, directory ?: PtyTerminalSession.HOME)
-    }
 
     val commandSessionId: String?
         get() = activeTabId ?: profile?.let { serverSessionId(it.id) }
@@ -253,7 +236,6 @@ class PocketDevViewModel(
     private val setupPrefs = application.getSharedPreferences("pocketdev-setup", Context.MODE_PRIVATE)
     private val executor = SshjCommandExecutor()
     private val artifactRetriever = SshArtifactRetriever()
-    private val agentRepository = AgentRepository(application)
     private val apkEvidence = ApkEvidenceStore(application)
 
     private val _state = MutableStateFlow(loadInitialState())
@@ -268,6 +250,7 @@ class PocketDevViewModel(
     }
 
     init {
+        RemovedFeatures.clean(application)
         val initial = _state.value
         if (initial.sshStatus.state == CheckState.UNCHECKED && initial.profile?.hostKeySha256?.isNotBlank() == true) testSsh()
         if (initial.hasForgejoToken) testForgejo()
@@ -408,8 +391,6 @@ class PocketDevViewModel(
         if (projects.isNotEmpty()) {
             return "${server.label} is used by ${projects.joinToString { it.name }}. Move these projects to another server or delete them first."
         }
-        val agents = state.agents.agents.filter { it.serverId == serverId }
-        if (agents.isNotEmpty()) return "${server.label} is used by the agents ${agents.joinToString { it.name }}. Remove them or choose another server for them first."
         val session = serverSessionId(serverId)
         if (state.sessions[session]?.command?.running == true) return "Stop the command on ${server.label} first."
         LocalPortForwardService.stop(getApplication(), serverId)
@@ -424,56 +405,6 @@ class PocketDevViewModel(
         clearPersistedSession(session)
         checkCurrentServer()
         return null
-    }
-
-    fun saveAgent(agent: AgentProfile): String? {
-        val complete = agent.copy(id = agent.id.ifEmpty { "agent-${UUID.randomUUID()}" }, name = agent.name.trim(), command = agent.command.trim())
-        complete.problem()?.let { return it }
-        if (_state.value.server(complete.serverId) == null) return "Choose a server."
-        updateAgents { it.with(complete) }
-        updateState { it.copy(agentChecks = it.agentChecks - complete.id) }
-        return null
-    }
-
-    fun removeAgent(id: String) = updateAgents { it.without(id) }
-
-    fun selectAgent(id: String) = updateAgents { agents ->
-        agents.agents.firstOrNull { it.id == id }?.let { agents.copy(selected = agents.selected + (it.serverId to id)) } ?: agents
-    }
-
-    private fun updateAgents(change: (AgentCollection) -> AgentCollection) {
-        val next = change(_state.value.agents)
-        agentRepository.save(next)
-        updateState { it.copy(agents = next) }
-    }
-
-    /** Looks for the program on the agent's server without starting it. */
-    fun testAgent(id: String) {
-        val launch = _state.value.agentLaunch(id) ?: return
-        val secret = repository.loadSecret(launch.server.id) ?: return
-        fun report(text: String) = updateState {
-            // A late result for an edited agent says nothing about the current one.
-            if (launch.agent in it.agents.agents) it.copy(agentChecks = it.agentChecks + (id to text)) else it
-        }
-        val command = runCatching { launch.agent.checkCommand() }.getOrElse { return report(it.message.orEmpty()) }
-        report("Checking…")
-        viewModelScope.launch {
-            var output = ""
-            var failure: String? = null
-            executor.execute(launch.server, secret, command, interactiveSudo = false).trackConnection(launch.server).collect { event ->
-                when (event) {
-                    is CommandEvent.Output -> if (event.stream == OutputStreamKind.STDOUT) output += event.text
-                    is CommandEvent.ConnectionFailed -> failure = event.message
-                    else -> Unit
-                }
-            }
-            val version = AgentProfile.foundVersion(output)
-            report(when {
-                failure != null -> "! ${launch.server.label}: $failure"
-                version == null -> "! Not found on ${launch.server.label}. Install it there or enter its full path."
-                else -> "✓ Found on ${launch.server.label}" + if (version.isEmpty()) "" else " · $version"
-            })
-        }
     }
 
     fun openEditor(serverId: String?) {
@@ -1777,7 +1708,6 @@ class PocketDevViewModel(
             setupOpen = stored.servers.isEmpty() && !setupPrefs.getBoolean(KEY_SETUP_DONE, false),
             actionProfiles = actionProfileRepository.load(),
             servers = stored.servers,
-            agents = agentRepository.load(),
             connections = stored.servers.associate { it.id to ServerConnection(hasSecret = !repository.loadSecret(it.id).isNullOrEmpty()) },
             selectedServerId = stored.selectedId,
             projects = projectCollection.projects,

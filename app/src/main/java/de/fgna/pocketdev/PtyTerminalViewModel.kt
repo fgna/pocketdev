@@ -48,14 +48,14 @@ class PtyTerminalViewModel(application: Application) : AndroidViewModel(applicat
     @Volatile private var generation = 0L
     private val _state = MutableStateFlow(PtyTerminalState())
     val state = _state.asStateFlow()
-    private data class Target(val profile: SshProfile, val directory: String, val startCommand: String?)
+    private data class Target(val profile: SshProfile, val directory: String)
     private var target: Target? = null
     @Volatile private var viewport = 80 to 24
     private var resizeJob: Job? = null
 
-    fun start(profile: SshProfile, directory: String, startCommand: String? = null) {
+    fun start(profile: SshProfile, directory: String) {
         // The login shell setting does not affect a terminal; everything else identifies the connection.
-        val requested = Target(profile.copy(loginShell = true, name = ""), directory, startCommand)
+        val requested = Target(profile.copy(loginShell = true, name = ""), directory)
         if (target == requested) return
         target = requested
         connect()
@@ -66,7 +66,7 @@ class PtyTerminalViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     private fun connect() {
-        val (profile, directory, startCommand) = target ?: return
+        val (profile, directory) = target ?: return
         val previous = session
         // Closing an SSH socket may block; never perform it from a Compose callback.
         cleanupScope.launch { previous.close() }
@@ -82,7 +82,7 @@ class PtyTerminalViewModel(application: Application) : AndroidViewModel(applicat
                     SshProfileRepository(getApplication()).loadSecret(profile.id)
                 } ?: error("No SSH credentials stored")
                 if (token != generation) return@launch
-                current.run(profile, secret, directory, size = { viewport }, startCommand = startCommand) { chunk ->
+                current.run(profile, secret, directory, size = { viewport }) { chunk ->
                     currentScreen.accept(chunk)
                     currentScreen.takeReplies().takeIf(String::isNotEmpty)?.let { current.send(it) }
                     val rendered = currentScreen.renderWithScrollback()

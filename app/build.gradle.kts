@@ -3,10 +3,17 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// Android itself for Robolectric. Loaded by Gradle, so it is cached and verified like every other dependency
+// instead of being downloaded from Maven Central during each test run.
+val robolectricAndroid by configurations.creating { isTransitive = false }
+val prepareRobolectricAndroid by tasks.registering(Sync::class) {
+    from(robolectricAndroid)
+    into(layout.buildDirectory.dir("robolectric-android"))
+}
+
 android {
     namespace = "de.fgna.pocketdev"
     compileSdk = 37
-    ndkVersion = "28.2.13676358"
 
     defaultConfig {
         applicationId = "de.fgna.pocketdev"
@@ -16,13 +23,6 @@ android {
         versionName = "1.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-    }
-
-    externalNativeBuild {
-        cmake {
-            path = file("src/main/cpp/CMakeLists.txt")
-            version = "3.22.1"
-        }
     }
 
     // An encrypted dependency list readable only by Google; F-Droid rejects APKs that contain it.
@@ -40,7 +40,6 @@ android {
 
     buildFeatures {
         compose = true
-        aidl = true
     }
 
     packaging {
@@ -51,40 +50,18 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
         // CI keeps only the log, so a failure must explain itself there.
-        unitTests.all { it.testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
+        unitTests.all {
+            it.testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+            it.dependsOn(prepareRobolectricAndroid)
+            it.systemProperty("robolectric.offline", "true")
+            it.systemProperty("robolectric.dependency.dir", layout.buildDirectory.dir("robolectric-android").get().asFile.path)
+        }
     }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-}
-
-// The tests of local models run the real engine on the development computer, if it can compile it.
-val hostLlama = layout.buildDirectory.dir("host-llama")
-val javaHome = File(System.getProperty("java.home"))
-val hostCompilers = listOf("cmake", "make", "c++", "cc").all { tool -> System.getenv("PATH").orEmpty().split(File.pathSeparator).any { File(it, tool).canExecute() } }
-val canBuildHostLlama = hostCompilers && System.getProperty("os.name") == "Linux" && System.getProperty("os.arch") == "amd64" && File(javaHome, "include/jni.h").isFile
-
-val configureHostLlama by tasks.registering(Exec::class) {
-    enabled = canBuildHostLlama
-    inputs.file("src/main/cpp/CMakeLists.txt")
-    outputs.file(hostLlama.map { it.file("Makefile") })
-    commandLine(
-        "cmake", "-S", file("src/main/cpp"), "-B", hostLlama.get().asFile, "-G", "Unix Makefiles",
-        "-DCMAKE_CXX_FLAGS=-I$javaHome/include -I$javaHome/include/linux",
-    )
-}
-val buildHostLlama by tasks.registering(Exec::class) {
-    enabled = canBuildHostLlama
-    dependsOn(configureHostLlama)
-    inputs.dir("src/main/cpp")
-    outputs.file(hostLlama.map { it.file("libpocketdev-llama.so") })
-    commandLine("cmake", "--build", hostLlama.get().asFile, "--parallel", Runtime.getRuntime().availableProcessors())
-}
-tasks.withType<Test>().configureEach {
-    dependsOn(buildHostLlama)
-    if (canBuildHostLlama) systemProperty("pocketdev.llama", hostLlama.get().file("libpocketdev-llama.so").asFile.path)
 }
 
 dependencies {
@@ -113,6 +90,8 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.16.1")
+    // The version that this Robolectric release needs for the sdk = [35] of the tests.
+    robolectricAndroid("org.robolectric:android-all-instrumented:15-robolectric-13954326-i7")
     testImplementation(composeBom)
     testImplementation("androidx.compose.ui:ui-test-junit4")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")

@@ -54,7 +54,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import de.fgna.pocketdev.ssh.SshjCommandExecutor
 import de.fgna.pocketdev.ssh.PtyActivityRegistry
 import de.fgna.pocketdev.ssh.InputPromptDetector
-import de.fgna.pocketdev.localmodel.LocalModelsScreen
 import de.fgna.pocketdev.overview.OverviewScreen
 import de.fgna.pocketdev.overview.OverviewViewModel
 import de.fgna.pocketdev.ssh.CommandInputHandle
@@ -82,7 +81,7 @@ class InteractiveMainActivity : ComponentActivity() {
         setContent {
             val vm: PocketDevViewModel = viewModel()
             PocketDevTheme {
-                PocketDevInteractiveApp(vm)
+                PocketDevInteractiveApp(vm, overview)
             }
         }
     }
@@ -101,7 +100,7 @@ class InteractiveMainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun PocketDevInteractiveApp(vm: PocketDevViewModel) {
+private fun PocketDevInteractiveApp(vm: PocketDevViewModel, overview: OverviewViewModel) {
     val state by vm.state.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -113,30 +112,23 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel) {
     val anyArtifactDownloading = state.sessions.values.any { it.artifact.downloading }
     var showFiles by remember { mutableStateOf(false) }
     var showTerminal by rememberSaveable { mutableStateOf(false) }
-    // Fixed when the agent starts, so that nothing can move a running session elsewhere.
-    var agentId by rememberSaveable { mutableStateOf<String?>(null) }
-    var agentDirectory by rememberSaveable { mutableStateOf("") }
-    val agentLaunch = agentId?.let(state::agentLaunch)?.copy(directory = agentDirectory)
     var navigationRequest by remember { mutableStateOf<String?>(null) }
 
     var showOverview by rememberSaveable { mutableStateOf(false) }
-    var showModels by rememberSaveable { mutableStateOf(false) }
     var openedFromOverview by rememberSaveable { mutableStateOf(false) }
 
     fun navigate(destination: String) {
         showOverview = destination == "Overview"
-        showModels = destination == "Local models"
         openedFromOverview = false
         when (destination) {
-            "Workspace", "Overview", "Local models" -> { showFiles = false; showTerminal = false }
-            "Servers", "Agents", "Projects", "Settings" -> {
+            "Workspace", "Overview" -> { showFiles = false; showTerminal = false }
+            "Servers", "Projects", "Settings" -> {
                 showFiles = false
                 showTerminal = false
                 navigationRequest = destination
             }
             "Files" -> { showTerminal = false; showFiles = true }
             "Interactive SSH terminal" -> if (state.terminalAvailable) {
-                agentId = null
                 showFiles = false
                 showTerminal = true
             }
@@ -164,21 +156,11 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel) {
 
     suspend fun cancelActiveCommand(): Boolean = vm.stopCommand(activeTabId)
 
-    BackHandler(enabled = (showFiles || showOverview || showModels) && !showTerminal) { navigate("Workspace") }
-    BackHandler(enabled = openedFromOverview && !showFiles && !showOverview && !showModels && !showTerminal && !state.setupOpen) { navigate("Overview") }
+    BackHandler(enabled = (showFiles || showOverview) && !showTerminal) { navigate("Workspace") }
+    BackHandler(enabled = openedFromOverview && !showFiles && !showOverview && !showTerminal && !state.setupOpen) { navigate("Overview") }
 
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).imePadding()) {
-        if (showTerminal && agentLaunch != null) {
-            key(activeTabId, agentLaunch.agent.id) {
-                PtyTerminalScreen(
-                    tabId = activeTabId,
-                    profile = agentLaunch.server,
-                    projectPath = agentLaunch.directory,
-                    agent = agentLaunch.agent,
-                    onNavigate = ::navigate,
-                )
-            }
-        } else if (showTerminal && agentId == null && state.terminalAvailable) {
+        if (showTerminal && state.terminalAvailable) {
             // Key the PTY to this exact tab. Project identity alone is not sufficient.
             key(activeTabId) {
                 PtyTerminalScreen(
@@ -193,8 +175,6 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel) {
                 onNavigate = ::navigate,
                 terminalEnabled = state.terminalAvailable,
             )
-        } else if (showModels) {
-            LocalModelsScreen(onNavigate = ::navigate, terminalEnabled = state.terminalAvailable)
         } else if (showOverview) {
             fun leaveFor(open: () -> Unit) {
                 open()
@@ -208,17 +188,18 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel) {
                 onGetApk = { id -> leaveFor { vm.getApkFor(id) } },
             )
         } else {
+            val checked by overview.state.collectAsState()
+            val ids = state.projects.map { it.id }
+            // A project that was just added is checked at once.
+            LaunchedEffect(ids, checked.refreshing) {
+                if (!checked.refreshing && !checked.projects.map { it.projectId }.containsAll(ids)) overview.refresh()
+            }
             PocketDevApp(
+                projectsWithoutApp = checked.projects.filter { !it.android }.map { it.projectId }.toSet(),
                 vm = vm,
                 onFiles = { navigate("Files") },
                 onTerminal = { navigate("Interactive SSH terminal") },
                 onOverview = { navigate("Overview") },
-                onLocalModels = { navigate("Local models") },
-                onStartAgent = { launch ->
-                    agentId = launch.agent.id
-                    agentDirectory = launch.directory
-                    showTerminal = true
-                },
                 navigationRequest = navigationRequest,
                 onNavigationHandled = { navigationRequest = null },
             )

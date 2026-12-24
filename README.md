@@ -18,7 +18,7 @@ The project deliberately stays a control surface rather than becoming a miniatur
 
 - Guided setup and connection status for SSH and Forgejo.
 - Direct SSH connection with pinned host keys and protected credentials.
-- Several SSH servers with separate credentials, and AI agents such as Claude Code or Codex that start on their server with one tap. See [Servers and agents](docs/servers-and-agents.md).
+- Several SSH servers with separate credentials. See [Servers](docs/servers.md).
 - Multiple saved projects, parallel workspace tabs and custom tab names.
 - GitHub and self-hosted Forgejo repository import, reuse of existing remote checkouts and automatic cloning when needed.
 - Remembered working directory, Git branch display and project-specific multi-line command favorites.
@@ -29,7 +29,6 @@ The project deliberately stays a control surface rather than becoming a miniatur
 - Persistent remote SSH agent for Git keys and optional loopback-only SSH forwarding for browser-based CLI authentication.
 - Optional **Open web page** button per project, for a dashboard or preview on the server. Enter a port such as `8790` or a full address in the project settings.
 - **Overview** of all projects: which ones are behind main, need a build or are not installed yet, with open pull requests and issues. See [Overview](docs/overview.md).
-- **Local models:** ask questions to AI models that run on the phone itself, without a server or internet. See [Local models](docs/local-models.md).
 - APK discovery, per-project artifact selection, SHA-256 verification and Android package installation.
 - Background execution protection and retry support for APK/file transfers.
 - Two-way multi-file transfer between phone and server through the Files page.

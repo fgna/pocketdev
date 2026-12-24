@@ -7,6 +7,8 @@
 3. **Build** runs the project's Build command.
 4. **Retrieve APK** downloads the APK that belongs to this build and verifies its SHA-256. Only then is the APK offered for installation.
 
+Below the stages, **Install** shows whether exactly this APK is already installed on the phone. PocketDev compares the SHA-256 of the installed app, also after you return from Android's installer.
+
 Tap **Output** next to a stage to see what it printed. **Stop** ends the running stage. The next Get APK continues with what is still valid. The single steps remain available under **More**, where **Download existing APK** fetches what is on the server without checking or building.
 
 ## When a stage is not repeated

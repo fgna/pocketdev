@@ -24,10 +24,6 @@ import de.fgna.pocketdev.project.GitProvider
 import de.fgna.pocketdev.ssh.SshFailureKind
 import de.fgna.pocketdev.ssh.SshProfile
 import de.fgna.pocketdev.ssh.AuthMode
-import de.fgna.pocketdev.agent.AgentCollection
-import de.fgna.pocketdev.agent.AgentProfile
-import de.fgna.pocketdev.agent.AgentRepository
-import de.fgna.pocketdev.agent.AgentType
 import de.fgna.pocketdev.data.ProjectConfigRepository
 import de.fgna.pocketdev.data.SshProfileRepository
 import de.fgna.pocketdev.project.ForgejoConfig
@@ -63,7 +59,14 @@ class WorkspaceFlowTest {
         Shadows.shadowOf(app).grantPermissions(Manifest.permission.NEARBY_WIFI_DEVICES, Manifest.permission.POST_NOTIFICATIONS)
     }
 
-    private fun waitFor(text: String) = compose.waitUntilAtLeastOneExists(hasText(text, substring = true), 15_000)
+    private fun waitFor(text: String) = try {
+        compose.waitUntilAtLeastOneExists(hasText(text, substring = true), 15_000)
+    } catch (timeout: ComposeTimeoutException) {
+        throw AssertionError("\"$text\" did not appear. Screen:\n${screen()}", timeout)
+    }
+
+    private fun screen() = compose.onAllNodes(hasText("", substring = true)).fetchSemanticsNodes()
+        .joinToString("\n") { it.config.getOrNull(SemanticsProperties.Text).orEmpty().joinToString() }
 
     /** View model coroutines need the main looper, which no screen drives in these tests. */
     private fun await(state: () -> Any = { "" }, condition: () -> Boolean) {
@@ -107,8 +110,7 @@ class WorkspaceFlowTest {
                 compose.waitUntil(15_000) { compose.onAllNodes(hasText("Enter ↵") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
             } catch (timeout: ComposeTimeoutException) {
                 // The screen and the server log say why the terminal ended.
-                val shown = compose.onAllNodes(hasText("", substring = true)).fetchSemanticsNodes()
-                    .joinToString("\n") { it.config.getOrNull(SemanticsProperties.Text).orEmpty().joinToString() }
+                val shown = screen()
                 val stored = SshProfileRepository(app).loadSecret("default")
                 val secret = "Stored key intact: ${stored == sshd.clientKey}, ${stored?.length} of ${sshd.clientKey.length} characters"
                 throw AssertionError("Terminal is not ready. $secret. Screen:\n$shown\nServer:\n${sshd.log()}", timeout)
@@ -180,9 +182,12 @@ class WorkspaceFlowTest {
         ProjectConfigRepository(app).upsert(ProjectConfig("tool", project.path, "(cd android && ./gradlew test)", "(cd android && ./gradlew assembleDebug)"))
         ActivityScenario.launch(InteractiveMainActivity::class.java).use {
             val test = hasText("Test") and hasClickAction()
+            // The check at the start finds no app, so the button disappears by itself and stays in the menu.
+            compose.waitUntilDoesNotExist(hasText("Get APK"), 15_000)
             compose.waitUntilAtLeastOneExists(hasText("More") and hasClickAction() and isEnabled(), 15_000)
             compose.onNode(hasText("More") and hasClickAction()).performScrollTo().performClick()
             compose.waitUntilAtLeastOneExists(test, 15_000)
+            compose.onNodeWithText("Get APK").assertExists()
             compose.onAllNodes(test).onLast().performClick()
             val remove = hasText("Not an Android app? Remove Get APK") and isEnabled()
             compose.waitUntilAtLeastOneExists(remove, 15_000)
@@ -195,10 +200,11 @@ class WorkspaceFlowTest {
 
     @Test fun workspaceButtonsDoWhatTheySay() = LocalSshd().use { sshd ->
         val project = File(sshd.home, "app").apply { mkdirs() }
+        File(project, "build.gradle").writeText("plugins { id 'com.android.application' }")
+        File(project, "local.properties").writeText("sdk.dir=${File(sshd.home, "sdk/platforms").apply { mkdirs() }.parent}")
         val gradle = File(project, "gradlew").apply { writeText("#!/bin/sh\necho gradle \"${'$'}@\"\n"); setExecutable(true, false) }
         SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
         SshProfileRepository(app).save(sshd.profile.copy(id = "two", name = "backup"), sshd.clientKey)
-        AgentRepository(app).save(AgentCollection(listOf(AgentProfile("helper", "Helper", "default", AgentType.CLAUDE_CODE, "echo agent in ${'$'}(pwd)"))))
         val repository = ProjectConfigRepository(app)
         repository.upsert(ProjectConfig("other", sshd.home.path, "", "", id = "other"))
         repository.upsert(ProjectConfig("app", project.path, "(cd android && ./gradlew test)", "(cd android && ./gradlew assembleDebug)", id = "app", githubRepository = "me/app"))
@@ -244,8 +250,17 @@ class WorkspaceFlowTest {
             assertEquals("./gradlew assembleDebug", clipboard.primaryClip!!.getItemAt(0).text)
             compose.onAllNodes(hasText("Copy") and hasClickAction()).onLast().performScrollTo().performClick()
             assertEquals("gradle assembleDebug", clipboard.primaryClip!!.getItemAt(0).text.trim())
+            compose.onNodeWithText("Favorites", substring = true).assertDoesNotExist()
+            compose.onNodeWithContentDescription("Save command to favorites").performScrollTo().performClick()
+            waitFor("Favorites (1)")
             press("Clear")
             compose.onNode(hasText("Run") and hasClickAction()).assertIsNotEnabled()
+            compose.onNodeWithContentDescription("Save command to favorites").assertDoesNotExist()
+            press("Favorites (1)")
+            press("./gradlew assembleDebug")
+            compose.onNodeWithContentDescription("Remove command from favorites").performScrollTo().performClick()
+            compose.waitUntilDoesNotExist(hasText("Favorites", substring = true), 15_000)
+            press("Clear")
             // A waiting command offers Stop only; recognized prompts open their dialog by themselves.
             compose.onNode(hasSetTextAction()).performScrollTo().performTextReplacement("read -r x")
             press("Run")
@@ -288,8 +303,6 @@ class WorkspaceFlowTest {
             waitFor("✓ other")
             compose.onNode(hasText("app · 127.0.0.1") and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
             waitFor(project.path)
-            menu("Open navigation menu", "Local models")
-            waitFor("Download a model in GGUF format with your browser, then tap Add model. Files of 0.5 to 2 GB suit most phones.")
             menu("Open navigation menu", "Overview")
             waitFor("Checked just now")
             waitFor("Sort: Date of main ↓")
@@ -304,19 +317,13 @@ class WorkspaceFlowTest {
             waitFor("2 projects")
             waitFor("backup · Not checked yet")
             click("Close")
-            waitFor("Start Helper")
             menu("Open navigation menu", "Interactive SSH terminal")
             waitFor("Select text")
             waitFor("Terminal · 127.0.0.1")
-            menu("Open navigation menu", "Agents")
+            menu("Open navigation menu", "Workspace")
             waitFor("End terminal session?")
             click("End session")
-            waitFor("Claude Code on")
-            click("Start")
-            waitFor("Start Helper?")
-            click("Start agent")
-            waitFor("Helper · 127.0.0.1")
-            waitFor("agent in ${project.path}")
+            waitFor("Pull main")
         }
         assertTrue(gradle.exists())
     }

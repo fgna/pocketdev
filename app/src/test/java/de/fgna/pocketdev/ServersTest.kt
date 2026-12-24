@@ -4,9 +4,6 @@ import android.Manifest
 import android.content.Context
 import android.os.Looper
 import androidx.lifecycle.SavedStateHandle
-import de.fgna.pocketdev.agent.AgentProfile
-import de.fgna.pocketdev.agent.AgentRepository
-import de.fgna.pocketdev.agent.AgentType
 import de.fgna.pocketdev.data.ProjectConfigRepository
 import de.fgna.pocketdev.data.SecureSecretStore
 import de.fgna.pocketdev.data.SshProfileRepository
@@ -174,53 +171,29 @@ class ServersTest {
         assertNotNull(vm.state.value.servers.first { it.id == "two" })
     }
 
-    @Test fun agentsStayOnTheirServer() = withTwoServers { first, second, vm ->
-        fun install(sshd: LocalSshd, name: String) = File(sshd.home, "bin").apply { mkdirs() }.resolve(name).apply {
-            writeText("#!/bin/sh\nif [ \"${'$'}1\" = --version ]; then echo 1.2.3; else echo \"agent $name on ${'$'}(cat ~/who) in ${'$'}(pwd)\"; read -r x; echo \"got ${'$'}x\"; fi\n")
-            setExecutable(true, false)
-        }
-        install(first, "claude"); install(first, "codex"); install(second, "claude")
-        fun add(name: String, type: AgentType, server: String, command: String) {
-            assertNull(vm.saveAgent(AgentProfile("", name, server, type, command)))
-        }
-        add("Claude A", AgentType.CLAUDE_CODE, "default", "~/bin/claude")
-        add("Codex A", AgentType.CODEX, "default", "LANG=C ~/bin/codex")
-        add("Claude B", AgentType.CLAUDE_CODE, "two", "~/bin/claude")
-        add("Missing", AgentType.CODEX, "two", "~/bin/codex")
-        assertNotNull(vm.saveAgent(AgentProfile("", "x", "gone", AgentType.CODEX, "codex")))
-        assertNotNull(vm.saveAgent(AgentProfile("", "x", "two", AgentType.CODEX, "codex\nrm")))
-        assertEquals("Claude A", vm.state.value.agents.on("default")?.name)
-        vm.selectAgent(vm.state.value.agents.agents[1].id)
-        assertEquals("Codex A", vm.state.value.agents.on("default")?.name)
-        assertEquals("Claude B", vm.state.value.agents.on("two")?.name)
-        assertEquals(vm.state.value.agents, AgentRepository(app).load())
-
-        vm.state.value.agents.agents.forEach { vm.testAgent(it.id) }
-        await("tests ${vm.state.value.agentChecks}") { vm.state.value.agentChecks.values.let { it.size == 4 && "Checking…" !in it } }
-        assertEquals(
-            listOf("✓ Found on first · 1.2.3", "✓ Found on first · 1.2.3", "✓ Found on second · 1.2.3", "! Not found on second. Install it there or enter its full path."),
-            vm.state.value.agents.agents.map { vm.state.value.agentChecks[it.id] },
-        )
-
-        // The folder of the open project counts only for agents on the same server.
-        val launches = vm.state.value.agents.agents.take(3).map { vm.state.value.agentLaunch(it.id)!! }
-        assertEquals(listOf("${first.home}/app", "${first.home}/app", "~"), launches.map { it.directory })
-        val expected = listOf("agent claude on default in ${first.home}/app", "agent codex on default in ${first.home}/app", "agent claude on two in ${second.home}")
-        val terminals = launches.map { launch -> PtyTerminalViewModel(app).apply { start(launch.server, launch.directory, launch.agent.command) } }
+    @Test fun terminalsStayOnTheirServer() = withTwoServers { first, second, vm ->
+        val terminals = listOf(SshProfileRepository(app).find("default")!! to first, SshProfileRepository(app).find("two")!! to second)
+            .map { (server, sshd) -> PtyTerminalViewModel(app).apply { start(server, sshd.home.path) } }
         fun text(terminal: PtyTerminalViewModel) = terminal.state.value.output.replace("\n", "")
-        terminals.forEachIndexed { index, terminal -> await("agent $index: ${terminal.state.value}") { text(terminal).contains(expected[index]) } }
-        terminals[1].sendLine("hello")
-        await("reply") { text(terminals[1]).contains("got hello") }
-        assertFalse(text(terminals[0]).contains("got") || text(terminals[2]).contains("got"))
+        terminals.forEachIndexed { index, terminal ->
+            await("terminal $index: ${terminal.state.value}") { text(terminal).isNotBlank() }
+            terminal.sendLine("echo on-${'$'}(cat ~/who)-in-${'$'}(pwd)")
+        }
+        await("answers") { text(terminals[0]).contains("on-default-in-${first.home}") && text(terminals[1]).contains("on-two-in-${second.home}") }
         terminals.forEach { it.close() }
-
         assertTrue(vm.removeServer("two")!!.contains("app-two"))
-        // Without a trusted server there is nothing to start, and no other server steps in.
-        SshProfileRepository(app).save(second.profile.copy(id = "two", hostKeySha256 = ""), null)
-        assertNull(PocketDevViewModel(app, SavedStateHandle()).state.value.let { it.agentLaunch(it.agents.agents[2].id) })
-        vm.removeAgent(vm.state.value.agents.agents[1].id)
-        assertEquals("Claude A", vm.state.value.agents.on("default")?.name)
-        assertEquals(3, AgentRepository(app).load().agents.size)
+    }
+
+    @Test fun leftoversOfRemovedFeaturesDisappear() {
+        app.getSharedPreferences("pocketdev-agents", android.content.Context.MODE_PRIVATE).edit().putString("agents.v1", "{}").commit()
+        val resolver = app.contentResolver
+        val read = android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+        val model = android.net.Uri.parse("content://files/document/model.gguf")
+        val folder = android.net.Uri.parse("content://files/tree/transfer")
+        for (uri in listOf(model, folder)) resolver.takePersistableUriPermission(uri, read)
+        PocketDevViewModel(app, SavedStateHandle())
+        assertTrue(app.getSharedPreferences("pocketdev-agents", android.content.Context.MODE_PRIVATE).all.isEmpty())
+        assertEquals(listOf(folder), resolver.persistedUriPermissions.map { it.uri })
     }
 
     @Test fun filesShowOneServerAtATime() = withTwoServers { first, second, _ ->

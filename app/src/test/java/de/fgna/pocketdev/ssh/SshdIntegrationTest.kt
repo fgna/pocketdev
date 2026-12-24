@@ -2,6 +2,7 @@ package de.fgna.pocketdev.ssh
 
 import de.fgna.pocketdev.project.ProjectCommandBuilder
 import java.io.File
+import java.security.Security
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
@@ -13,6 +14,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.bouncycastle.jce.provider.BouncyCastleProvider
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -58,6 +60,12 @@ class SshdIntegrationTest {
     }
 
     @Test fun everyOfferedAlgorithmConnects() {
+        // A plain JVM has no ChaCha20 that SSHJ can use. Otherwise it is only there if a Robolectric test ran before.
+        val added = Security.addProvider(BouncyCastleProvider()) != -1
+        try { connectWithEveryAlgorithm() } finally { if (added) Security.removeProvider(BouncyCastleProvider.PROVIDER_NAME) }
+    }
+
+    private fun connectWithEveryAlgorithm() {
         for (options in listOf(
             "Ciphers aes256-ctr\nMACs hmac-sha2-256-etm@openssh.com", "Ciphers aes128-ctr\nMACs hmac-sha2-512-etm@openssh.com",
             "Ciphers aes192-ctr\nMACs hmac-sha2-256", "Ciphers aes256-ctr\nMACs hmac-sha2-512",
