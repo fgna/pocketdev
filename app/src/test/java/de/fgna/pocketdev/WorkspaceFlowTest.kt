@@ -2,6 +2,9 @@ package de.fgna.pocketdev
 
 import android.Manifest
 import android.content.Context
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.lifecycle.SavedStateHandle
@@ -90,9 +93,17 @@ class WorkspaceFlowTest {
             waitFor("SERVER ONLY")
             assertTrue(compose.onAllNodesWithText("Forgejo", substring = true).fetchSemanticsNodes().isEmpty())
             assertTrue(compose.onAllNodesWithText("SSH · Connected", substring = true).fetchSemanticsNodes().isEmpty())
+            waitFor("Open SSH terminal")
             compose.onNodeWithText("Open SSH terminal").performScrollTo().performClick()
             waitFor("Select text")
-            compose.waitUntil(15_000) { compose.onAllNodes(hasText("Enter ↵") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+            try {
+                compose.waitUntil(15_000) { compose.onAllNodes(hasText("Enter ↵") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+            } catch (timeout: ComposeTimeoutException) {
+                // The screen and the server log say why the terminal ended.
+                val shown = compose.onAllNodes(hasText("", substring = true)).fetchSemanticsNodes()
+                    .joinToString("\n") { it.config.getOrNull(SemanticsProperties.Text).orEmpty().joinToString() }
+                throw AssertionError("Terminal is not ready. Screen:\n$shown\nServer:\n${sshd.log()}", timeout)
+            }
         }
         // The wizard is offered once, not on every start.
         assertFalse(PocketDevViewModel(app, SavedStateHandle()).state.value.setupOpen)
