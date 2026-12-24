@@ -27,6 +27,7 @@ import de.fgna.pocketdev.project.ActionDefinition
 import de.fgna.pocketdev.project.ActionProfile
 import de.fgna.pocketdev.project.ActionProfileResolver
 import de.fgna.pocketdev.project.ApkArtifactPath
+import de.fgna.pocketdev.project.ProjectWebPage
 import de.fgna.pocketdev.project.ActionProfileTemplates
 import java.util.UUID
 
@@ -56,6 +57,7 @@ internal fun ProjectDialog(
         require(state.actions.map { it.id }.distinct().size == state.actions.size)
     }.isSuccess
     val apkPathValid = runCatching { ApkArtifactPath.validateOptional(state.apkPath.trim()) }.isSuccess
+    val webPageValid = runCatching { ProjectWebPage.validateOptional(state.webPage) }.isSuccess
     val validationError = state.validationError(profiles)
     val repositoryValid = state.githubRepository.isBlank() || RepositoryEndpoint.validName(state.githubRepository.trim())
 
@@ -79,6 +81,13 @@ internal fun ProjectDialog(
                     label = { Text("${state.provider} repository (optional)") },
                     supportingText = { Text("owner/name; leave empty for an existing directory") },
                     isError = !repositoryValid, singleLine = true,
+                )
+                OutlinedTextField(
+                    value = state.webPage,
+                    onValueChange = { value -> onChange { it.copy(webPage = value) } },
+                    label = { Text("Web page (optional)") },
+                    supportingText = { Text("A port on this server, e.g. 8790, or a full address. Adds an Open web page button.") },
+                    isError = !webPageValid, singleLine = true,
                 )
                 if (selectedProfile?.supportsApk == true) {
                     OutlinedTextField(

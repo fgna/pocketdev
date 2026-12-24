@@ -34,7 +34,7 @@ class Issue155ProjectEditorTest {
         id = "existing-project", name = "Scenes", remotePath = "/srv/scenes",
         testCommand = "./gradlew customTest", buildCommand = "./gradlew assembleRelease",
         githubRepository = "fgna/lightscenes", commandFavorites = listOf("pwd"),
-        apkPath = "app/build/outputs/apk/debug/app-debug.apk",
+        apkPath = "app/build/outputs/apk/debug/app-debug.apk", webPage = "8790",
     )
     private val other = project.copy(
         id = "other-project", name = "Other", remotePath = "/srv/other",
@@ -86,6 +86,7 @@ class Issue155ProjectEditorTest {
         assertEquals("./gradlew issue155Test\nprintf 'done'", updated.testCommand)
         assertEquals(project.buildCommand, updated.buildCommand)
         assertEquals(project.apkPath, updated.apkPath)
+        assertEquals(project.webPage, updated.webPage)
         assertEquals(project.commandFavorites, updated.commandFavorites)
         assertEquals(project.remotePath, updated.remotePath)
         assertEquals(saved.projects, ProjectConfigRepository(application).load().projects)

@@ -11,7 +11,7 @@ internal object ProjectConfigCodec {
             project.buildCommand, project.githubRepository, project.actionProfileId,
             ActionDefinitionCodec.encode(project.customActions), project.actionOrder.joinToString(","),
             project.commandFavorites.joinToString(",", transform = ::encodeField),
-            project.apkPath, project.provider.name,
+            project.apkPath, project.provider.name, project.webPage,
         ).joinToString("|", transform = ::encodeField)
     }
 
@@ -20,7 +20,7 @@ internal object ProjectConfigCodec {
 
     private fun decodeProject(row: String): ProjectConfig? = runCatching {
         val fields = row.split('|').map(::decodeField)
-        require(fields.size in listOf(6, 8, 9, 10, 11, 12) && fields[0].isNotBlank())
+        require(fields.size in listOf(6, 8, 9, 10, 11, 12, 13) && fields[0].isNotBlank())
         ProjectConfig(
             id = fields[0], name = fields[1], remotePath = fields[2],
             testCommand = fields[3], buildCommand = fields[4], githubRepository = fields[5],
@@ -32,6 +32,7 @@ internal object ProjectConfigCodec {
             } else emptyList(),
             provider = fields.getOrNull(11)?.let(GitProvider::valueOf) ?: GitProvider.GitHub,
             apkPath = if (fields.size >= 11) fields[10] else "",
+            webPage = fields.getOrNull(12).orEmpty(),
         ).also { require(it.actionOrder.distinct().size == it.actionOrder.size) }
     }.getOrNull()
 }

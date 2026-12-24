@@ -13,6 +13,7 @@ data class ProjectConfig(
     val commandFavorites: List<String> = emptyList(),
     val apkPath: String = "",
     val provider: GitProvider = GitProvider.GitHub,
+    val webPage: String = "",
 ) {
     fun withCommandFavorite(command: String, saved: Boolean): ProjectConfig {
         if (command.isBlank()) return this
@@ -78,6 +79,7 @@ object ProjectCommandBuilder {
             "Git repository must use owner/name format"
         }
         ApkArtifactPath.validateOptional(project.apkPath)
+        ProjectWebPage.validateOptional(project.webPage)
         configuredActions(project, profiles)
     }
 
