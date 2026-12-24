@@ -12,11 +12,14 @@ import androidx.lifecycle.viewModelScope
 import de.fgna.pocketdev.artifact.ArtifactDownloadState
 import de.fgna.pocketdev.artifact.SshArtifactRetriever
 import de.fgna.pocketdev.data.ApkEvidenceStore
+import de.fgna.pocketdev.data.AcceptanceStore
+import de.fgna.pocketdev.data.CheckRunStore
 import de.fgna.pocketdev.workflow.ApkEvidence
 import de.fgna.pocketdev.workflow.ApkWorkflow
 import de.fgna.pocketdev.workflow.ApkWorkflowHost
 import de.fgna.pocketdev.workflow.ApkWorkflowRunner
 import de.fgna.pocketdev.workflow.RemoteResult
+import de.fgna.pocketdev.workflow.RemoteSteps
 import de.fgna.pocketdev.workflow.WorkflowAction
 import de.fgna.pocketdev.data.ProjectConfigRepository
 import de.fgna.pocketdev.data.RemovedFeatures
@@ -43,7 +46,6 @@ import de.fgna.pocketdev.overview.InstalledPackage
 import de.fgna.pocketdev.ssh.AuthMode
 import de.fgna.pocketdev.ssh.DEFAULT_SERVER_ID
 import de.fgna.pocketdev.ssh.CommandEvent
-import de.fgna.pocketdev.ssh.DetachedCommand
 import de.fgna.pocketdev.ssh.CommandInputHandle
 import de.fgna.pocketdev.ssh.commandOutputUpdates
 import de.fgna.pocketdev.ssh.compactOutput
@@ -223,7 +225,6 @@ private fun CommandUiState.started() = copy(
 )
 
 private const val STOP_TIMEOUT_MS = 10_000L
-private val PROBE_RETRY_DELAYS_MS = listOf(2_000L, 5_000L, 10_000L)
 
 class PocketDevViewModel(
     application: Application,
@@ -818,6 +819,8 @@ class PocketDevViewModel(
         }
         projectTabs.forEach { clearPersistedSession(it.id) }
         apkEvidence.delete(projectId)
+        CheckRunStore(getApplication()).delete(projectId)
+        AcceptanceStore(getApplication()).delete(projectId)
         persistTabs(tabs)
         checkCurrentServer()
     }
@@ -1022,55 +1025,17 @@ class PocketDevViewModel(
     private fun workflowHost(target: ApkTarget) = object : ApkWorkflowHost {
         private val tabId = target.tabId
 
-        private var reached = false
+        private val steps = RemoteSteps(executor, target.profile, target.secret, tabId) { it.trackConnection(target.profile) }
 
-        /** The checks can be repeated without harm, so a short interruption does not end the workflow. */
-        override suspend fun probe(script: String): RemoteResult {
-            val stop = SshjCommandExecutor.holdDetached(tabId)
-            try {
-                for (delayMs in PROBE_RETRY_DELAYS_MS) {
-                    val result = probeOnce(script)
-                    if (result.exitCode != null) reached = true
-                    if (result.exitCode != null || !reached) return result
-                    withTimeoutOrNull(delayMs) { stop.await() }
-                    if (stop.isCompleted) return RemoteResult(130, "", "")
-                }
-                return probeOnce(script)
-            } finally {
-                SshjCommandExecutor.releaseDetached(tabId, stop)
-            }
-        }
-
-        private suspend fun probeOnce(script: String): RemoteResult {
-            val output = StringBuilder()
-            val errors = StringBuilder()
-            var exitCode: Int? = null
-            executor.execute(target.profile, target.secret, GitSshAgent.wrap(script), commandId = tabId, interactiveSudo = false)
-                .trackConnection(target.profile).collect { event ->
-                    when (event) {
-                        is CommandEvent.Output -> (if (event.stream == OutputStreamKind.STDOUT) output else errors).append(event.text)
-                        is CommandEvent.Completed -> exitCode = event.exitCode
-                        is CommandEvent.ConnectionFailed -> errors.clear().append(event.message)
-                        else -> Unit
-                    }
-                }
-            return RemoteResult(exitCode, output.toString(), errors.toString())
-        }
+        override suspend fun probe(script: String) = steps.probe(script)
 
         override suspend fun execute(command: String, preparation: String): RemoteResult {
             updateSession(tabId) { it.copy(command = it.command.copy(command = command).started()) }
             val script = ProjectCommandBuilder.trackedInDirectory(target.project.remotePath, "$preparation\n$command", tabId)
-            var last = _state.value.sessions[tabId]?.command ?: CommandUiState()
-            // Tests and builds are long, so they survive a lost connection.
-            DetachedCommand(tabId) { remoteScript, id ->
-                executor.execute(target.profile.copy(loginShell = false), target.secret, remoteScript, commandId = id, interactiveSudo = id != null)
-                    .trackConnection(target.profile)
-            }.execute(GitSshAgent.wrap(script), target.profile.loginShell).commandOutputUpdates(last, tabId).collect { update ->
-                    last = update.command
-                    // The workflow goes on after this command, and Stop has to reach whatever runs then.
-                    updateSession(tabId) { it.copy(command = last.copy(running = true)) }
-                }
-            return RemoteResult(last.exitCode.takeIf { last.connectionError == null }, last.combinedOutput, last.connectionError.orEmpty())
+            return steps.execute(script, _state.value.sessions[tabId]?.command ?: CommandUiState()) { update ->
+                // The workflow goes on after this command, and Stop has to reach whatever runs then.
+                updateSession(tabId) { it.copy(command = update.command.copy(running = true)) }
+            }
         }
 
         override suspend fun retrieve(path: String, sha256: String) =

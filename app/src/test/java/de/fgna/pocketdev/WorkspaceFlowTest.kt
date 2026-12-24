@@ -54,8 +54,7 @@ class WorkspaceFlowTest {
 
     @Before fun prepare() {
         FakeAndroidKeyStore.install()
-        // Android keeps this factory for the whole process, here with the application and data of an earlier test.
-        androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory::class.java.getDeclaredField("_instance").apply { isAccessible = true }.set(null, null)
+        forgetEarlierApplication()
         Shadows.shadowOf(app).grantPermissions(Manifest.permission.NEARBY_WIFI_DEVICES, Manifest.permission.POST_NOTIFICATIONS)
     }
 

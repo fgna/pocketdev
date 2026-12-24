@@ -29,6 +29,8 @@ The project deliberately stays a control surface rather than becoming a miniatur
 - Persistent remote SSH agent for Git keys and optional loopback-only SSH forwarding for browser-based CLI authentication.
 - Optional **Open web page** button per project, for a dashboard or preview on the server. Enter a port such as `8790` or a full address in the project settings.
 - **Overview** of all projects: which ones are behind main, need a build or are not installed yet, with open pull requests and issues. See [Overview](docs/overview.md).
+- **Checks before merge** for branches and pull requests: rules from the repository decide what is required, and a fresh copy on the server is checked, for example with unit tests, Playwright or an Android build. A pull request can be merged only with proof for exactly its commits. See [Checks before merge](docs/checks-before-merge.md).
+- **Owner checks**: goes through the open checks of your acceptance issues one by one and saves the results there after your review. See [Owner checks](docs/owner-checks.md).
 - APK discovery, per-project artifact selection, SHA-256 verification and Android package installation.
 - Background execution protection and retry support for APK/file transfers.
 - Two-way multi-file transfer between phone and server through the Files page.
