@@ -69,6 +69,7 @@ import de.fgna.pocketdev.diagnostics.DiagnosticDraftBuilder
 import de.fgna.pocketdev.diagnostics.DiagnosticIssueDraft
 import de.fgna.pocketdev.project.ActionProfileTemplates
 import de.fgna.pocketdev.project.ActionDefinition
+import de.fgna.pocketdev.project.GradleWrapper
 import de.fgna.pocketdev.project.ProjectCommandBuilder
 import de.fgna.pocketdev.project.ProjectConfig
 import de.fgna.pocketdev.project.WorkspaceTabSelection
@@ -93,6 +94,7 @@ fun PocketDevApp(
     onOverview: (() -> Unit)? = null,
     onLocalModels: (() -> Unit)? = null,
     onStartAgent: (AgentLaunch) -> Unit = {},
+    projectsWithoutApp: Set<String> = emptySet(),
     navigationRequest: String? = null,
     onNavigationHandled: () -> Unit = {},
 ) {
@@ -179,6 +181,7 @@ fun PocketDevApp(
                 onRenameTab = vm::renameTab,
                 onProjectAction = runProjectAction,
                 onGetApk = { withLanPermission { vm.getApk() } },
+                projectsWithoutApp = projectsWithoutApp,
                 onUseWithoutAndroid = vm::useWithoutAndroid,
                 onDownloadArtifact = { withLanPermission { vm.downloadLatestApk() } },
                 onOpenArtifact = { path -> scope.launch { openApk(context, path) } },
@@ -429,6 +432,7 @@ private fun PocketDevHome(
     onRenameTab: (String, String) -> Unit,
     onProjectAction: (String) -> Unit,
     onGetApk: () -> Unit,
+    projectsWithoutApp: Set<String>,
     onUseWithoutAndroid: () -> Unit,
     onDownloadArtifact: () -> Unit,
     onOpenArtifact: (String) -> Unit,
@@ -700,11 +704,16 @@ private fun PocketDevHome(
                             // Get APK tests and builds by itself, so the single steps move into the menu.
                             val (steps, direct) = actions.partition { android && it.id in setOf("test", "build") }
                             var confirmGetApk by remember(project.id) { mutableStateOf(false) }
+                            // Imported projects may have the Android buttons without being an app. An own Build command counts at once.
+                            val noAppFound = project.id in projectsWithoutApp &&
+                                steps.none { it.id == "build" && !GradleWrapper.isDefaultAction("build", it.command.trim()) }
+                            val startGetApk = { if (steps.any { it.requiresConfirmation }) confirmGetApk = true else onGetApk() }
+                            val canGetApk = profile.hostKeySha256.isNotBlank() && state.hasStoredSecret
                             if (android) {
-                                Button(
+                                if (!noAppFound) Button(
                                     modifier = Modifier.fillMaxWidth(),
-                                    onClick = { if (steps.any { it.requiresConfirmation }) confirmGetApk = true else onGetApk() },
-                                    enabled = profile.hostKeySha256.isNotBlank() && state.hasStoredSecret && !busy,
+                                    onClick = startGetApk,
+                                    enabled = canGetApk && !busy,
                                 ) { Text("Get APK") }
                                 state.workflow?.let { ApkWorkflowView(it) }
                                 if (state.gradleMissing && project.actionProfileId == ActionProfileTemplates.android.id) {
@@ -748,7 +757,8 @@ private fun PocketDevHome(
                                         modifier = Modifier.weight(1f),
                                         steps = steps,
                                         enabled = !busy,
-                                        canDownload = profile.hostKeySha256.isNotBlank() && state.hasStoredSecret,
+                                        canDownload = canGetApk,
+                                        onGetApk = startGetApk.takeIf { noAppFound },
                                         onStep = { action -> if (action.requiresConfirmation) pendingAction = action else onProjectAction(action.id) },
                                         onDownload = onDownloadArtifact,
                                     )
@@ -811,7 +821,6 @@ private fun PocketDevHome(
                         FlowRow(modifier = Modifier.fillMaxWidth(), itemVerticalAlignment = Alignment.CenterVertically) {
                             CommandFavorites(
                                 project = project,
-                                command = execution.command,
                                 canLoad = !busy,
                                 onFavoriteChange = onCommandFavoriteChange,
                                 onLoad = onLoadCommandFavorite,
@@ -830,6 +839,9 @@ private fun PocketDevHome(
                         onValueChange = onCommandChange,
                         modifier = Modifier.fillMaxWidth(),
                         placeholder = { Text("Command") },
+                        trailingIcon = project?.takeIf { execution.command.isNotBlank() }?.let {
+                            { FavoriteStar(it, execution.command, onCommandFavoriteChange) }
+                        },
                         // Grows with the text instead of reserving empty space.
                         minLines = 2,
                         maxLines = 6,
@@ -981,6 +993,8 @@ private fun StepsMenu(
     steps: List<ActionDefinition>,
     enabled: Boolean,
     canDownload: Boolean,
+    /** Set if no app was found and Get APK has no button of its own. */
+    onGetApk: (() -> Unit)?,
     onStep: (ActionDefinition) -> Unit,
     onDownload: () -> Unit,
 ) {
@@ -990,6 +1004,9 @@ private fun StepsMenu(
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             steps.forEach { action ->
                 DropdownMenuItem(text = { Text(action.label) }, onClick = { open = false; onStep(action) })
+            }
+            onGetApk?.let { getApk ->
+                DropdownMenuItem(text = { Text("Get APK") }, enabled = canDownload, onClick = { open = false; getApk() })
             }
             DropdownMenuItem(text = { Text("Download existing APK") }, enabled = canDownload, onClick = { open = false; onDownload() })
         }

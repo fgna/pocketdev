@@ -82,7 +82,7 @@ class InteractiveMainActivity : ComponentActivity() {
         setContent {
             val vm: PocketDevViewModel = viewModel()
             PocketDevTheme {
-                PocketDevInteractiveApp(vm)
+                PocketDevInteractiveApp(vm, overview)
             }
         }
     }
@@ -101,7 +101,7 @@ class InteractiveMainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun PocketDevInteractiveApp(vm: PocketDevViewModel) {
+private fun PocketDevInteractiveApp(vm: PocketDevViewModel, overview: OverviewViewModel) {
     val state by vm.state.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -208,7 +208,14 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel) {
                 onGetApk = { id -> leaveFor { vm.getApkFor(id) } },
             )
         } else {
+            val checked by overview.state.collectAsState()
+            val ids = state.projects.map { it.id }
+            // A project that was just added is checked at once.
+            LaunchedEffect(ids, checked.refreshing) {
+                if (!checked.refreshing && !checked.projects.map { it.projectId }.containsAll(ids)) overview.refresh()
+            }
             PocketDevApp(
+                projectsWithoutApp = checked.projects.filter { !it.android }.map { it.projectId }.toSet(),
                 vm = vm,
                 onFiles = { navigate("Files") },
                 onTerminal = { navigate("Interactive SSH terminal") },

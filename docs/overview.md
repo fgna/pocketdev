@@ -14,7 +14,7 @@ Tap a project to open its tab, and use Back to return. **Get APK** opens the pro
 
 A check downloads new commits of main without changing `origin/main`. It never pulls, switches branches or changes files.
 
-Projects without an Android app show this under **APK** and have only the Sync stage. **Get APK** appears once a check has found an Android app: its Gradle files use the Android plugin, an APK exists, or the project has its own Build command. An app that was never built shows **No APK built yet**.
+Projects without an Android app show this under **APK** and have only the Sync stage. **Get APK** appears once a check has found an Android app: its Gradle files use the Android plugin, an APK exists, or the project has its own Build command. An app that was never built shows **No APK built yet**. The project itself also hides its **Get APK** button then; it stays available under **More**.
 
 ## When the state is unknown
 

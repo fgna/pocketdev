@@ -63,7 +63,14 @@ class WorkspaceFlowTest {
         Shadows.shadowOf(app).grantPermissions(Manifest.permission.NEARBY_WIFI_DEVICES, Manifest.permission.POST_NOTIFICATIONS)
     }
 
-    private fun waitFor(text: String) = compose.waitUntilAtLeastOneExists(hasText(text, substring = true), 15_000)
+    private fun waitFor(text: String) = try {
+        compose.waitUntilAtLeastOneExists(hasText(text, substring = true), 15_000)
+    } catch (timeout: ComposeTimeoutException) {
+        throw AssertionError("\"$text\" did not appear. Screen:\n${screen()}", timeout)
+    }
+
+    private fun screen() = compose.onAllNodes(hasText("", substring = true)).fetchSemanticsNodes()
+        .joinToString("\n") { it.config.getOrNull(SemanticsProperties.Text).orEmpty().joinToString() }
 
     /** View model coroutines need the main looper, which no screen drives in these tests. */
     private fun await(state: () -> Any = { "" }, condition: () -> Boolean) {
@@ -107,8 +114,7 @@ class WorkspaceFlowTest {
                 compose.waitUntil(15_000) { compose.onAllNodes(hasText("Enter ↵") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
             } catch (timeout: ComposeTimeoutException) {
                 // The screen and the server log say why the terminal ended.
-                val shown = compose.onAllNodes(hasText("", substring = true)).fetchSemanticsNodes()
-                    .joinToString("\n") { it.config.getOrNull(SemanticsProperties.Text).orEmpty().joinToString() }
+                val shown = screen()
                 val stored = SshProfileRepository(app).loadSecret("default")
                 val secret = "Stored key intact: ${stored == sshd.clientKey}, ${stored?.length} of ${sshd.clientKey.length} characters"
                 throw AssertionError("Terminal is not ready. $secret. Screen:\n$shown\nServer:\n${sshd.log()}", timeout)
@@ -180,9 +186,12 @@ class WorkspaceFlowTest {
         ProjectConfigRepository(app).upsert(ProjectConfig("tool", project.path, "(cd android && ./gradlew test)", "(cd android && ./gradlew assembleDebug)"))
         ActivityScenario.launch(InteractiveMainActivity::class.java).use {
             val test = hasText("Test") and hasClickAction()
+            // The check at the start finds no app, so the button disappears by itself and stays in the menu.
+            compose.waitUntilDoesNotExist(hasText("Get APK"), 15_000)
             compose.waitUntilAtLeastOneExists(hasText("More") and hasClickAction() and isEnabled(), 15_000)
             compose.onNode(hasText("More") and hasClickAction()).performScrollTo().performClick()
             compose.waitUntilAtLeastOneExists(test, 15_000)
+            compose.onNodeWithText("Get APK").assertExists()
             compose.onAllNodes(test).onLast().performClick()
             val remove = hasText("Not an Android app? Remove Get APK") and isEnabled()
             compose.waitUntilAtLeastOneExists(remove, 15_000)
@@ -195,6 +204,8 @@ class WorkspaceFlowTest {
 
     @Test fun workspaceButtonsDoWhatTheySay() = LocalSshd().use { sshd ->
         val project = File(sshd.home, "app").apply { mkdirs() }
+        File(project, "build.gradle").writeText("plugins { id 'com.android.application' }")
+        File(project, "local.properties").writeText("sdk.dir=${File(sshd.home, "sdk/platforms").apply { mkdirs() }.parent}")
         val gradle = File(project, "gradlew").apply { writeText("#!/bin/sh\necho gradle \"${'$'}@\"\n"); setExecutable(true, false) }
         SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
         SshProfileRepository(app).save(sshd.profile.copy(id = "two", name = "backup"), sshd.clientKey)
@@ -244,8 +255,17 @@ class WorkspaceFlowTest {
             assertEquals("./gradlew assembleDebug", clipboard.primaryClip!!.getItemAt(0).text)
             compose.onAllNodes(hasText("Copy") and hasClickAction()).onLast().performScrollTo().performClick()
             assertEquals("gradle assembleDebug", clipboard.primaryClip!!.getItemAt(0).text.trim())
+            compose.onNodeWithText("Favorites", substring = true).assertDoesNotExist()
+            compose.onNodeWithContentDescription("Save command to favorites").performScrollTo().performClick()
+            waitFor("Favorites (1)")
             press("Clear")
             compose.onNode(hasText("Run") and hasClickAction()).assertIsNotEnabled()
+            compose.onNodeWithContentDescription("Save command to favorites").assertDoesNotExist()
+            press("Favorites (1)")
+            press("./gradlew assembleDebug")
+            compose.onNodeWithContentDescription("Remove command from favorites").performScrollTo().performClick()
+            compose.waitUntilDoesNotExist(hasText("Favorites", substring = true), 15_000)
+            press("Clear")
             // A waiting command offers Stop only; recognized prompts open their dialog by themselves.
             compose.onNode(hasSetTextAction()).performScrollTo().performTextReplacement("read -r x")
             press("Run")

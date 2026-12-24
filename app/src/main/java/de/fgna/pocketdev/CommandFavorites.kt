@@ -22,35 +22,37 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import de.fgna.pocketdev.project.ProjectConfig
 
-/** Emits the star and the favorites button into the row of its caller. */
+/** Saves the command in the field next to it. */
 @Composable
-internal fun CommandFavorites(
-    project: ProjectConfig,
-    command: String,
-    canLoad: Boolean,
-    onFavoriteChange: (String, String, Boolean) -> Unit,
-    onLoad: (String, String) -> Unit,
-) {
-    var open by remember(project.id) { mutableStateOf(false) }
+internal fun FavoriteStar(project: ProjectConfig, command: String, onFavoriteChange: (String, String, Boolean) -> Unit) {
     val saved = command in project.commandFavorites
-    IconToggleButton(
-        checked = saved,
-        onCheckedChange = { onFavoriteChange(project.id, command, it) },
-        enabled = command.isNotBlank(),
-    ) {
+    IconToggleButton(checked = saved, onCheckedChange = { onFavoriteChange(project.id, command, it) }) {
         Icon(
             painter = painterResource(if (saved) R.drawable.ic_star else R.drawable.ic_star_border),
             contentDescription = if (saved) "Remove command from favorites" else "Save command to favorites",
         )
     }
-    TextButton(onClick = { open = true }) { Text("Favorites (${project.commandFavorites.size})") }
+}
+
+/** Shows nothing while the project has no favorites. */
+@Composable
+internal fun CommandFavorites(
+    project: ProjectConfig,
+    canLoad: Boolean,
+    onFavoriteChange: (String, String, Boolean) -> Unit,
+    onLoad: (String, String) -> Unit,
+) {
+    var open by remember(project.id) { mutableStateOf(false) }
+    if (project.commandFavorites.isNotEmpty()) {
+        TextButton(onClick = { open = true }) { Text("Favorites (${project.commandFavorites.size})") }
+    }
     if (open) {
         AlertDialog(
             onDismissRequest = { open = false },
             title = { Text("Project favorites") },
             text = {
                 if (project.commandFavorites.isEmpty()) {
-                    Text("Tap the star beside a command to save it for this project.")
+                    Text("Tap the star in the command field to save it for this project.")
                 } else {
                     LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
                         items(project.commandFavorites, key = { it }) { favorite ->
