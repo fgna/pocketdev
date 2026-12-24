@@ -14,7 +14,7 @@ Tap **Output** next to a stage to see what it printed. **Stop** ends the running
 Tests show *Already passed* and Build shows *Cached* only if the same command succeeded before with the same inputs. PocketDev compares:
 
 - commit, branch, local edits and untracked files,
-- ignored files such as `local.properties`, except build outputs,
+- ignored files such as `local.properties`, except build outputs and folders named `.cache`,
 - environment variables, Java version, installed Android SDK packages and the user's Gradle settings,
 - for Build also the SHA-256 of the APK on the server.
 

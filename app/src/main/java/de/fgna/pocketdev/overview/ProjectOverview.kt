@@ -42,7 +42,7 @@ data class ProjectSteps(val sync: Step, val build: Step, val install: Step) {
     companion object {
         /** Compares the checkout, its APK and the installed app with upstream main. What cannot be proven stays unknown. */
         fun of(probe: ProjectProbe, android: Boolean, apkPath: String, evidence: ApkEvidence, installed: InstalledApp): ProjectSteps {
-            val none = Step(StepState.NOT_APPLICABLE, "Not an Android project")
+            val none = Step(StepState.NOT_APPLICABLE, "No Android app found")
             val sync = sync(probe)
             if (!android) return ProjectSteps(sync, none, none)
             if (probe.state != ProjectProbe.State.OK) {
@@ -73,7 +73,7 @@ data class ProjectSteps(val sync: Step, val build: Step, val install: Step) {
         }
 
         private fun build(probe: ProjectProbe, apkPath: String, evidence: ApkEvidence): Step {
-            if (probe.apks.isEmpty()) return Step(StepState.PENDING, "No APK on the server")
+            if (probe.apks.isEmpty()) return Step(StepState.PENDING, "No APK built yet")
             val path = runCatching { ApkArtifactPath.select(apkPath, probe.apks.keys.toList()) }.getOrNull()
                 ?: return Step(StepState.UNKNOWN, "Several APKs, none is selected")
             val sha256 = probe.apks[path] ?: return Step(StepState.PENDING, "The configured APK does not exist")
@@ -119,6 +119,8 @@ data class ProjectOverview(
     val checkedAtMs: Long? = null,
     /** Why the latest check failed. The values above are then older. */
     val error: String? = null,
+    /** The first check since the app started is not finished yet. */
+    val checking: Boolean = false,
 ) {
     /** Older values are shown, but never counted as the current state. */
     val status: OverviewStatus get() = if (error != null || steps == null) OverviewStatus.UNKNOWN else steps.status

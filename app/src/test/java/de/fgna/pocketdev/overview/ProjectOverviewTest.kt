@@ -55,19 +55,56 @@ class ProjectOverviewTest {
         assertEquals(git("git log -1 --format=%ct").toLong() * 1000, probe().upstreamAtMs)
         publish("a"); publish("b")
         git("echo edit >> file; echo new > untracked")
-        fun local() = git("git rev-parse HEAD; git branch --show-current; git status --porcelain; cat file; sha256sum .git/index")
+        fun local() = git("git rev-parse HEAD; git branch --show-current; git status --porcelain; cat file; sha256sum .git/index; git for-each-ref; ls .git")
         val before = local()
         assertEquals(OverviewStatus.SYNC to "2 commits of origin/main missing · local edits", sync(probe()))
         assertEquals(before, local())
         git("rm untracked; git commit -q -am own")
         assertEquals(OverviewStatus.BLOCKED to "Diverged from origin/main: 2 commits missing, 1 own", sync(probe()))
-        git("git merge -q -m merge origin/main; git checkout -q -b feature")
+        git("git fetch -q; git merge -q -m merge origin/main; git checkout -q -b feature")
         assertEquals(OverviewStatus.CURRENT, sync(probe()).first)
         assertEquals(" · 2 commits ahead · on feature", sync(probe()).second.substring("Contains origin/main 1234567".length))
         git("git checkout -q --detach")
         assertEquals("", probe().branch)
         git("git checkout -q main; echo clash > a; git commit -q -am clash; git checkout -q -b side HEAD~1; echo other > a; git commit -q -am side; git merge main >/dev/null 2>&1; true")
         assertEquals(OverviewStatus.BLOCKED to "A merge or rebase is not finished · on side", sync(probe()))
+    }
+
+    @Test fun manyProjectsAreCheckedAtOnceAndReportedSeparately() {
+        prepare()
+        publish("a")
+        run("for n in 1 2 3 4 5 6; do git clone -q origin.git copy${'$'}n; done")
+        // Several entries for one checkout must not disturb each other either.
+        val paths = (1..6).map { "$root/copy$it" } + app.path + app.path + "$root/none"
+        val script = ProjectProbeScript.build(paths.mapIndexed { index, path -> ProjectProbeScript.Request("p$index", path, index % 2 == 0, "", null) })
+        for (shell in listOf("bash", "dash")) {
+            val reports = ProjectProbeScript.reports(run("export TMPDIR='$tools'\n$script", shell)).mapValues { ProjectProbeScript.probe(it.value) }
+            assertEquals(paths.indices.map { "p$it" }, reports.keys.toList())
+            for (index in 0..5) assertEquals(0, reports.getValue("p$index").behind)
+            for (index in 6..7) assertEquals(1, reports.getValue("p$index").behind)
+            assertEquals(ProjectProbe.State.MISSING, reports.getValue("p8").state)
+            assertEquals("temporary files remain", 0, tools.list()!!.size)
+        }
+    }
+
+    @Test fun onlyTheAndroidPluginMakesAnApp() {
+        prepare()
+        assertNull(probe().androidPlugin)
+        assertEquals(false, probe(android = true).androidPlugin)
+        git("mkdir -p server .cache/x; echo 'plugins { id(\"java\") }' > server/build.gradle.kts; echo com.android.application > .cache/x/a.gradle")
+        assertEquals(false, probe(android = true).androidPlugin)
+        git("mkdir -p android/app; echo \"plugins { id 'com.android.application' }\" > android/app/build.gradle")
+        assertEquals(true, probe(android = true).androidPlugin)
+    }
+
+    @Test fun olderGitVersionsWorkToo() {
+        prepare()
+        publish("a")
+        File(tools, "git").apply {
+            writeText("#!/bin/bash\nfor a; do case ${'$'}a in -h) echo old; exit 129;; *write-fetch-head) echo unknown option; exit 129;; esac; done\nexec /usr/bin/git \"${'$'}@\"\n")
+            setExecutable(true)
+        }
+        assertEquals(OverviewStatus.SYNC, sync(probe()).first)
     }
 
     @Test fun anotherDefaultBranchIsUsedIfThereIsNoMain() {

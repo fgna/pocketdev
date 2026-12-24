@@ -1,6 +1,6 @@
 # Overview
 
-Open **Overview** in the menu to see which projects have changes on main that are not yet on the server, built or installed. Opening the page or tapping **Refresh** checks all projects once. Nothing runs in the background.
+Open **Overview** in the menu to see which projects have changes on main that are not yet on the server, built or installed. The check already runs when you open PocketDev, or return to it after more than five minutes, and again when you open the page or tap **Refresh**. Each project appears as soon as it is done. Nothing is checked while PocketDev is closed.
 
 Tap a project to open its tab, and use Back to return. **Get APK** opens the project and starts the [Get APK](get-apk.md) workflow. Installing always needs your confirmation. If a Test or Build command asks for confirmation, start it in the project.
 
@@ -12,9 +12,9 @@ Tap a project to open its tab, and use Back to return. **Get APK** opens the pro
 | **Build** | Shows from which commit the APK on the server was built. |
 | **Install** | Shows from which commit the app on this phone was built. |
 
-A check runs `git fetch` for main. It never pulls, switches branches or changes files.
+A check downloads new commits of main without changing `origin/main`. It never pulls, switches branches or changes files.
 
-Projects without an Android build have only the Sync stage.
+Projects without an Android app show this under **APK** and have only the Sync stage. **Get APK** appears once a check has found an Android app: its Gradle files use the Android plugin, an APK exists, or the project has its own Build command. An app that was never built shows **No APK built yet**.
 
 ## When the state is unknown
 

@@ -146,6 +146,28 @@ class OverviewViewModelTest {
             assertEquals(listOf("service", "phone"), restarted.state.value.projects.map { it.name })
             await("refresh") { !restarted.state.value.refreshing }
 
+            // Opening the app again checks only after a while, or soon if something failed.
+            fun reopened(minutes: Long): Boolean {
+                android.os.SystemClock.setCurrentTimeMillis(android.os.SystemClock.elapsedRealtime() + minutes * 60_000)
+                restarted.refreshIfOlder()
+                return restarted.state.value.refreshing.also { await("reopened") { !restarted.state.value.refreshing } }
+            }
+            assertTrue("phone is offline", reopened(1))
+            sshd.shell("mv gone phone.git")
+            assertTrue(reopened(1))
+            assertEquals(listOf(null, null), restarted.state.value.projects.map { it.error })
+            assertFalse(reopened(1))
+            assertTrue(reopened(5))
+
+            // The Android buttons alone do not make a project an app.
+            projects.upsert(config.copy(id = "tool", name = "tool", buildCommand = "(cd android && ./gradlew assembleDebug)", remotePath = File(sshd.home, "tool").path))
+            checkout(sshd, "tool")
+            fun tool() = overview.refreshed().getValue("tool")
+            assertEquals(StepState.NOT_APPLICABLE to OverviewStatus.CURRENT, tool().let { it.steps!!.build.state to it.status })
+            assertFalse(tool().android)
+            File(sshd.home, "tool/build.gradle").writeText("plugins { id 'com.android.application' }")
+            assertEquals(true to "No APK built yet", tool().let { it.android to it.steps!!.build.text })
+
             // Another folder is another checkout, so nothing known about the old one may be shown.
             projects.upsert(config.copy(remotePath = "/nowhere"))
             assertEquals("The project folder does not exist on the server", overview.refreshed().getValue("phone").steps!!.sync.text)

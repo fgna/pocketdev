@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.viewModels
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -55,6 +56,7 @@ import de.fgna.pocketdev.ssh.PtyActivityRegistry
 import de.fgna.pocketdev.ssh.InputPromptDetector
 import de.fgna.pocketdev.localmodel.LocalModelsScreen
 import de.fgna.pocketdev.overview.OverviewScreen
+import de.fgna.pocketdev.overview.OverviewViewModel
 import de.fgna.pocketdev.ssh.CommandInputHandle
 import de.fgna.pocketdev.transfer.FileTransferScreen
 import de.fgna.pocketdev.transfer.TransferActivityRegistry
@@ -64,6 +66,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class InteractiveMainActivity : ComponentActivity() {
+    private val overview: OverviewViewModel by viewModels()
+
+    override fun onStart() {
+        super.onStart()
+        overview.refreshIfOlder()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // Consistent insets and readable system bar icons in light and dark mode on every Android version.
         enableEdgeToEdge()

@@ -103,7 +103,7 @@ private fun ProjectCard(project: ProjectOverview, onOpen: (String) -> Unit, onGe
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(project.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                 Text(
-                    project.status.label, style = MaterialTheme.typography.bodyMedium,
+                    if (project.checking) "Checking…" else project.status.label, style = MaterialTheme.typography.bodyMedium,
                     color = when (project.status) {
                         OverviewStatus.CURRENT -> MaterialTheme.colorScheme.tertiary
                         OverviewStatus.BLOCKED -> MaterialTheme.colorScheme.error
@@ -116,21 +116,21 @@ private fun ProjectCard(project: ProjectOverview, onOpen: (String) -> Unit, onGe
                 project.server + (project.mainAtMs?.let { " · main changed ${age(it)}" } ?: ""),
                 style = MaterialTheme.typography.bodySmall, color = quiet,
             )
-            project.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+            if (!project.checking) project.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
             project.steps?.let { steps ->
                 StepLine("Sync", steps.sync, project.error != null)
                 if (project.android) {
                     StepLine("Build", steps.build, project.error != null)
                     StepLine("Install", steps.install, project.error != null)
                 } else {
-                    StepLine("Build and install", steps.build, false)
+                    StepLine("APK", steps.build, false)
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // A missing number is not zero.
                 project.pullRequestsUrl?.let { url -> TextButton(onClick = { open(context, url) }) { Text("Pull requests ${project.pullRequests ?: "?"}") } }
                 project.issuesUrl?.let { url -> TextButton(onClick = { open(context, url) }) { Text("Issues ${project.issues ?: "?"}") } }
-                if (project.android && project.status != OverviewStatus.CURRENT && project.status != OverviewStatus.BLOCKED) {
+                if (project.android && project.steps != null && project.status != OverviewStatus.CURRENT && project.status != OverviewStatus.BLOCKED) {
                     TextButton(onClick = { onGetApk(project.projectId) }) { Text("Get APK") }
                 }
             }

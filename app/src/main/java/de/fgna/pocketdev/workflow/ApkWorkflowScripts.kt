@@ -70,7 +70,9 @@ internal object ApkWorkflowScripts {
           while IFS= read -r name; do
             case "@name" in
               \"*) echo '${UNKNOWN}A file name has special characters'; continue ;;
-              .gradle/|*/.gradle/|.kotlin/|*/.kotlin/|.idea/|*/.idea/|.cxx/|*/.cxx/|.externalNativeBuild/|*/.externalNativeBuild/) continue ;;
+              .gradle/|*/.gradle/|.kotlin/|*/.kotlin/|.idea/|*/.idea/|.cxx/|*/.cxx/|.externalNativeBuild/|*/.externalNativeBuild/|.cache/|*/.cache/) continue ;;
+              target/) if [ -e Cargo.toml ]; then continue; fi ;;
+              */target/) if [ -e "@{name%target/}Cargo.toml" ]; then continue; fi ;;
               build/) if pocketdev_gradle_folder .; then continue; fi ;;
               */build/) if pocketdev_gradle_folder "@{name%build/}"; then continue; fi ;;
             esac
