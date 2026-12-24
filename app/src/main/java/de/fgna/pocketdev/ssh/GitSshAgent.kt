@@ -14,19 +14,26 @@ object GitSshAgent {
         POCKETDEV_AGENT_STATUS=@?
         if [ "@POCKETDEV_AGENT_STATUS" -eq 2 ]; then
           # Tabs start in parallel. Only the lock holder may replace the socket, and only after checking again.
+          # Everyone else is done as soon as an agent answers.
           POCKETDEV_AGENT_LOCK="@POCKETDEV_AGENT_SOCK.lock"
           POCKETDEV_AGENT_WAIT=0
-          until mkdir "@POCKETDEV_AGENT_LOCK" 2>/dev/null; do
-            if [ "@POCKETDEV_AGENT_WAIT" -ge 5 ]; then break; fi # Left behind by an interrupted start.
-            POCKETDEV_AGENT_WAIT=@((POCKETDEV_AGENT_WAIT + 1))
+          while [ "@POCKETDEV_AGENT_WAIT" -lt 15 ]; do
+            if mkdir "@POCKETDEV_AGENT_LOCK" 2>/dev/null; then
+              SSH_AUTH_SOCK="@POCKETDEV_AGENT_SOCK" ssh-add -l >/dev/null 2>&1
+              if [ "@?" -eq 2 ]; then
+                rm -f "@POCKETDEV_AGENT_SOCK"
+                ssh-agent -a "@POCKETDEV_AGENT_SOCK" >/dev/null
+              fi
+              rmdir "@POCKETDEV_AGENT_LOCK" 2>/dev/null
+              break
+            fi
             sleep 1
+            SSH_AUTH_SOCK="@POCKETDEV_AGENT_SOCK" ssh-add -l >/dev/null 2>&1
+            if [ "@?" -ne 2 ]; then break; fi
+            POCKETDEV_AGENT_WAIT=@((POCKETDEV_AGENT_WAIT + 1))
+            # Left behind by an interrupted start. The pause keeps tabs from removing each other's new lock.
+            if [ "@POCKETDEV_AGENT_WAIT" -eq 10 ]; then rmdir "@POCKETDEV_AGENT_LOCK" 2>/dev/null; sleep 1; fi
           done
-          SSH_AUTH_SOCK="@POCKETDEV_AGENT_SOCK" ssh-add -l >/dev/null 2>&1
-          if [ "@?" -eq 2 ]; then
-            rm -f "@POCKETDEV_AGENT_SOCK"
-            ssh-agent -a "@POCKETDEV_AGENT_SOCK" >/dev/null
-          fi
-          rmdir "@POCKETDEV_AGENT_LOCK" 2>/dev/null
         fi
         export SSH_AUTH_SOCK="@POCKETDEV_AGENT_SOCK"
         """.trimIndent(),

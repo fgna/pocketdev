@@ -206,6 +206,20 @@ class SshdIntegrationTest {
         assertEquals(1, agents)
     }
 
+    @Test fun slowAgentStartIsNotOvertakenByWaitingTabs() = LocalSshd().use { sshd ->
+        val bin = File(sshd.home, "slow-bin").apply { mkdirs() }
+        File(bin, "ssh-agent").apply {
+            writeText("#!/bin/sh\necho start >> '${sshd.home}/starts'\nsleep 7\nPATH=\"\${PATH#*:}\" exec ssh-agent \"\$@\"\n")
+            setExecutable(true)
+        }
+        val command = "PATH='$bin':\"\$PATH\"\n" + GitSshAgent.wrap("ssh-add -l >/dev/null 2>&1; echo $?")
+        val tabs = runBlocking(Dispatchers.IO) {
+            (1..3).map { tab -> async { run(sshd, command, "slow-agent-$tab") } }.awaitAll()
+        }
+        assertEquals(List(3) { 0 to "1\n" }, tabs)
+        assertEquals(listOf("start"), File(sshd.home, "starts").readLines())
+    }
+
     @Test fun filesAndApksSurviveTheRoundTrip() = LocalSshd().use { sshd ->
         val root = java.nio.file.Files.createTempDirectory("pocketdev-files").toFile()
         try {
