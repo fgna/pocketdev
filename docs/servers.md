@@ -1,0 +1,12 @@
+# Servers
+
+**Servers** are the machines PocketDev reaches over SSH.
+
+Open **Servers** in the menu to add, check, edit or remove servers. Each one has its own sign-in data and its own confirmed host key. The server of an existing installation is kept and stays responsible for all existing projects.
+
+- Every project belongs to one server, which can be changed in the project settings. Commands, Get APK, terminal, Git key and branch always use that server, whichever tab is open.
+- **Use for new projects and without a project** only sets the default. Switching it does not affect existing projects or running work.
+- **Files** has its own server choice and remembers a folder for each server.
+- An SSH tunnel stays on the server it was started for.
+- A server that is still used by projects cannot be removed. Move or delete these first.
+- Moving a project to another server, or changing the address or user of a server, resets the remembered folder, branch and downloaded APK.

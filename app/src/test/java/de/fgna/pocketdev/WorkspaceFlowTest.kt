@@ -24,10 +24,6 @@ import de.fgna.pocketdev.project.GitProvider
 import de.fgna.pocketdev.ssh.SshFailureKind
 import de.fgna.pocketdev.ssh.SshProfile
 import de.fgna.pocketdev.ssh.AuthMode
-import de.fgna.pocketdev.agent.AgentCollection
-import de.fgna.pocketdev.agent.AgentProfile
-import de.fgna.pocketdev.agent.AgentRepository
-import de.fgna.pocketdev.agent.AgentType
 import de.fgna.pocketdev.data.ProjectConfigRepository
 import de.fgna.pocketdev.data.SshProfileRepository
 import de.fgna.pocketdev.project.ForgejoConfig
@@ -209,7 +205,6 @@ class WorkspaceFlowTest {
         val gradle = File(project, "gradlew").apply { writeText("#!/bin/sh\necho gradle \"${'$'}@\"\n"); setExecutable(true, false) }
         SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
         SshProfileRepository(app).save(sshd.profile.copy(id = "two", name = "backup"), sshd.clientKey)
-        AgentRepository(app).save(AgentCollection(listOf(AgentProfile("helper", "Helper", "default", AgentType.CLAUDE_CODE, "echo agent in ${'$'}(pwd)"))))
         val repository = ProjectConfigRepository(app)
         repository.upsert(ProjectConfig("other", sshd.home.path, "", "", id = "other"))
         repository.upsert(ProjectConfig("app", project.path, "(cd android && ./gradlew test)", "(cd android && ./gradlew assembleDebug)", id = "app", githubRepository = "me/app"))
@@ -308,8 +303,6 @@ class WorkspaceFlowTest {
             waitFor("✓ other")
             compose.onNode(hasText("app · 127.0.0.1") and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
             waitFor(project.path)
-            menu("Open navigation menu", "Local models")
-            waitFor("Download a model in GGUF format with your browser, then tap Add model. Files of 0.5 to 2 GB suit most phones.")
             menu("Open navigation menu", "Overview")
             waitFor("Checked just now")
             waitFor("Sort: Date of main ↓")
@@ -324,19 +317,13 @@ class WorkspaceFlowTest {
             waitFor("2 projects")
             waitFor("backup · Not checked yet")
             click("Close")
-            waitFor("Start Helper")
             menu("Open navigation menu", "Interactive SSH terminal")
             waitFor("Select text")
             waitFor("Terminal · 127.0.0.1")
-            menu("Open navigation menu", "Agents")
+            menu("Open navigation menu", "Workspace")
             waitFor("End terminal session?")
             click("End session")
-            waitFor("Claude Code on")
-            click("Start")
-            waitFor("Start Helper?")
-            click("Start agent")
-            waitFor("Helper · 127.0.0.1")
-            waitFor("agent in ${project.path}")
+            waitFor("Pull main")
         }
         assertTrue(gradle.exists())
     }

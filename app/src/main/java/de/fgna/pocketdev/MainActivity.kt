@@ -92,8 +92,6 @@ fun PocketDevApp(
     onFiles: (() -> Unit)? = null,
     onTerminal: (() -> Unit)? = null,
     onOverview: (() -> Unit)? = null,
-    onLocalModels: (() -> Unit)? = null,
-    onStartAgent: (AgentLaunch) -> Unit = {},
     projectsWithoutApp: Set<String> = emptySet(),
     navigationRequest: String? = null,
     onNavigationHandled: () -> Unit = {},
@@ -103,13 +101,11 @@ fun PocketDevApp(
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var issueDraft by remember(state.project?.id, state.project?.provider, state.project?.githubRepository, state.repositories) { mutableStateOf<DiagnosticIssueDraft?>(null) }
     var projectSwitcherOpen by remember { mutableStateOf(false) }
-    var agentsOpen by rememberSaveable { mutableStateOf(false) }
     var tunnelOpen by rememberSaveable { mutableStateOf(false) }
     val tunnelState by LocalPortForwardRuntime.state.collectAsState()
     LaunchedEffect(navigationRequest) {
         when (navigationRequest) {
             "Servers" -> vm.openServers()
-            "Agents" -> agentsOpen = true
             "Settings" -> settingsOpen = true
             "Projects" -> projectSwitcherOpen = true
             else -> Unit
@@ -164,14 +160,11 @@ fun PocketDevApp(
                 onConfigure = vm::openServers,
                 onSettings = { settingsOpen = true },
                 onTunnel = { tunnelOpen = true },
-                onAgents = { agentsOpen = true },
-                onStartAgent = { launch -> withLanPermission { onStartAgent(launch) } },
                 tunnelState = tunnelState,
                 onProjects = { projectSwitcherOpen = true },
                 onFiles = onFiles,
                 onTerminal = onTerminal,
                 onOverview = onOverview,
-                onLocalModels = onLocalModels,
                 onSelectProject = { tabId ->
                     vm.selectTab(tabId)
                     issueDraft = null
@@ -201,15 +194,6 @@ fun PocketDevApp(
                         issueDraft = DiagnosticDraftBuilder.build(project, state.command)
                     }
                 },
-            )
-        }
-
-        if (agentsOpen) {
-            AgentsDialog(
-                state = state,
-                onStart = { launch -> agentsOpen = false; withLanPermission { onStartAgent(launch) } },
-                onSelect = vm::selectAgent, onTest = { withLanPermission { vm.testAgent(it) } },
-                onSave = vm::saveAgent, onRemove = vm::removeAgent, onDismiss = { agentsOpen = false },
             )
         }
 
@@ -418,14 +402,11 @@ private fun PocketDevHome(
     onConfigure: () -> Unit,
     onSettings: () -> Unit,
     onTunnel: () -> Unit,
-    onAgents: () -> Unit,
-    onStartAgent: (AgentLaunch) -> Unit,
     tunnelState: LocalPortForwardState,
     onProjects: () -> Unit,
     onFiles: (() -> Unit)?,
     onTerminal: (() -> Unit)?,
     onOverview: (() -> Unit)?,
-    onLocalModels: (() -> Unit)?,
     onSelectProject: (String) -> Unit,
     onOpenTab: (String) -> Unit,
     onCloseTab: (String) -> Unit,
@@ -538,14 +519,6 @@ private fun PocketDevHome(
                                     onClick = { navigationMenuOpen = false; onConfigure() },
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Agents") },
-                                    onClick = { navigationMenuOpen = false; onAgents() },
-                                )
-                                if (onLocalModels != null) DropdownMenuItem(
-                                    text = { Text("Local models") },
-                                    onClick = { navigationMenuOpen = false; onLocalModels() },
-                                )
-                                DropdownMenuItem(
                                     text = { Text("Settings") },
                                     onClick = { navigationMenuOpen = false; onSettings() },
                                 )
@@ -617,9 +590,6 @@ private fun PocketDevHome(
                             }
                             if (onTerminal != null && state.terminalAvailable) {
                                 OutlinedButton(onClick = onTerminal) { Text("Open SSH terminal") }
-                            }
-                            state.agents.on(profile.id)?.let { state.agentLaunch(it.id) }?.let { launch ->
-                                OutlinedButton(onClick = { onStartAgent(launch) }, enabled = !busy) { Text("Start ${launch.agent.name}") }
                             }
                             OutlinedButton(onClick = onProjects, enabled = !busy) { Text("Projects") }
                         }
@@ -780,13 +750,6 @@ private fun PocketDevHome(
                             }
 
                             WebPageButton(project.webPage, profile.host)
-                            state.agents.on(profile.id)?.let { agent ->
-                                val launch = state.agentLaunch(agent.id)
-                                OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = launch != null && !busy, onClick = { launch?.let(onStartAgent) }) {
-                                    Text("Start ${agent.name}")
-                                }
-                            }
-
                             artifact.localPath?.let { localPath ->
                                 Text(
                                     "APK: ${artifact.remotePath ?: File(localPath).name}\nSHA-256: ${artifact.sha256 ?: "unknown"}" +

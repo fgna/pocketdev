@@ -6,7 +6,6 @@ plugins {
 android {
     namespace = "de.fgna.pocketdev"
     compileSdk = 37
-    ndkVersion = "28.2.13676358"
 
     defaultConfig {
         applicationId = "de.fgna.pocketdev"
@@ -16,13 +15,6 @@ android {
         versionName = "1.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-    }
-
-    externalNativeBuild {
-        cmake {
-            path = file("src/main/cpp/CMakeLists.txt")
-            version = "3.22.1"
-        }
     }
 
     // An encrypted dependency list readable only by Google; F-Droid rejects APKs that contain it.
@@ -40,7 +32,6 @@ android {
 
     buildFeatures {
         compose = true
-        aidl = true
     }
 
     packaging {
@@ -58,33 +49,6 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-}
-
-// The tests of local models run the real engine on the development computer, if it can compile it.
-val hostLlama = layout.buildDirectory.dir("host-llama")
-val javaHome = File(System.getProperty("java.home"))
-val hostCompilers = listOf("cmake", "make", "c++", "cc").all { tool -> System.getenv("PATH").orEmpty().split(File.pathSeparator).any { File(it, tool).canExecute() } }
-val canBuildHostLlama = hostCompilers && System.getProperty("os.name") == "Linux" && System.getProperty("os.arch") == "amd64" && File(javaHome, "include/jni.h").isFile
-
-val configureHostLlama by tasks.registering(Exec::class) {
-    enabled = canBuildHostLlama
-    inputs.file("src/main/cpp/CMakeLists.txt")
-    outputs.file(hostLlama.map { it.file("Makefile") })
-    commandLine(
-        "cmake", "-S", file("src/main/cpp"), "-B", hostLlama.get().asFile, "-G", "Unix Makefiles",
-        "-DCMAKE_CXX_FLAGS=-I$javaHome/include -I$javaHome/include/linux",
-    )
-}
-val buildHostLlama by tasks.registering(Exec::class) {
-    enabled = canBuildHostLlama
-    dependsOn(configureHostLlama)
-    inputs.dir("src/main/cpp")
-    outputs.file(hostLlama.map { it.file("libpocketdev-llama.so") })
-    commandLine("cmake", "--build", hostLlama.get().asFile, "--parallel", Runtime.getRuntime().availableProcessors())
-}
-tasks.withType<Test>().configureEach {
-    dependsOn(buildHostLlama)
-    if (canBuildHostLlama) systemProperty("pocketdev.llama", hostLlama.get().file("libpocketdev-llama.so").asFile.path)
 }
 
 dependencies {
