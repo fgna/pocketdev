@@ -167,6 +167,77 @@ class WorkspaceFlowTest {
         assertTrue(File(project, "new.txt").isFile)
     }
 
+    @Test fun workspaceButtonsDoWhatTheySay() = LocalSshd().use { sshd ->
+        val project = File(sshd.home, "app").apply { mkdirs() }
+        val gradle = File(project, "gradlew").apply { writeText("#!/bin/sh\necho gradle \"${'$'}@\"\n"); setExecutable(true, false) }
+        SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+        val repository = ProjectConfigRepository(app)
+        repository.upsert(ProjectConfig("other", sshd.home.path, "", "", id = "other"))
+        repository.upsert(ProjectConfig("app", project.path, "(cd android && ./gradlew test)", "(cd android && ./gradlew assembleDebug)", id = "app", githubRepository = "me/app"))
+        val clipboard = app.getSystemService(android.content.ClipboardManager::class.java)
+        fun press(text: String) {
+            // Buttons are disabled while a command runs.
+            val button = hasText(text) and hasClickAction() and isEnabled()
+            compose.waitUntilAtLeastOneExists(button, 15_000)
+            compose.onAllNodes(button).onFirst().performScrollTo().performClick()
+        }
+        fun menu(description: String, entry: String) {
+            compose.onNode(hasContentDescription(description)).performClick()
+            waitFor(entry)
+            compose.onAllNodes(hasText(entry) and hasClickAction()).onFirst().performClick()
+        }
+        fun gone(text: String) = compose.waitUntilDoesNotExist(hasText(text), 15_000)
+        ActivityScenario.launch(InteractiveMainActivity::class.java).use {
+            waitFor("cd ..")
+            compose.onNode(hasText("Project home")).assertDoesNotExist()
+            press("cd ..")
+            waitFor("Project home")
+            press("Project home")
+            gone("Project home")
+            press("Test")
+            waitFor("gradle test")
+            compose.waitUntilAtLeastOneExists(hasSetTextAction() and hasText("./gradlew test"), 15_000)
+            press("Build")
+            waitFor("gradle assembleDebug")
+            compose.onAllNodes(hasText("Copy") and hasClickAction()).onFirst().performScrollTo().performClick()
+            assertEquals("./gradlew assembleDebug", clipboard.primaryClip!!.getItemAt(0).text)
+            compose.onAllNodes(hasText("Copy") and hasClickAction()).onLast().performScrollTo().performClick()
+            assertEquals("gradle assembleDebug", clipboard.primaryClip!!.getItemAt(0).text.trim())
+            press("Clear")
+            compose.onNode(hasText("Run") and hasClickAction()).assertIsNotEnabled()
+            press("Pull main")
+            waitFor("Failed · exit 128")
+            waitFor("Git Issue")
+            press("GitHub · me/app")
+            compose.waitForIdle()
+            val opened = generateSequence { Shadows.shadowOf(app).nextStartedActivity }.last { it.action == android.content.Intent.ACTION_VIEW }
+            assertEquals("https://github.com/me/app", opened.dataString)
+            press("Get APK")
+            waitFor("No APK found")
+
+            press("+ Tab")
+            waitFor("app 2")
+            menu("Tab options", "Close tab")
+            gone("app 2")
+            press("Projects")
+            waitFor("✓ app")
+            click("Close")
+            press("other")
+            waitFor(sshd.home.path)
+            compose.onNode(hasText("Pull main")).assertExists()
+
+            menu("Open navigation menu", "Files")
+            waitFor("Project-independent transfer")
+            menu("Open navigation menu", "Projects")
+            waitFor("✓ other")
+            click("app")
+            waitFor(project.path)
+            menu("Open navigation menu", "Interactive SSH terminal")
+            waitFor("Select text")
+        }
+        assertTrue(gradle.exists())
+    }
+
     @Test fun serverEntriesAreValidatedBeforeSaving() {
         val vm = PocketDevViewModel(app, SavedStateHandle())
         vm.openSetup()

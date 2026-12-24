@@ -21,7 +21,7 @@ The project deliberately stays a control surface rather than becoming a miniatur
 - Multiple saved projects, parallel workspace tabs and custom tab names.
 - GitHub and self-hosted Forgejo repository import, reuse of existing remote checkouts and automatic cloning when needed.
 - Remembered working directory, Git branch display and project-specific multi-line command favorites.
-- One-tap **Pull main**, Test / Build actions and reusable Android, Docker Compose and custom action profiles.
+- One-tap **Pull main**, Test / Build actions and reusable Android, Docker Compose and custom action profiles. Test and Build find the folder that contains the Gradle wrapper.
 - Streaming command output, exit status, Copy, Stop/Ctrl-C and automatic input dialogs for recognized prompts, including sudo.
 - Interactive SSH terminal (PTY) with a text selection and copy mode for retained terminal output.
 - Human-readable progress for Codex JSON jobs and server-side logs.

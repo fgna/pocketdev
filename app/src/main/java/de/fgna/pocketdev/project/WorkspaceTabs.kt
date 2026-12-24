@@ -37,6 +37,10 @@ data class WorkspaceTabSelection(
     val activeTab: WorkspaceTab?
         get() = tabs.firstOrNull { it.id == activeTabId }
 
+    /** The open tab when it shows this project, otherwise the project's first one. */
+    fun tabFor(projectId: String): WorkspaceTab? =
+        activeTab?.takeIf { it.projectId == projectId } ?: tabs.firstOrNull { it.projectId == projectId }
+
     fun select(tabId: String): WorkspaceTabSelection {
         require(tabs.any { it.id == tabId }) { "Unknown tab" }
         return copy(activeTabId = tabId)
