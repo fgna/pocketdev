@@ -11,10 +11,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.ConscryptMode
 
 /** The real engine, compiled for this computer. Skipped where no compiler is installed. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
+@ConscryptMode(ConscryptMode.Mode.OFF)
 class LlamaEngineTest {
     @Before fun load() = loadHostEngine()
 

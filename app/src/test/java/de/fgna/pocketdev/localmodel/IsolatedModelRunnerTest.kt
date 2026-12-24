@@ -18,11 +18,13 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.ConscryptMode
 import org.robolectric.shadows.ShadowBuild
 
 /** The side of the app; the service is replaced by one that follows a script. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
+@ConscryptMode(ConscryptMode.Mode.OFF)
 class IsolatedModelRunnerTest {
     private val app get() = RuntimeEnvironment.getApplication()
     private val name get() = ComponentName(app, LocalModelService::class.java)
