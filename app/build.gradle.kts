@@ -3,6 +3,14 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// Android itself for Robolectric. Loaded by Gradle, so it is cached and verified like every other dependency
+// instead of being downloaded from Maven Central during each test run.
+val robolectricAndroid by configurations.creating { isTransitive = false }
+val prepareRobolectricAndroid by tasks.registering(Sync::class) {
+    from(robolectricAndroid)
+    into(layout.buildDirectory.dir("robolectric-android"))
+}
+
 android {
     namespace = "de.fgna.pocketdev"
     compileSdk = 37
@@ -42,7 +50,12 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
         // CI keeps only the log, so a failure must explain itself there.
-        unitTests.all { it.testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
+        unitTests.all {
+            it.testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+            it.dependsOn(prepareRobolectricAndroid)
+            it.systemProperty("robolectric.offline", "true")
+            it.systemProperty("robolectric.dependency.dir", layout.buildDirectory.dir("robolectric-android").get().asFile.path)
+        }
     }
 
     compileOptions {
@@ -77,6 +90,8 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.16.1")
+    // The version that this Robolectric release needs for the sdk = [35] of the tests.
+    robolectricAndroid("org.robolectric:android-all-instrumented:15-robolectric-13954326-i7")
     testImplementation(composeBom)
     testImplementation("androidx.compose.ui:ui-test-junit4")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
