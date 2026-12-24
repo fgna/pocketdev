@@ -168,7 +168,8 @@ fun PocketDevApp(
                 onCloseTab = vm::closeTab,
                 onRenameTab = vm::renameTab,
                 onProjectAction = runProjectAction,
-                onDownloadArtifact = vm::downloadLatestApk,
+                onGetApk = { withLanPermission { vm.getApk() } },
+                onDownloadArtifact = { withLanPermission { vm.downloadLatestApk() } },
                 onOpenArtifact = { path -> scope.launch { openApk(context, path) } },
                 onCommandChange = vm::setCommand,
                 onCommandFavoriteChange = vm::setCommandFavorite,
@@ -391,6 +392,7 @@ private fun PocketDevHome(
     onCloseTab: (String) -> Unit,
     onRenameTab: (String, String) -> Unit,
     onProjectAction: (String) -> Unit,
+    onGetApk: () -> Unit,
     onDownloadArtifact: () -> Unit,
     onOpenArtifact: (String) -> Unit,
     onCommandChange: (String) -> Unit,
@@ -445,6 +447,7 @@ private fun PocketDevHome(
     }
     val headerLabel = when {
         artifact.downloading -> "Downloading APK"
+        execution.running && state.workflow?.running == true -> "Getting APK"
         execution.running -> "Running command"
         execution.connectionError != null -> "Connection error"
         execution.exitCode != null && execution.exitCode != 0 -> "Exit ${execution.exitCode}"
@@ -641,11 +644,35 @@ private fun PocketDevHome(
                                 Text("Select an available profile in Projects → Edit.", color = MaterialTheme.colorScheme.error)
                             }
                             var pendingAction by remember(project.id, project.actionProfileId, project.customActions, project.actionOrder, state.actionProfiles) { mutableStateOf<ActionDefinition?>(null) }
-                            // Pull main (null) belongs next to Git status. Four buttons look better as two pairs.
-                            val buttons = actions.toMutableList<ActionDefinition?>().apply {
-                                add(actions.indexOfFirst { it.id == "git-status" } + 1, null)
+                            val android = actionProfile?.supportsApk == true
+                            // Get APK tests and builds by itself, so the single steps move into the menu.
+                            val (steps, direct) = actions.partition { android && it.id in setOf("test", "build") }
+                            var confirmGetApk by remember(project.id) { mutableStateOf(false) }
+                            if (android) {
+                                Button(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    onClick = { if (steps.any { it.requiresConfirmation }) confirmGetApk = true else onGetApk() },
+                                    enabled = profile.hostKeySha256.isNotBlank() && state.hasStoredSecret && !busy,
+                                ) { Text("Get APK") }
+                                state.workflow?.let { ApkWorkflowView(it) }
+                                artifact.localPath?.let { localPath ->
+                                    OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { onOpenArtifact(localPath) }, enabled = !artifact.downloading) { Text("Open APK") }
+                                }
                             }
-                            buttons.chunked(if (buttons.size == 4) 2 else 3).forEach { group ->
+                            if (confirmGetApk) AlertDialog(
+                                onDismissRequest = { confirmGetApk = false },
+                                title = { Text("Run Get APK?") },
+                                text = { Text("${profile.username}@${profile.host}\n\n${steps.joinToString("\n") { it.command }}") },
+                                confirmButton = { TextButton(enabled = !busy, onClick = { confirmGetApk = false; onGetApk() }) { Text("Run") } },
+                                dismissButton = { TextButton(onClick = { confirmGetApk = false }) { Text("Cancel") } },
+                            )
+                            // Pull main (null) belongs next to Git status. Four buttons look better as two pairs.
+                            val buttons = direct.toMutableList<ActionDefinition?>().apply {
+                                add(direct.indexOfFirst { it.id == "git-status" } + 1, null)
+                            }
+                            val rows = if (android) (buttons.chunked(3).let { if (it.last().size == 3) it + listOf(emptyList()) else it })
+                                else buttons.chunked(if (buttons.size == 4) 2 else 3)
+                            rows.forEach { group ->
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     group.forEach { action ->
                                         OutlinedButton(
@@ -660,6 +687,14 @@ private fun PocketDevHome(
                                             enabled = !busy && (action != null || state.hasStoredSecret),
                                         ) { Text(action?.label ?: "Pull main") }
                                     }
+                                    if (android && group === rows.last()) StepsMenu(
+                                        modifier = Modifier.weight(1f),
+                                        steps = steps,
+                                        enabled = !busy,
+                                        canDownload = profile.hostKeySha256.isNotBlank() && state.hasStoredSecret,
+                                        onStep = { action -> if (action.requiresConfirmation) pendingAction = action else onProjectAction(action.id) },
+                                        onDownload = onDownloadArtifact,
+                                    )
                                 }
                             }
                             pendingAction?.let { action ->
@@ -678,14 +713,6 @@ private fun PocketDevHome(
                             }
 
                             WebPageButton(project.webPage, profile.host)
-                            if (actionProfile?.supportsApk == true) {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                OutlinedButton(modifier = Modifier.weight(1f), onClick = onDownloadArtifact, enabled = profile.hostKeySha256.isNotBlank() && state.hasStoredSecret && !busy) { Text(if (artifact.downloading) "Downloading…" else "Get APK") }
-                                artifact.localPath?.let { localPath ->
-                                    OutlinedButton(modifier = Modifier.weight(1f), onClick = { onOpenArtifact(localPath) }, enabled = !artifact.downloading) { Text("Open APK") }
-                                }
-                            }
-                            }
 
                             artifact.localPath?.let { localPath ->
                                 Text(
@@ -883,6 +910,27 @@ private fun GitKeyUnlockDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+@Composable
+private fun StepsMenu(
+    modifier: Modifier,
+    steps: List<ActionDefinition>,
+    enabled: Boolean,
+    canDownload: Boolean,
+    onStep: (ActionDefinition) -> Unit,
+    onDownload: () -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box(modifier = modifier) {
+        OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { open = true }, enabled = enabled) { Text("More") }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            steps.forEach { action ->
+                DropdownMenuItem(text = { Text(action.label) }, onClick = { open = false; onStep(action) })
+            }
+            DropdownMenuItem(text = { Text("Download existing APK") }, enabled = canDownload, onClick = { open = false; onDownload() })
+        }
+    }
 }
 
 @Composable

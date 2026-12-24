@@ -197,16 +197,21 @@ class WorkspaceFlowTest {
                 bounds(left).top == bounds(right).top && bounds(left).right < bounds(right).left
             }
             sideBySide("Git status", "Pull main")
-            sideBySide("Test", "Build")
+            sideBySide("Pull main", "More")
+            fun step(name: String) {
+                press("More")
+                waitFor(name)
+                compose.onAllNodes(hasText(name) and hasClickAction()).onLast().performClick()
+            }
             compose.onNode(hasSetTextAction()).performScrollTo().performTextReplacement("cd. .")
             press("Run")
             waitFor("Project home")
             press("Project home")
             gone("Project home")
-            press("Test")
+            step("Test")
             waitFor("gradle test")
             compose.waitUntilAtLeastOneExists(hasSetTextAction() and hasText("./gradlew test"), 15_000)
-            press("Build")
+            step("Build")
             waitFor("gradle assembleDebug")
             compose.onAllNodes(hasText("Copy") and hasClickAction()).onFirst().performScrollTo().performClick()
             assertEquals("./gradlew assembleDebug", clipboard.primaryClip!!.getItemAt(0).text)
@@ -229,8 +234,15 @@ class WorkspaceFlowTest {
             compose.waitForIdle()
             val opened = generateSequence { Shadows.shadowOf(app).nextStartedActivity }.last { it.action == android.content.Intent.ACTION_VIEW }
             assertEquals("https://github.com/me/app", opened.dataString)
-            press("Get APK")
+            step("Download existing APK")
             waitFor("No APK found")
+            press("Get APK")
+            waitFor("Check changes — Passed")
+            waitFor("Tests — Passed")
+            waitFor("Build — Passed")
+            waitFor("Retrieve APK — Failed")
+            press("Output")
+            waitFor("gradle test")
 
             press("+ Tab")
             waitFor("app 2")
@@ -247,7 +259,8 @@ class WorkspaceFlowTest {
             waitFor("Project-independent transfer")
             menu("Open navigation menu", "Projects")
             waitFor("✓ other")
-            click("app")
+            // The tab bar behind the dialog has a button with the same name.
+            compose.onNode(hasText("app") and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
             waitFor(project.path)
             menu("Open navigation menu", "Interactive SSH terminal")
             waitFor("Select text")

@@ -8,7 +8,7 @@ Observed on device:
 
 Permanent UX direction:
 
-- keep `Get APK` for download + SHA-256 verification
+- `Get APK` tests, builds, downloads and verifies the SHA-256 (see [Get APK](get-apk.md))
 - reuse the existing Workspace `Open APK` button as the verified PackageInstaller action (label may become `Install APK` once validated)
 - remove the temporary extra installer control
 - do not offer PackageInstaller for cached artifacts without a `.verified.sha256` marker

@@ -21,6 +21,8 @@ interface ArtifactRetriever {
         secret: String,
         project: ProjectConfig,
         destinationDir: File,
+        /** Refuse any other APK, for example one that was replaced after the build. */
+        expectedSha256: String? = null,
     ): DownloadedArtifact
 }
 
@@ -37,6 +39,7 @@ class SshArtifactRetriever : ArtifactRetriever {
         secret: String,
         project: ProjectConfig,
         destinationDir: File,
+        expectedSha256: String?,
     ): DownloadedArtifact = withContext(Dispatchers.IO) {
         require(profile.hostKeySha256.isNotBlank()) { "Trust the SSH server before downloading artifacts." }
         val transferId = TransferActivityRegistry.begin()
@@ -44,7 +47,7 @@ class SshArtifactRetriever : ArtifactRetriever {
             var lastFailure: Exception? = null
             repeat(MAX_DOWNLOAD_ATTEMPTS) { attempt ->
                 try {
-                    return@withContext downloadLatestApkOnce(profile, secret, project, destinationDir)
+                    return@withContext downloadLatestApkOnce(profile, secret, project, destinationDir, expectedSha256)
                 } catch (error: Exception) {
                     // An ambiguous/unsafe artifact selection is a configuration
                     // decision, not an SSH transient; retrying cannot fix it.
@@ -74,10 +77,14 @@ class SshArtifactRetriever : ArtifactRetriever {
         secret: String,
         project: ProjectConfig,
         destinationDir: File,
+        expectedSha256: String?,
     ): DownloadedArtifact = SshConnectionFactory.withClient(profile, secret) { ssh ->
         val relativePath = discoverLatestApk(ssh, project)
         val remotePath = relativePath
         val remoteSha256 = remoteSha256(ssh, remotePath)
+        require(expectedSha256 == null || remoteSha256.equals(expectedSha256, ignoreCase = true)) {
+            "The APK on the server changed after the build. Tap Get APK again."
+        }
 
         cleanupDestination(destinationDir)
         destinationDir.mkdirs()
