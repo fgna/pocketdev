@@ -37,7 +37,15 @@ data class CandidateDetails(
     val firstRules: Boolean,
     val selected: Set<String>,
     val reason: String = "",
-)
+    /** Null without a pull request on GitHub. */
+    val pullRequest: PullRequestState? = null,
+) {
+    /** Why this must not be merged now, or null if everything needed is proven for exactly this revision. */
+    fun mergeBlocker(run: CheckRun?): String? = when {
+        run == null -> "Not checked yet"
+        else -> run.blocker(revision, assessment) ?: if (pullRequest == null) "Only pull requests can be merged here" else pullRequest.blocker(revision)
+    }
+}
 
 data class ProjectChecks(
     val loading: Boolean = false,
@@ -49,9 +57,10 @@ data class ProjectChecks(
     val running: CheckRun? = null,
     val output: CommandUiState? = null,
     val step: String = "",
+    val merging: Boolean = false,
     val error: String? = null,
 ) {
-    fun runOf(branch: String) = running?.takeIf { it.revision.branch == branch } ?: runs.firstOrNull { it.revision.branch == branch }
+    fun runOf(branch: String) = running?.takeIf { it.revision.branch == branch } ?: runs.firstOrNull { it.revision.branch == branch && it.merged == null }
 }
 
 /** Finds candidates for a merge and checks them on the server. Runs go on while other screens are open. */
@@ -108,10 +117,13 @@ class ChecksViewModel(application: Application) : AndroidViewModel(application) 
         val project = target.project
         val runs = withContext(Dispatchers.IO) { store.load(target.profile, project) }
         change(projectId) { it.copy(runs = runs) }
-        val repository = project.githubRepository.takeIf { project.provider == GitProvider.GitHub && RepositoryEndpoint.validName(it) }
+        val repository = repository(project)
         val found = CheckScripts.parseCandidates(read(target, CheckScripts.candidates(project.remotePath, repository)))
         change(projectId) { it.copy(candidates = found.candidates, pullRequestsKnown = found.pullRequests || repository == null) }
     }
+
+    private fun repository(project: ProjectConfig) =
+        project.githubRepository.takeIf { project.provider == GitProvider.GitHub && RepositoryEndpoint.validName(it) }
 
     fun open(projectId: String, candidate: Candidate) = load(projectId) { target ->
         val details = describe(target, candidate)
@@ -132,8 +144,50 @@ class ChecksViewModel(application: Application) : AndroidViewModel(application) 
         val assessment = CheckAssessment(policy, answer.files, known?.openFailures.orEmpty())
         return CandidateDetails(
             candidate, revision, answer.files, assessment, fromRepository = rules != null, firstRules = answer.policy == null && answer.proposed != null,
-            selected = assessment.selection(assessment.recommended),
+            selected = assessment.selection(assessment.recommended), pullRequest = pullRequest(target, candidate),
         )
+    }
+
+    private suspend fun pullRequest(target: Target, candidate: Candidate): PullRequestState? {
+        val repository = repository(target.project) ?: return null
+        val number = candidate.pullRequest ?: return null
+        return checkNotNull(MergeScripts.parse(read(target, MergeScripts.state(target.project.remotePath, repository, number)))) { "The answer of GitHub was not understood." }
+    }
+
+    fun markReady(projectId: String) = load(projectId) { target ->
+        val candidate = of(projectId).details?.candidate ?: return@load
+        val repository = repository(target.project) ?: return@load
+        read(target, MergeScripts.ready(target.project.remotePath, repository, candidate.pullRequest ?: return@load))
+        val details = describe(target, candidate.copy(draft = false))
+        change(projectId) { it.copy(details = details) }
+    }
+
+    /** Looks at everything again and merges only if the owner's view still holds. */
+    fun merge(projectId: String) {
+        val seen = of(projectId).details ?: return
+        if (of(projectId).running != null || seen.mergeBlocker(of(projectId).runOf(seen.revision.branch)) != null) return
+        load(projectId) { target ->
+            change(projectId) { it.copy(merging = true) }
+            try {
+                val project = target.project
+                val now = describe(target, seen.candidate)
+                change(projectId) { it.copy(details = now) }
+                check(now.revision == seen.revision && now.assessment.policy.hash == seen.assessment.policy.hash) { "A branch changed. Nothing was merged." }
+                val run = withContext(Dispatchers.IO) { store.load(target.profile, project) }.firstOrNull { it.revision == now.revision }
+                now.mergeBlocker(run)?.let { error("$it. Nothing was merged.") }
+                val pull = now.pullRequest!!
+                val output = read(target, MergeScripts.merge(project.remotePath, repository(project)!!, pull.number, now.revision, pull.method!!))
+                val commit = MergeScripts.parse(output)?.mergeCommit.orEmpty()
+                val tree = MergeScripts.parseTree(output)
+                val record = MergeRecord(commit, System.currentTimeMillis(), if (tree == null || run!!.tree.isEmpty()) null else tree == run.tree)
+                store.save(target.profile, project, run!!.copy(merged = record))
+                change(projectId) { state ->
+                    state.copy(details = null, runs = store.load(target.profile, project), candidates = state.candidates.filterNot { it.branch == now.revision.branch })
+                }
+            } finally {
+                change(projectId) { it.copy(merging = false) }
+            }
+        }
     }
 
     /** Without rules in the repository, the project's own Test and Build have to pass. */
@@ -164,8 +218,9 @@ class ChecksViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 val target = withContext(Dispatchers.IO) { target(projectId) }
                 val steps = steps(target)
-                val previous = withContext(Dispatchers.IO) { store.load(target.profile, target.project) }.firstOrNull { it.revision.branch == details.revision.branch }
-                val plan = CheckPlan(details.revision, details.assessment, details.selected, details.reason, details.fromRepository, reuse)
+                val previous = withContext(Dispatchers.IO) { store.load(target.profile, target.project) }.firstOrNull { it.revision.branch == details.revision.branch && it.merged == null }
+                val plan = CheckPlan(details.revision, details.assessment, details.selected, details.reason, details.fromRepository, reuse,
+                    details.candidate.pullRequest, details.candidate.title)
                 CheckRunner(target.project.remotePath, projectId, plan, previous, object : CheckHost {
                     override suspend fun probe(script: String) = steps.probe(script)
 

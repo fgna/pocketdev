@@ -20,7 +20,8 @@ class CheckRunStore(context: Context) {
     }.getOrDefault(emptyList())
 
     fun save(profile: SshProfile, project: ProjectConfig, run: CheckRun) {
-        val runs = (listOf(run) + load(profile, project).filterNot { it.revision.branch == run.revision.branch }).take(MAXIMUM_RUNS)
+        // A branch name can be used again. What was merged from it stays on record.
+        val runs = (listOf(run) + load(profile, project).filterNot { it.revision == run.revision || it.merged == null && it.revision.branch == run.revision.branch }).take(MAXIMUM_RUNS)
         prefs.edit().putString(project.id, JSONObject().put("place", place(profile, project)).put("runs", gson.toJson(runs, type)).toString()).apply()
     }
 

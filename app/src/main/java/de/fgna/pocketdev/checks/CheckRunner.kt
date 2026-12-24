@@ -16,6 +16,8 @@ data class CheckPlan(
     /** False if the commands come from the project's Test and Build buttons, because the repository has no rules. */
     val fromRepository: Boolean = true,
     val reuse: Boolean = true,
+    val pullRequest: Int? = null,
+    val title: String = "",
 )
 
 /** Connects a run to its place on the phone. */
@@ -61,6 +63,7 @@ class CheckRunner(
             },
             startedAtMs = host.now(), level = chosen, recommended = assessment.recommended.label,
             openFailures = previous?.takeIf { it.revision == plan.revision }?.openFailures.orEmpty(),
+            pullRequest = plan.pullRequest, title = plan.title,
             rationale = listOf(assessment.reason, if (assessment.belowRecommendation(plan.selected)) "The owner left out recommended checks." else "", plan.reason.trim()).filter { it.isNotEmpty() }.joinToString(" "),
         ))
         var copy: CheckScripts.Prepared? = null

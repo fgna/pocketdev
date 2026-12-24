@@ -232,4 +232,156 @@ class ChecksViewModelTest {
         assertEquals(StageStatus.PASSED, run().statuses()["unit"])
         assertNull(state.runs.first().blocker())
     }
+
+    /** A stand-in for GitHub: gh keeps one pull request in files and merges with real Git. */
+    private fun LocalSshd.pullRequest(branch: String) {
+        val tools = File(home, "tools").apply { mkdirs() }
+        File(home, ".bash_profile").writeText("export PATH=\"${tools.path}:/usr/bin:/bin\"\n")
+        File(home, ".profile").writeText("export PATH=\"${tools.path}:/usr/bin:/bin\"\n")
+        File(home, "pr").apply { mkdirs() }.also {
+            mapOf("state" to "OPEN", "draft" to "true", "merge" to "CLEAN", "review" to "", "checks" to "", "commit" to "null").forEach { (name, value) -> File(it, name).writeText(value) }
+        }
+        File(tools, "gh").apply {
+            writeText(
+                """
+                #!/bin/bash
+                cd ~/pr; echo "@*" >> log
+                head="@(git -C ../app.git rev-parse refs/heads/$branch)"
+                case "@1 @2" in
+                  "pr list") echo "[{\"number\":7,\"title\":\"A change\",\"headRefName\":\"$branch\",\"headRefOid\":\"@head\",\"baseRefName\":\"main\",\"isDraft\":@(cat draft),\"isCrossRepository\":false}]" ;;
+                  "pr view") echo "{\"number\":7,\"state\":\"@(cat state)\",\"isDraft\":@(cat draft),\"headRefOid\":\"@head\",\"baseRefName\":\"main\",\"mergeStateStatus\":\"@(cat merge)\",\"reviewDecision\":\"@(cat review)\",\"statusCheckRollup\":[@(cat checks)],\"mergeCommit\":@(cat commit)}" ;;
+                  "repo view") echo '{"mergeCommitAllowed":true,"squashMergeAllowed":true,"rebaseMergeAllowed":false,"viewerDefaultMergeMethod":"MERGE"}' ;;
+                  "pr ready") echo false > draft ;;
+                  "pr merge")
+                    [ ! -e before ] || sh ./before
+                    [ ! -e refuse ] || { echo 'GraphQL: You are not authorized to merge' >&2; exit 1; }
+                    head="@(git -C ../app.git rev-parse refs/heads/$branch)"
+                    case "@*" in *"--match-head-commit @head"*) ;; *) echo 'Head branch was modified' >&2; exit 1 ;; esac
+                    rm -rf ../hub; git clone -q ../app.git ../hub; cd ../hub
+                    git -c user.name=t -c user.email=t@example.org merge -q --no-ff -m merged "@head" && git push -q origin main || exit 1
+                    echo "{\"oid\":\"@(git rev-parse HEAD)\"}" > ../pr/commit; echo MERGED > ../pr/state
+                    [ ! -e ../pr/drop ] || { echo 'connection lost' >&2; exit 1; } ;;
+                  *) exit 1 ;;
+                esac
+                """.trimIndent().replace("@", "$") + "\n",
+            )
+            setExecutable(true, false)
+        }
+        ProjectConfigRepository(app).upsert(ProjectConfig("app", "$home/app", "sh unit.sh", "true", id = "app", githubRepository = "me/app"))
+    }
+
+    private fun LocalSshd.set(name: String, value: String) = File(home, "pr/$name").writeText(value)
+    private fun LocalSshd.merges() = File(home, "pr/log").readLines().count { it.startsWith("pr merge") }
+    private fun LocalSshd.main() = shell("git -C app.git rev-parse main")
+    private val gate get() = state.details!!.mergeBlocker(state.runOf(state.details!!.revision.branch))
+
+    /** Presses Merge and waits. */
+    private fun merge() {
+        vm.merge("app")
+        await("merge") { !state.loading }
+    }
+
+    @Test fun onlyWhatWasCheckedIsMerged() = withProject { sshd ->
+        sshd.push("feature", "echo 'good news' > ui.txt")
+        sshd.pullRequest("feature")
+        val before = sshd.main()
+        open("feature")
+        assertEquals("Not checked yet", gate)
+        vm.toggle("app", "ui")
+        val partly = run()
+        assertEquals(StageStatus.SKIPPED, partly.statuses()["ui"])
+        assertEquals("The pull request is a draft", gate)
+        merge()
+        vm.markReady("app")
+        await("ready") { !state.loading }
+        assertNull("$state", gate)
+
+        // Something changes between the owner's look and the tap.
+        for ((name, value, reason) in listOf(
+            Triple("review", "REVIEW_REQUIRED", "A required review is missing"), Triple("merge", "BLOCKED", "The branch protection on GitHub does not allow this merge yet"),
+            Triple("checks", """{"name":"scan","status":"COMPLETED","conclusion":"FAILURE"}""", "Failed on GitHub: scan"),
+        )) {
+            open("feature")
+            val usual = File(sshd.home, "pr/$name").readText()
+            sshd.set(name, value)
+            merge()
+            assertEquals("$reason. Nothing was merged.", state.error)
+            sshd.set(name, usual)
+        }
+        open("feature")
+        sshd.push("main", "echo more > more.txt")
+        merge()
+        assertEquals("A branch changed. Nothing was merged.", state.error)
+        assertEquals("main changed after the checks", gate)
+        assertEquals("nothing reached GitHub", 0, sshd.merges())
+
+        // A failed check blocks, also one that is optional.
+        sshd.push("feature", "echo bad > ui.txt")
+        open("feature")
+        run()
+        assertEquals("Failed: Browser", gate)
+        merge()
+        assertEquals(0, sshd.merges())
+        sshd.push("feature", "echo good again > ui.txt")
+        open("feature")
+        assertEquals("feature changed after the checks", state.details!!.mergeBlocker(state.runs.first()))
+        run()
+        assertNull(gate)
+
+        // A commit that arrives in the last moment is refused by GitHub, and so is a missing right.
+        val main = sshd.main()
+        assertNotEquals(before, main)
+        sshd.set("refuse", "")
+        merge()
+        assertTrue(state.error, state.error!!.contains("not authorized"))
+        File(sshd.home, "pr/refuse").delete()
+        assertEquals(main, sshd.main())
+
+        open("feature")
+        merge()
+        assertNull(state.error)
+        val run = state.runs.first { it.merged != null }
+        assertEquals(sshd.main(), run.merged!!.commit)
+        assertEquals(true, run.merged!!.asChecked)
+        assertEquals(7 to "A change", run.pullRequest to run.title)
+        assertNull(state.details)
+        assertTrue(state.candidates.none { it.branch == "feature" })
+        assertEquals("the project folder is not switched or updated", "main", sshd.shell("cd app; git branch --show-current"))
+        assertEquals(before, sshd.shell("cd app; git rev-parse HEAD"))
+        // The record survives a restart and new runs of a branch with the same name.
+        vm = ChecksViewModel(app)
+        sshd.push("feature", "echo x > x.txt")
+        sshd.set("state", "OPEN")
+        open("feature")
+        run()
+        assertEquals(1, state.runs.count { it.merged != null })
+        assertEquals(2, state.runs.count { it.revision.branch == "feature" })
+    }
+
+    @Test fun lostAnswersAndLateChangesAreReportedAsTheyAre() = withProject { sshd ->
+        sshd.push("feature", "echo 'good news' > ui.txt")
+        sshd.pullRequest("feature")
+        sshd.set("draft", "false")
+        open("feature")
+        run()
+        // The head moves right before GitHub merges.
+        sshd.set("before", "rm -rf ../late; git clone -q -b feature ../app.git ../late; cd ../late; git -c user.name=t -c user.email=t@example.org commit -q --allow-empty -m late; git push -q origin feature")
+        val main = sshd.main()
+        merge()
+        assertTrue(state.error, state.error!!.contains("Head branch was modified"))
+        assertEquals(main, sshd.main())
+        File(sshd.home, "pr/before").delete()
+
+        // The target moves right before GitHub merges: that cannot be prevented, so it has to be visible.
+        open("feature")
+        run()
+        sshd.set("before", "rm -rf ../late; git clone -q ../app.git ../late; cd ../late; echo late > late.txt; git add -A; git -c user.name=t -c user.email=t@example.org commit -q -m late; git push -q origin main")
+        // The answer of gh is lost, although the merge happened.
+        sshd.set("drop", "")
+        merge()
+        assertNull(state.error)
+        val merged = state.runs.first { it.merged != null }.merged!!
+        assertEquals(sshd.main(), merged.commit)
+        assertEquals(false, merged.asChecked)
+    }
 }

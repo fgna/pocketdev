@@ -42,6 +42,9 @@ data class CheckRun(
     val openFailures: Set<String> = emptySet(),
     /** Something outside the checks went wrong, for example a merge conflict. */
     val problem: String? = null,
+    val pullRequest: Int? = null,
+    val title: String = "",
+    val merged: MergeRecord? = null,
 ) {
     fun with(result: CheckResult) = copy(
         results = results.map { if (it.id == result.id) result else it },

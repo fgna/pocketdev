@@ -31,7 +31,7 @@ internal object CheckScripts {
         values.fold(template.trimIndent().replace("@", "$")) { script, (name, value) -> script.replace("<<$name>>", quote(value)) }
     private fun quote(text: String) = ProjectCommandBuilder.shellQuote(text)
 
-    private fun enter(projectPath: String) =
+    fun enter(projectPath: String) =
         "cd ${quote(projectPath)} 2>/dev/null || { echo 'The project folder does not exist on the server.' >&2; exit 3; }\n" + shell(
             """
             export GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0

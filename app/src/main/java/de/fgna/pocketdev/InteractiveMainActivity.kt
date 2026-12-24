@@ -107,6 +107,7 @@ class InteractiveMainActivity : ComponentActivity() {
 private fun PocketDevInteractiveApp(vm: PocketDevViewModel, overview: OverviewViewModel, checks: ChecksViewModel) {
     val state by vm.state.collectAsState()
     val checksState by checks.state.collectAsState()
+    val overviewState by overview.state.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val command = state.command
@@ -197,6 +198,9 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel, overview: OverviewVi
                 onReason = { checks.setReason(projectId, it) },
                 onRun = { reuse -> checks.run(projectId, reuse) },
                 onStop = { checks.stop(projectId) },
+                onReady = { checks.markReady(projectId) },
+                onMerge = { checks.merge(projectId) },
+                onGetApk = if (overviewState.projects.none { it.projectId == projectId && it.android }) null else ({ navigate("Workspace"); vm.getApkFor(projectId) }),
             )
         } else if (showFiles) {
             FileTransferScreen(
