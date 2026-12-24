@@ -41,6 +41,7 @@ import de.fgna.pocketdev.project.ActionProfileResolver
 import de.fgna.pocketdev.project.TypedCommand
 import de.fgna.pocketdev.project.WorkspaceTab
 import de.fgna.pocketdev.project.WorkspaceTabSelection
+import de.fgna.pocketdev.overview.InstalledPackage
 import de.fgna.pocketdev.ssh.AuthMode
 import de.fgna.pocketdev.ssh.DEFAULT_SERVER_ID
 import de.fgna.pocketdev.ssh.CommandEvent
@@ -983,6 +984,9 @@ class PocketDevViewModel(
             destinationDir = File(getApplication<Application>().cacheDir, "artifacts/${target.tabId}"),
             expectedSha256 = expectedSha256,
         )
+        withContext(Dispatchers.IO) { InstalledPackage.nameOf(getApplication(), downloaded.localFile) }?.let { name ->
+            apkEvidence.save(target.profile, target.project, apkEvidence.load(target.profile, target.project).copy(packageName = name))
+        }
         updateSession(target.tabId) {
             it.copy(
                 artifact = ArtifactDownloadState(
@@ -1029,6 +1033,15 @@ class PocketDevViewModel(
             refreshGitKeyStatus(target.profile.id)
             refreshGitBranch(tabId)
         }
+    }
+
+    /** Opens the project and starts Get APK, unless its commands ask for a confirmation in the workspace first. */
+    fun getApkFor(projectId: String) {
+        selectProject(projectId)
+        val state = _state.value
+        val project = state.projects.firstOrNull { it.id == projectId } ?: return
+        val steps = runCatching { ProjectCommandBuilder.availableActions(project, state.actionProfiles) }.getOrDefault(emptyList())
+        if (steps.none { it.id in setOf("test", "build") && it.requiresConfirmation }) getApk()
     }
 
     private fun workflowHost(target: ApkTarget) = object : ApkWorkflowHost {

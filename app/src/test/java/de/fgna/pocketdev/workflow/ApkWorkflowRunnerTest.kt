@@ -213,7 +213,7 @@ class ApkWorkflowRunnerTest {
         // An ignored file is no source, but the result must not be reused.
         during = { write("local.properties", "time=${System.nanoTime()}") }
         assertStages(getApk(), passed, passed, passed, passed)
-        assertEquals(ApkEvidence(), evidence)
+        assertEquals(ApkEvidence(), evidence.copy(revisions = emptyMap()))
         during = {}
         assertStages(getApk(), passed, passed, passed, passed)
         assertEquals(listOf(test, build), commands)
@@ -261,5 +261,24 @@ class ApkWorkflowRunnerTest {
         assertEquals("Choose the APK", note(ApkStage.RETRIEVE))
         assertStages(getApk(build = both, apkPath = "app/build/outputs/apk/debug/extra.apk"), passed, reused, reused, passed)
         assertEquals("app/build/outputs/apk/debug/extra.apk", retrieved.last().first)
+    }
+
+    @Test fun everyApkRemembersTheCommitItWasBuiltFrom() {
+        fun revision() = evidence.revisions[run(project, "sha256sum '${apk.path}'").output.take(64)]
+        fun head() = run(project, "git rev-parse HEAD").output.trim()
+        getApk()
+        val first = head()
+        assertEquals(Revision(first, true), revision())
+        write("src.txt", "two")
+        getApk()
+        assertEquals(Revision(first, false), revision())
+        commit()
+        write("make.sh", "true")
+        commit()
+        // This build does not touch the APK, so nothing says that it matches the new commit.
+        getApk()
+        assertEquals(Revision(first, false), revision())
+        getApk(build = "sh make.sh assembleDebug # gradle")
+        assertEquals(Revision(head(), true), revision())
     }
 }

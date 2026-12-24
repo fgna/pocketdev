@@ -4,7 +4,9 @@ import android.content.Context
 import de.fgna.pocketdev.project.ProjectConfig
 import de.fgna.pocketdev.ssh.SshProfile
 import de.fgna.pocketdev.workflow.ApkEvidence
+import de.fgna.pocketdev.workflow.Revision
 import de.fgna.pocketdev.workflow.StageEvidence
+import org.json.JSONArray
 import org.json.JSONObject
 
 /** Remembers successful tests and builds for each project on each server. Holds hashes, never file contents. */
@@ -15,11 +17,16 @@ class ApkEvidenceStore(context: Context) {
         val saved = JSONObject(prefs.getString(project.id, null) ?: return ApkEvidence())
         if (saved.getString("place") != place(profile, project)) return ApkEvidence()
         val apks = saved.getJSONObject("apks")
-        ApkEvidence(saved.stage("test"), saved.stage("build"), apks.keys().asSequence().associateWith(apks::getString))
+        ApkEvidence(saved.stage("test"), saved.stage("build"), apks.keys().asSequence().associateWith(apks::getString),
+            saved.revisions(), saved.optString("package").ifEmpty { null })
     }.getOrDefault(ApkEvidence())
 
     fun save(profile: SshProfile, project: ProjectConfig, evidence: ApkEvidence) {
         val json = JSONObject().put("place", place(profile, project)).put("apks", JSONObject(evidence.apks))
+            .put("package", evidence.packageName.orEmpty())
+            .put("revisions", JSONArray(evidence.revisions.map { (sha256, revision) ->
+                JSONObject().put("apk", sha256).put("commit", revision.commit).put("clean", revision.clean)
+            }))
         evidence.test?.let { json.put("test", it.json()) }
         evidence.build?.let { json.put("build", it.json()) }
         prefs.edit().putString(project.id, json.toString()).apply()
@@ -30,6 +37,11 @@ class ApkEvidenceStore(context: Context) {
     /** The same project on another server, account or folder starts without evidence. */
     private fun place(profile: SshProfile, project: ProjectConfig) =
         listOf(profile.username, profile.host, profile.port, profile.hostKeySha256, project.remotePath).joinToString("\n")
+
+    private fun JSONObject.revisions(): Map<String, Revision> {
+        val list = optJSONArray("revisions") ?: return emptyMap()
+        return (0 until list.length()).map(list::getJSONObject).associate { it.getString("apk") to Revision(it.getString("commit"), it.getBoolean("clean")) }
+    }
 
     private fun JSONObject.stage(name: String) =
         optJSONObject(name)?.let { StageEvidence(it.getString("command"), it.getString("sources"), it.getString("surroundings")) }

@@ -90,6 +90,7 @@ fun PocketDevApp(
     vm: PocketDevViewModel = viewModel(),
     onFiles: (() -> Unit)? = null,
     onTerminal: (() -> Unit)? = null,
+    onOverview: (() -> Unit)? = null,
     onStartAgent: (AgentLaunch) -> Unit = {},
     navigationRequest: String? = null,
     onNavigationHandled: () -> Unit = {},
@@ -166,6 +167,7 @@ fun PocketDevApp(
                 onProjects = { projectSwitcherOpen = true },
                 onFiles = onFiles,
                 onTerminal = onTerminal,
+                onOverview = onOverview,
                 onSelectProject = { tabId ->
                     vm.selectTab(tabId)
                     issueDraft = null
@@ -416,6 +418,7 @@ private fun PocketDevHome(
     onProjects: () -> Unit,
     onFiles: (() -> Unit)?,
     onTerminal: (() -> Unit)?,
+    onOverview: (() -> Unit)?,
     onSelectProject: (String) -> Unit,
     onOpenTab: (String) -> Unit,
     onCloseTab: (String) -> Unit,
@@ -517,6 +520,10 @@ private fun PocketDevHome(
                                 expanded = navigationMenuOpen,
                                 onDismissRequest = { navigationMenuOpen = false },
                             ) {
+                                if (onOverview != null) DropdownMenuItem(
+                                    text = { Text("Overview") },
+                                    onClick = { navigationMenuOpen = false; onOverview() },
+                                )
                                 DropdownMenuItem(
                                     text = { Text("Servers") },
                                     onClick = { navigationMenuOpen = false; onConfigure() },

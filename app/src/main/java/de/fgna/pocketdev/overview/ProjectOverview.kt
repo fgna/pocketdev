@@ -1,0 +1,151 @@
+package de.fgna.pocketdev.overview
+
+import de.fgna.pocketdev.project.ApkArtifactPath
+import de.fgna.pocketdev.workflow.ApkEvidence
+import de.fgna.pocketdev.workflow.Revision
+
+enum class StepState { CURRENT, PENDING, BLOCKED, UNKNOWN, NOT_APPLICABLE }
+
+data class Step(val state: StepState, val text: String)
+
+/** The package on this phone. [sha256] is read from the installed file itself, not from what was downloaded. */
+sealed interface InstalledApp {
+    /** No APK of the project was downloaded yet, so its package name is unknown. */
+    data object NoPackage : InstalledApp
+    data object Missing : InstalledApp
+    data class Found(val sha256: String?) : InstalledApp
+}
+
+/** Ordered by how much attention a project needs. */
+enum class OverviewStatus(val label: String) {
+    BLOCKED("Blocked"),
+    SYNC("Sync pending"),
+    BUILD("Build pending"),
+    INSTALL("Install pending"),
+    UNKNOWN("Unknown"),
+    CURRENT("Up to date"),
+}
+
+data class ProjectSteps(val sync: Step, val build: Step, val install: Step) {
+    val status: OverviewStatus
+        get() = when {
+            sync.state == StepState.BLOCKED -> OverviewStatus.BLOCKED
+            sync.state == StepState.PENDING -> OverviewStatus.SYNC
+            sync.state == StepState.UNKNOWN -> OverviewStatus.UNKNOWN
+            build.state == StepState.PENDING -> OverviewStatus.BUILD
+            build.state == StepState.UNKNOWN -> OverviewStatus.UNKNOWN
+            install.state == StepState.PENDING -> OverviewStatus.INSTALL
+            install.state == StepState.UNKNOWN -> OverviewStatus.UNKNOWN
+            else -> OverviewStatus.CURRENT
+        }
+
+    companion object {
+        /** Compares the checkout, its APK and the installed app with upstream main. What cannot be proven stays unknown. */
+        fun of(probe: ProjectProbe, android: Boolean, apkPath: String, evidence: ApkEvidence, installed: InstalledApp): ProjectSteps {
+            val none = Step(StepState.NOT_APPLICABLE, "Not an Android project")
+            val sync = sync(probe)
+            if (!android) return ProjectSteps(sync, none, none)
+            if (probe.state != ProjectProbe.State.OK) {
+                val unknown = Step(StepState.UNKNOWN, "Not compared")
+                return ProjectSteps(sync, unknown, unknown)
+            }
+            return ProjectSteps(sync, build(probe, apkPath, evidence), install(probe, evidence, installed))
+        }
+
+        private fun sync(probe: ProjectProbe): Step = when (probe.state) {
+            ProjectProbe.State.MISSING -> Step(StepState.UNKNOWN, "The project folder does not exist on the server")
+            ProjectProbe.State.NO_GIT -> Step(StepState.UNKNOWN, "Not a Git checkout")
+            ProjectProbe.State.NO_REMOTE -> Step(StepState.UNKNOWN, "The checkout has no remote named origin")
+            ProjectProbe.State.OFFLINE -> Step(StepState.UNKNOWN, probe.detail.ifBlank { "The repository could not be reached" })
+            ProjectProbe.State.OK -> {
+                val place = if (probe.branch == probe.main) "" else " · on ${probe.branch.ifEmpty { "no branch" }}"
+                val edits = if (probe.dirty) " · local edits" else ""
+                val main = "origin/${probe.main}"
+                when {
+                    probe.unfinished -> Step(StepState.BLOCKED, "A merge or rebase is not finished$place")
+                    probe.behind > 0 && probe.ahead > 0 ->
+                        Step(StepState.BLOCKED, "Diverged from $main: ${commits(probe.behind)} missing, ${probe.ahead} own$place$edits")
+                    probe.behind > 0 -> Step(StepState.PENDING, "${commits(probe.behind)} of $main missing$place$edits")
+                    else -> Step(StepState.CURRENT, "Contains $main ${short(probe.upstream)}" +
+                        (if (probe.ahead > 0) " · ${commits(probe.ahead)} ahead" else "") + place + edits)
+                }
+            }
+        }
+
+        private fun build(probe: ProjectProbe, apkPath: String, evidence: ApkEvidence): Step {
+            if (probe.apks.isEmpty()) return Step(StepState.PENDING, "No APK on the server")
+            val path = runCatching { ApkArtifactPath.select(apkPath, probe.apks.keys.toList()) }.getOrNull()
+                ?: return Step(StepState.UNKNOWN, "Several APKs, none is selected")
+            val sha256 = probe.apks[path] ?: return Step(StepState.PENDING, "The configured APK does not exist")
+            val revision = evidence.revisions[sha256] ?: return Step(StepState.UNKNOWN, "The APK was not built with Get APK")
+            if (probe.dirty && revision.commit == probe.head) {
+                return Step(StepState.UNKNOWN, "Built from ${short(revision.commit)}, the checkout has local edits")
+            }
+            return revision.compared(probe, "Built from")
+        }
+
+        private fun install(probe: ProjectProbe, evidence: ApkEvidence, installed: InstalledApp): Step = when (installed) {
+            InstalledApp.NoPackage -> Step(StepState.UNKNOWN, "No APK was downloaded yet")
+            InstalledApp.Missing -> Step(StepState.PENDING, "Not found on this phone")
+            is InstalledApp.Found -> evidence.revisions[installed.sha256]?.compared(probe, "Installed from")
+                ?: Step(StepState.UNKNOWN, "The installed version has an unknown origin")
+        }
+
+        private fun Revision.compared(probe: ProjectProbe, prefix: String): Step = when {
+            !clean -> Step(StepState.UNKNOWN, "$prefix ${short(commit)} with local edits")
+            // A checkout with own commits contains main as long as nothing is missing.
+            commit == probe.upstream || (commit == probe.head && probe.behind == 0) -> Step(StepState.CURRENT, "$prefix ${short(commit)}")
+            else -> Step(StepState.PENDING, "$prefix ${short(commit)}")
+        }
+
+        private fun short(commit: String) = commit.take(7)
+        private fun commits(count: Int) = if (count == 1) "1 commit" else "$count commits"
+    }
+}
+
+/** One row of the overview. */
+data class ProjectOverview(
+    val projectId: String,
+    val name: String,
+    val server: String,
+    val android: Boolean,
+    val steps: ProjectSteps? = null,
+    val mainAtMs: Long? = null,
+    val pullRequests: Int? = null,
+    val issues: Int? = null,
+    val pullRequestsUrl: String? = null,
+    val issuesUrl: String? = null,
+    /** When the values above were read. */
+    val checkedAtMs: Long? = null,
+    /** Why the latest check failed. The values above are then older. */
+    val error: String? = null,
+) {
+    /** Older values are shown, but never counted as the current state. */
+    val status: OverviewStatus get() = if (error != null || steps == null) OverviewStatus.UNKNOWN else steps.status
+}
+
+enum class OverviewSort(val label: String, val descendingFirst: Boolean) {
+    MAIN_DATE("Date of main", true),
+    STATUS("Status", false),
+    NAME("Name", false),
+    PULL_REQUESTS("Pull requests", true),
+    ISSUES("Issues", true),
+}
+
+/** Unknown values are last in both directions; equal ones are sorted by name. */
+fun List<ProjectOverview>.sorted(sort: OverviewSort, descending: Boolean): List<ProjectOverview> {
+    val key: (ProjectOverview) -> Comparable<Nothing>? = {
+        when (sort) {
+            OverviewSort.MAIN_DATE -> it.mainAtMs
+            OverviewSort.STATUS -> it.status.takeIf { status -> status != OverviewStatus.UNKNOWN }
+            OverviewSort.NAME -> it.name.lowercase()
+            OverviewSort.PULL_REQUESTS -> it.pullRequests
+            OverviewSort.ISSUES -> it.issues
+        }
+    }
+    val (known, unknown) = partition { key(it) != null }
+    val byName = known.sortedBy { it.name.lowercase() }
+    @Suppress("UNCHECKED_CAST")
+    val order = compareBy<ProjectOverview> { key(it) as Comparable<Any> }
+    return byName.sortedWith(if (descending) order.reversed() else order) + unknown.sortedBy { it.name.lowercase() }
+}

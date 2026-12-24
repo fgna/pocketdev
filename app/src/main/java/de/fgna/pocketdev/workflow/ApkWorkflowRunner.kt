@@ -151,6 +151,9 @@ class ApkWorkflowRunner(
         val (proof, result) = execute(command, outdated)
         val after = apks()
         save(evidence.copy(build = proof, apks = if (proof == null) emptyMap() else after))
+        // Gradle leaves an APK alone that already matches. Any other untouched APK may come from an earlier commit.
+        val written = after.filter { (path, sha256) -> before[path] != sha256 || GradleWrapper.builds(command, path) }.values
+        inputs.revision?.let { save(evidence.withRevision(written, it)) }
         val untouched = after.isNotEmpty() && after == before
         set(StageStatus.PASSED, if (untouched) "The APK is the same as before" else reuseNote(proof), result.output)
         return after

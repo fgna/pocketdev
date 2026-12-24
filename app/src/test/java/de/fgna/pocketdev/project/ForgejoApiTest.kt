@@ -7,7 +7,9 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ForgejoApiTest {
-    private fun check(response: String, path: String = ""): Pair<ForgejoCheck, String> =
+    private fun check(response: String, path: String = "") = exchange(response, path) { ForgejoApi.check(it, "secret") }
+
+    private fun <T> exchange(response: String, path: String = "", call: (ForgejoConfig) -> T): Pair<T, String> =
         ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
             var request = ""
             val worker = thread(isDaemon = true) {
@@ -17,7 +19,7 @@ class ForgejoApiTest {
                     socket.getOutputStream().write(response.toByteArray())
                 }
             }
-            val result = ForgejoApi.check(ForgejoConfig("http://127.0.0.1:${server.localPort}$path", allowHttp = true), "secret")
+            val result = call(ForgejoConfig("http://127.0.0.1:${server.localPort}$path", allowHttp = true))
             worker.join(5000)
             result to request
         }
@@ -50,5 +52,16 @@ class ForgejoApiTest {
                 ForgejoApi.check(ForgejoConfig("http://127.0.0.1:1", allowHttp = true), token)
             }
         }
+    }
+
+    @Test fun countsComeFromTheHeaderAndAreNeverGuessed() {
+        fun count(response: String, token: String? = "secret") = exchange(response, "/git") { ForgejoApi.openCount(it, token, "me/app", "issues") }
+        val (seven, request) = count("HTTP/1.1 200 OK\r\nServer: x\r\nx-total-count: 7\r\n\r\n[]")
+        assertEquals(7, seven)
+        assertTrue(request, request.startsWith("GET /git/api/v1/repos/me/app/issues?state=open&limit=1&type=issues HTTP/1.1"))
+        assertEquals(0, count("HTTP/1.1 200 OK\r\nX-Total-Count: 0\r\n\r\n[]").first)
+        assertNull(count("HTTP/1.1 200 OK\r\n\r\nX-Total-Count: 9").first)
+        assertNull(count("HTTP/1.1 404 Not Found\r\nX-Total-Count: 9\r\n\r\n").first)
+        assertFalse(count("HTTP/1.1 200 OK\r\n\r\n", null).second.contains("Authorization"))
     }
 }

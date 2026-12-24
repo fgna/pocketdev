@@ -39,4 +39,14 @@ class GradleWrapperTest {
             assertEquals(own, locate(own, "elsewhere/gradlew"))
         }
     }
+
+    @Test fun recognizesWhichApkACommandBuilds() {
+        val debug = "app/build/outputs/apk/debug/app-debug.apk"
+        assertTrue(GradleWrapper.builds("./gradlew assembleDebug", debug))
+        assertTrue(GradleWrapper.builds("./gradlew :app:assembleFreeDebug", "app/build/outputs/apk/free/debug/app-free-debug.apk"))
+        assertFalse(GradleWrapper.builds("./gradlew assembleRelease", debug))
+        assertFalse(GradleWrapper.builds("./gradlew testDebug", debug))
+        assertFalse(GradleWrapper.builds("make assembleDebug", debug))
+        assertFalse(GradleWrapper.builds("./gradlew assembleDebug", "dist/app.apk"))
+    }
 }
