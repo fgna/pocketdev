@@ -692,6 +692,7 @@ private fun PocketDevHome(
                                     }
                                 }
                                 artifact.localPath?.let { localPath ->
+                                    InstallStatusView(localPath, artifact.sha256)
                                     OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { onOpenArtifact(localPath) }, enabled = !artifact.downloading) { Text("Open APK") }
                                 }
                             }

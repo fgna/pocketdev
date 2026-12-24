@@ -78,7 +78,7 @@ internal fun ApkWorkflowView(workflow: ApkWorkflow) {
 private const val OUTPUT_TAIL = 4_000
 
 @Composable
-private fun StageSymbol(status: StageStatus) = when (status) {
+internal fun StageSymbol(status: StageStatus) = when (status) {
     StageStatus.RUNNING -> CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
     StageStatus.PASSED, StageStatus.REUSED -> Text("✓", color = MaterialTheme.colorScheme.primary)
     StageStatus.FAILED -> Text("✕", color = MaterialTheme.colorScheme.error)
