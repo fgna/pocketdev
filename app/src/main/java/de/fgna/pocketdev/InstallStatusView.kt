@@ -43,7 +43,7 @@ internal fun InstallStatusView(localPath: String, sha256: String?) {
         is InstalledApp.Found -> when {
             app.sha256 == null || sha256 == null -> "Installed, but the build cannot be compared" to false
             app.sha256.equals(sha256, ignoreCase = true) -> "This APK is installed" to true
-            else -> "Another build is installed" to false
+            else -> "Not installed yet, tap Open APK" to false
         }
     }
     Row(

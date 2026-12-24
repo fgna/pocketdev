@@ -48,7 +48,7 @@ class InstallStatusViewTest {
         compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         expect("Not installed yet")
         install("old")
-        expect("Another build is installed")
+        expect("Not installed yet, tap Open APK")
         install("new")
         expect("This APK is installed")
     }
