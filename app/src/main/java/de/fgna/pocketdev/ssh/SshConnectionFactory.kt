@@ -1,6 +1,8 @@
 package de.fgna.pocketdev.ssh
 
 import com.hierynomus.sshj.key.KeyAlgorithms
+import org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers
+import org.bouncycastle.asn1.pkcs.PrivateKeyInfo
 import net.schmizz.keepalive.KeepAliveProvider
 import net.schmizz.sshj.DefaultSecurityProviderConfig
 import net.schmizz.sshj.SSHClient
@@ -113,6 +115,21 @@ internal object SshConnectionFactory {
         }
     }
 
+    /**
+     * SSHJ needs the public part of an RSA key, which Android's key factory does not hand out for "BEGIN PRIVATE KEY"
+     * (PKCS#8). Such a file only wraps an "RSA PRIVATE KEY", which works everywhere. Other keys stay as they are.
+     */
+    private fun rsaWithoutWrapper(secret: String): String {
+        if (!secret.trimStart().startsWith("-----BEGIN PRIVATE KEY-----")) return secret
+        return runCatching {
+            val content = secret.substringAfter("-----BEGIN PRIVATE KEY-----").substringBefore("-----END")
+            val key = PrivateKeyInfo.getInstance(Base64.getMimeDecoder().decode(content))
+            if (key.privateKeyAlgorithm.algorithm != PKCSObjectIdentifiers.rsaEncryption) return secret
+            val rsa = Base64.getMimeEncoder(64, byteArrayOf('\n'.code.toByte())).encodeToString(key.parsePrivateKey().toASN1Primitive().encoded)
+            "-----BEGIN RSA PRIVATE KEY-----\n$rsa\n-----END RSA PRIVATE KEY-----\n"
+        }.getOrDefault(secret)
+    }
+
     fun authenticate(client: SSHClient, profile: SshProfile, secret: String) {
         require(profile.hostKeySha256.isNotBlank()) { "Trust this SSH host in PocketDev first." }
         when (profile.authMode) {
@@ -120,7 +137,7 @@ internal object SshConnectionFactory {
             // SSHJ accepts key contents directly; no exported or temporary private-key file.
             AuthMode.PRIVATE_KEY -> {
                 val keys = try {
-                    client.loadKeys(secret, null, null)
+                    client.loadKeys(rsaWithoutWrapper(secret), null, null)
                 } catch (error: java.io.IOException) {
                     // Says what arrived without revealing any of it.
                     val header = if (secret.trimStart().startsWith("-----BEGIN ")) "starts with a BEGIN line" else "has no BEGIN line"
