@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -36,6 +37,14 @@ class SshdIntegrationTest {
 
     @Test fun rsaHostAndClientKeysStillConnect() = LocalSshd("rsa", "rsa").use { sshd ->
         assertEquals(0 to "ok", run(sshd, "printf ok"))
+    }
+
+    @Test fun unreadableKeyIsDescribedWithoutShowingIt() = LocalSshd().use { sshd ->
+        val body = sshd.clientKey.substringAfter('\n')
+        val error = failure(sshd.profile, body)
+        assertEquals(SshFailureKind.AUTHENTICATION, error.kind)
+        assertTrue(error.message, error.message.contains("${body.length} characters, has no BEGIN line"))
+        assertFalse(error.message, error.message.contains(body.take(10)))
     }
 
     @Test fun brokenAlgorithmsAreRefused() {
@@ -119,10 +128,10 @@ class SshdIntegrationTest {
                 val job = launch(Dispatchers.IO) {
                     session.run(sshd.profile, sshd.clientKey, "/tmp", { 80 to 24 }) { screen.accept(it) }
                 }
-                while (!session.send("read -r -p 'Reply: ' x; echo \"got:\$x\"\n")) Thread.sleep(20)
-                while (screen.render().lines().none { it.startsWith("Reply:") }) Thread.sleep(20)
+                while (!session.send("read -r -p 'Reply: ' x; echo \"got:\$x\"\n")) delay(1)
+                while (screen.render().lines().none { it.startsWith("Reply:") }) delay(1)
                 assertTrue(session.send("hello\r"))
-                while (!screen.render().contains("got:hello")) Thread.sleep(20)
+                while (!screen.render().contains("got:hello")) delay(1)
                 session.close()
                 job.join()
             }

@@ -2,6 +2,7 @@ package de.fgna.pocketdev.project
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GradleWrapperTest {
@@ -23,6 +24,13 @@ class GradleWrapperTest {
         assertEquals(command, locate(command, "gradlew", "android/gradlew"))
         assertEquals("(cd ./android/ && ./gradlew test)", locate("(cd ./android/ && ./gradlew test)", "gradlew", "android/gradlew"))
         assertEquals("(cd app && ./gradlew test)", locate("(cd app && ./gradlew test)", "one/gradlew", "two/gradlew"))
+    }
+
+    @Test fun onlyTestAndBuildWithTheirUsualCommandsAreCorrected() {
+        assertTrue(GradleWrapper.isDefaultAction("test", command))
+        assertTrue(GradleWrapper.isDefaultAction("build", "./gradlew assembleDebug"))
+        assertFalse(GradleWrapper.isDefaultAction("custom-1", command))
+        assertFalse(GradleWrapper.isDefaultAction("test", "(cd wear && ./gradlew test)"))
     }
 
     @Test fun ownCommandsAreNeverTouched() {

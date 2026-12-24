@@ -141,9 +141,13 @@ class WorkspaceFunctionsTest {
         gradle("app/apps/my phone")
         assertEquals("(cd './apps/my phone' && ./gradlew test)", press("test"))
         assertEquals("$app/apps/my phone test", vm.state.value.command.stdout.trim())
-        // Typed commands run as entered, and the saved project keeps its own.
-        vm.run("./gradlew test")
-        assertEquals("./gradlew test", vm.state.value.command.command)
+        // Typed commands run as entered, even with the text of a button, and the saved project keeps its own.
+        for (typed in listOf("./gradlew test", test)) {
+            assertTrue(vm.prepareProjectAction("test"))
+            vm.run(typed)
+            assertEquals(typed, vm.state.value.command.command)
+            assertNotEquals(0, vm.state.value.command.exitCode)
+        }
         assertEquals(test, ProjectConfigRepository(this.app).load().projects.single().testCommand)
     }
 
@@ -443,7 +447,15 @@ class WorkspaceFunctionsTest {
         vm.await("home") { it.terminalAvailable && it.currentWorkingDirectory != "${sshd.home}/gone" }
         vm.run("echo works")
         assertEquals(vm.state.value.command.stderr, "works", vm.state.value.command.stdout.trim())
-        // An ordinary failure keeps the directory.
+        // Ordinary failures keep the directory, even if the command replaced the shell that reports it.
+        vm.run("cd ~; mkdir kept; cd kept")
+        vm.run("exec sh -c 'exit 1'")
+        assertEquals(1, vm.state.value.command.exitCode)
+        vm.await("check of the directory") { state ->
+            repeat(50) { Shadows.shadowOf(Looper.getMainLooper()).idleFor(20, TimeUnit.MILLISECONDS); Thread.sleep(20) }
+            state.sshStatus.state == CheckState.OK
+        }
+        assertEquals("${sshd.home}/kept", vm.state.value.currentWorkingDirectory)
         vm.run("cd ~; false")
         assertEquals(1, vm.state.value.command.exitCode)
         assertEquals(sshd.home.path, vm.state.value.currentWorkingDirectory)

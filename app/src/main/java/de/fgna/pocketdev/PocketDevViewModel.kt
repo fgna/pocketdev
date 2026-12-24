@@ -68,6 +68,8 @@ data class ProjectSessionState(
     val artifact: ArtifactDownloadState = ArtifactDownloadState(),
     val workingDirectory: String? = null,
     val gitBranch: String? = null,
+    /** The command field holds an unedited default Test or Build command. */
+    val findsGradle: Boolean = false,
 )
 
 data class ProjectCreateRequest(
@@ -676,7 +678,10 @@ class PocketDevViewModel(
                 return false
             }
         updateSession(tabId) { session ->
-            session.copy(workingDirectory = project.remotePath, command = session.command.copy(command = command))
+            session.copy(
+                workingDirectory = project.remotePath, command = session.command.copy(command = command),
+                findsGradle = GradleWrapper.isDefaultAction(actionId, command),
+            )
         }
         return true
     }
@@ -962,7 +967,7 @@ class PocketDevViewModel(
                         command = session.command.copy(command = request.command, running = false),
                     )
                 }
-                runCommandFor(request.tabId, skipProjectCheck = true)
+                runCommandFor(request.tabId)
             }
         }
     }
@@ -993,7 +998,7 @@ class PocketDevViewModel(
 
     fun setCommand(command: String) {
         val tabId = _state.value.commandSessionId ?: return
-        updateSession(tabId) { it.copy(command = it.command.copy(command = command)) }
+        updateSession(tabId) { it.copy(command = it.command.copy(command = command), findsGradle = false) }
     }
 
     fun prepareParentDirectory(): Boolean {
@@ -1002,7 +1007,7 @@ class PocketDevViewModel(
         val session = _state.value.sessions[tabId] ?: return false
         if (session.command.running) return false
         updateSession(tabId) {
-            it.copy(command = it.command.copy(command = "cd .. && pwd"))
+            it.copy(command = it.command.copy(command = "cd .. && pwd"), findsGradle = false)
         }
         return true
     }
@@ -1021,6 +1026,7 @@ class PocketDevViewModel(
             it.copy(
                 workingDirectory = project.remotePath,
                 command = it.command.copy(command = command),
+                findsGradle = false,
             )
         }
         return true
@@ -1052,10 +1058,8 @@ class PocketDevViewModel(
         if (commandText.isEmpty()) return
 
         if (project != null && !skipProjectCheck) {
-            // Only the project's own buttons are corrected; typed commands run exactly as entered.
-            val findsGradle = session.workingDirectory == project.remotePath && GradleWrapper.isPlainCommand(commandText) &&
-                runCatching { ProjectCommandBuilder.availableActions(project, state.actionProfiles) }.getOrDefault(emptyList())
-                    .any { it.command.trim() == commandText }
+            // Typed commands run exactly as entered, even if they match a button.
+            val findsGradle = session.findsGradle && session.workingDirectory == project.remotePath
             updateSession(tabId) {
                 it.copy(command = it.command.copy(running = true, executedCommand = it.command.command.trim(), startedAtMs = null, inputPrompt = null, inputPromptGeneration = 0, stdout = "", stderr = "", outputTail = "", outputTruncated = false, discardingCodexLine = false, exitCode = null, connectionError = null))
             }
@@ -1168,11 +1172,24 @@ class PocketDevViewModel(
                 refreshGitKeyStatus()
                 refreshGitBranch(tabId)
             } else if (workingDirectory != null && lastUpdate?.workingDirectory == null && lastUpdate?.command?.exitCode == 1) {
-                // A started command always reports its directory, so this one no longer exists. Continue at home.
-                updateSession(tabId) { it.copy(workingDirectory = null) }
-                testSsh()
+                leaveMissingDirectory(tabId, workingDirectory)
             }
         }
+    }
+
+    /** Continue at home once the directory is gone. The exit code alone is no proof: exec can end the same way. */
+    private suspend fun leaveMissingDirectory(tabId: String, directory: String) {
+        val profile = _state.value.profile ?: return
+        val secret = repository.loadSecret()?.takeIf { it.isNotBlank() } ?: return
+        var stdout = ""
+        val probe = "cd ${ProjectCommandBuilder.shellQuote(directory)} 2>/dev/null || echo POCKETDEV_DIRECTORY_MISSING"
+        executor.execute(profile, secret, probe, interactiveSudo = false).trackConnection(profile).collect { event ->
+            if (event is CommandEvent.Output && event.stream == OutputStreamKind.STDOUT) stdout += event.text
+        }
+        val session = _state.value.sessions[tabId] ?: return
+        if ("POCKETDEV_DIRECTORY_MISSING" !in stdout || session.workingDirectory != directory) return
+        updateSession(tabId) { it.copy(workingDirectory = null) }
+        testSsh()
     }
 
     /** Keep private, unmodified Codex stdout and stderr logs on the SSH host. */
