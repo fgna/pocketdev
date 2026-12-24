@@ -91,6 +91,7 @@ fun PocketDevApp(
     onFiles: (() -> Unit)? = null,
     onTerminal: (() -> Unit)? = null,
     onOverview: (() -> Unit)? = null,
+    onLocalModels: (() -> Unit)? = null,
     onStartAgent: (AgentLaunch) -> Unit = {},
     navigationRequest: String? = null,
     onNavigationHandled: () -> Unit = {},
@@ -168,6 +169,7 @@ fun PocketDevApp(
                 onFiles = onFiles,
                 onTerminal = onTerminal,
                 onOverview = onOverview,
+                onLocalModels = onLocalModels,
                 onSelectProject = { tabId ->
                     vm.selectTab(tabId)
                     issueDraft = null
@@ -419,6 +421,7 @@ private fun PocketDevHome(
     onFiles: (() -> Unit)?,
     onTerminal: (() -> Unit)?,
     onOverview: (() -> Unit)?,
+    onLocalModels: (() -> Unit)?,
     onSelectProject: (String) -> Unit,
     onOpenTab: (String) -> Unit,
     onCloseTab: (String) -> Unit,
@@ -531,6 +534,10 @@ private fun PocketDevHome(
                                 DropdownMenuItem(
                                     text = { Text("Agents") },
                                     onClick = { navigationMenuOpen = false; onAgents() },
+                                )
+                                if (onLocalModels != null) DropdownMenuItem(
+                                    text = { Text("Local models") },
+                                    onClick = { navigationMenuOpen = false; onLocalModels() },
                                 )
                                 DropdownMenuItem(
                                     text = { Text("Settings") },

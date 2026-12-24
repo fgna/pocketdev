@@ -10,6 +10,7 @@ PocketDev is prepared for submission to the official F-Droid repository.
 - Build system: Gradle wrapper, JDK 17
 - First intended F-Droid version: `versionName 1.3.0`, `versionCode 6`
 - Store metadata with icon and screenshots: `fastlane/metadata/android/en-US/`
+- Native code: `app/src/main/cpp`, built from source with NDK 28.2.13676358 (r28c) and CMake 3.22.1. It contains an unchanged part of [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT); the commit is in `app/src/main/cpp/llama/COMMIT`, and `scripts/update-llama.sh` updates it. No model is included or downloaded.
 - fdroiddata template: `fdroid/de.fgna.pocketdev.yml`
 
 The Android dependencies are AndroidX/Jetpack Compose, Kotlin coroutines and SSHJ. No Firebase, Google Play Services, Crashlytics, advertising SDK or analytics SDK is intentionally included. SSHJ (Apache-2.0) and Bouncy Castle come from Maven Central. The encrypted dependency list that the Android Gradle plugin adds for Google Play is switched off, because F-Droid rejects APKs containing it.

@@ -15,5 +15,6 @@ Key features include:
 * two-way phone/server file transfer
 * foreground protection for long-running commands and transfers
 * reviewable diagnostic issue drafts
+* AI models from your own files that run on the phone, without a connection
 
 PocketDev is free and open source software licensed under GPL-3.0-or-later.

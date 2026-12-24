@@ -36,6 +36,13 @@
             </intent-filter>
         </activity>
 
+        <!-- Isolated: no network, no permissions and no access to the data of the app. -->
+        <service
+            android:name=".localmodel.LocalModelService"
+            android:exported="false"
+            android:isolatedProcess="true"
+            android:process=":model" />
+
         <service
             android:name=".CommandKeepAliveService"
             android:exported="false"
