@@ -2,6 +2,7 @@ package de.fgna.pocketdev.ssh
 
 object GitSshAgent {
     private const val ENSURE_AGENT = "__POCKETDEV_ENSURE_AGENT__"
+    private const val FIND_KEY = "__POCKETDEV_FIND_KEY__"
 
     private fun shell(template: String): String = template.replace('@', '$')
 
@@ -13,21 +14,40 @@ object GitSshAgent {
         POCKETDEV_AGENT_STATUS=@?
         if [ "@POCKETDEV_AGENT_STATUS" -eq 2 ]; then
           # Tabs start in parallel. Only the lock holder may replace the socket, and only after checking again.
+          # Everyone else is done as soon as an agent answers.
           POCKETDEV_AGENT_LOCK="@POCKETDEV_AGENT_SOCK.lock"
           POCKETDEV_AGENT_WAIT=0
-          until mkdir "@POCKETDEV_AGENT_LOCK" 2>/dev/null; do
-            if [ "@POCKETDEV_AGENT_WAIT" -ge 5 ]; then break; fi # Left behind by an interrupted start.
-            POCKETDEV_AGENT_WAIT=@((POCKETDEV_AGENT_WAIT + 1))
+          while [ "@POCKETDEV_AGENT_WAIT" -lt 15 ]; do
+            if mkdir "@POCKETDEV_AGENT_LOCK" 2>/dev/null; then
+              SSH_AUTH_SOCK="@POCKETDEV_AGENT_SOCK" ssh-add -l >/dev/null 2>&1
+              if [ "@?" -eq 2 ]; then
+                rm -f "@POCKETDEV_AGENT_SOCK"
+                ssh-agent -a "@POCKETDEV_AGENT_SOCK" >/dev/null
+              fi
+              rmdir "@POCKETDEV_AGENT_LOCK" 2>/dev/null
+              break
+            fi
             sleep 1
+            SSH_AUTH_SOCK="@POCKETDEV_AGENT_SOCK" ssh-add -l >/dev/null 2>&1
+            if [ "@?" -ne 2 ]; then break; fi
+            POCKETDEV_AGENT_WAIT=@((POCKETDEV_AGENT_WAIT + 1))
+            # Left behind by an interrupted start. The pause keeps tabs from removing each other's new lock.
+            if [ "@POCKETDEV_AGENT_WAIT" -eq 10 ]; then rmdir "@POCKETDEV_AGENT_LOCK" 2>/dev/null; sleep 1; fi
           done
-          SSH_AUTH_SOCK="@POCKETDEV_AGENT_SOCK" ssh-add -l >/dev/null 2>&1
-          if [ "@?" -eq 2 ]; then
-            rm -f "@POCKETDEV_AGENT_SOCK"
-            ssh-agent -a "@POCKETDEV_AGENT_SOCK" >/dev/null
-          fi
-          rmdir "@POCKETDEV_AGENT_LOCK" 2>/dev/null
         fi
         export SSH_AUTH_SOCK="@POCKETDEV_AGENT_SOCK"
+        """.trimIndent(),
+    )
+
+    private val findKey = shell(
+        """
+        POCKETDEV_KEY=""
+        for candidate in "@HOME/.ssh/id_ed25519" "@HOME/.ssh/id_rsa" "@HOME/.ssh/id_ecdsa"; do
+          if [ -f "@candidate" ]; then
+            POCKETDEV_KEY="@candidate"
+            break
+          fi
+        done
         """.trimIndent(),
     )
 
@@ -40,35 +60,38 @@ object GitSshAgent {
           printf 'POCKETDEV_GIT_KEY_READY\n'
         else
           POCKETDEV_KEY_STATUS=@?
-          if [ "@POCKETDEV_KEY_STATUS" -eq 1 ]; then
+          __POCKETDEV_FIND_KEY__
+          # A key without a passphrase needs no question. Without a terminal, ssh-add gives up on a protected one.
+          if [ "@POCKETDEV_KEY_STATUS" -eq 1 ] && [ -n "@POCKETDEV_KEY" ] &&
+            env -u DISPLAY -u SSH_ASKPASS SSH_ASKPASS_REQUIRE=never ssh-add "@POCKETDEV_KEY" </dev/null >/dev/null 2>&1; then
+            printf 'POCKETDEV_GIT_KEY_READY\n'
+          elif [ "@POCKETDEV_KEY_STATUS" -eq 1 ]; then
             printf 'POCKETDEV_GIT_KEY_LOCKED\n'
           else
             printf 'POCKETDEV_GIT_KEY_ERROR\n'
           fi
         fi
         """.trimIndent(),
-    ).replace(ENSURE_AGENT, ensureAgent)
+    ).replace(FIND_KEY, findKey).replace(ENSURE_AGENT, ensureAgent)
 
     fun unlockCommand(): String = shell(
         """
         __POCKETDEV_ENSURE_AGENT__
-        POCKETDEV_KEY=""
-        for candidate in "@HOME/.ssh/id_ed25519" "@HOME/.ssh/id_rsa" "@HOME/.ssh/id_ecdsa"; do
-          if [ -f "@candidate" ]; then
-            POCKETDEV_KEY="@candidate"
-            break
-          fi
-        done
+        __POCKETDEV_FIND_KEY__
         if [ -z "@POCKETDEV_KEY" ]; then
           printf 'PocketDev: no SSH private key found in ~/.ssh\n' >&2
           exit 20
         fi
 
         IFS= read -r POCKETDEV_KEY_PASSPHRASE
-        POCKETDEV_ASKPASS="@(mktemp)"
-        trap 'rm -f "@POCKETDEV_ASKPASS"; unset POCKETDEV_KEY_PASSPHRASE' EXIT HUP INT TERM
+        POCKETDEV_ASKPASS_DIR="@(mktemp -d)" || exit 21
+        POCKETDEV_ASKPASS="@POCKETDEV_ASKPASS_DIR/ask"
+        trap 'rm -rf "@POCKETDEV_ASKPASS_DIR"; unset POCKETDEV_KEY_PASSPHRASE' EXIT HUP INT TERM
         cat >"@POCKETDEV_ASKPASS" <<'POCKETDEV_ASKPASS_EOF'
 #!/bin/sh
+# ssh-add repeats the question for as long as it receives a wrong answer.
+[ ! -e "@0.used" ] || exit 1
+: >"@0.used"
 printf '%s\n' "@POCKETDEV_GIT_KEY_PASSPHRASE"
 POCKETDEV_ASKPASS_EOF
         chmod 700 "@POCKETDEV_ASKPASS"
@@ -82,5 +105,5 @@ POCKETDEV_ASKPASS_EOF
         fi
         exit "@POCKETDEV_ADD_STATUS"
         """.trimIndent(),
-    ).replace(ENSURE_AGENT, ensureAgent)
+    ).replace(FIND_KEY, findKey).replace(ENSURE_AGENT, ensureAgent)
 }

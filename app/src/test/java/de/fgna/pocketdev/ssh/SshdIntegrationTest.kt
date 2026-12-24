@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -36,6 +37,14 @@ class SshdIntegrationTest {
 
     @Test fun rsaHostAndClientKeysStillConnect() = LocalSshd("rsa", "rsa").use { sshd ->
         assertEquals(0 to "ok", run(sshd, "printf ok"))
+    }
+
+    @Test fun unreadableKeyIsDescribedWithoutShowingIt() = LocalSshd().use { sshd ->
+        val body = sshd.clientKey.substringAfter('\n')
+        val error = failure(sshd.profile, body)
+        assertEquals(SshFailureKind.AUTHENTICATION, error.kind)
+        assertTrue(error.message, error.message.contains("${body.length} characters, has no BEGIN line"))
+        assertFalse(error.message, error.message.contains(body.take(10)))
     }
 
     @Test fun brokenAlgorithmsAreRefused() {
@@ -119,10 +128,10 @@ class SshdIntegrationTest {
                 val job = launch(Dispatchers.IO) {
                     session.run(sshd.profile, sshd.clientKey, "/tmp", { 80 to 24 }) { screen.accept(it) }
                 }
-                while (!session.send("read -r -p 'Reply: ' x; echo \"got:\$x\"\n")) Thread.sleep(20)
-                while (screen.render().lines().none { it.startsWith("Reply:") }) Thread.sleep(20)
+                while (!session.send("read -r -p 'Reply: ' x; echo \"got:\$x\"\n")) delay(1)
+                while (screen.render().lines().none { it.startsWith("Reply:") }) delay(1)
                 assertTrue(session.send("hello\r"))
-                while (!screen.render().contains("got:hello")) Thread.sleep(20)
+                while (!screen.render().contains("got:hello")) delay(1)
                 session.close()
                 job.join()
             }
@@ -195,6 +204,20 @@ class SshdIntegrationTest {
         assertEquals(List(4) { 0 to "1\n" }, sockets)
         val agents = ProcessHandle.allProcesses().filter { it.info().commandLine().orElse("").contains("ssh-agent -a ${sshd.home}/") }.count()
         assertEquals(1, agents)
+    }
+
+    @Test fun slowAgentStartIsNotOvertakenByWaitingTabs() = LocalSshd().use { sshd ->
+        val bin = File(sshd.home, "slow-bin").apply { mkdirs() }
+        File(bin, "ssh-agent").apply {
+            writeText("#!/bin/sh\necho start >> '${sshd.home}/starts'\nsleep 7\nPATH=\"\${PATH#*:}\" exec ssh-agent \"\$@\"\n")
+            setExecutable(true)
+        }
+        val command = "PATH='$bin':\"\$PATH\"\n" + GitSshAgent.wrap("ssh-add -l >/dev/null 2>&1; echo $?")
+        val tabs = runBlocking(Dispatchers.IO) {
+            (1..3).map { tab -> async { run(sshd, command, "slow-agent-$tab") } }.awaitAll()
+        }
+        assertEquals(List(3) { 0 to "1\n" }, tabs)
+        assertEquals(listOf("start"), File(sshd.home, "starts").readLines())
     }
 
     @Test fun filesAndApksSurviveTheRoundTrip() = LocalSshd().use { sshd ->

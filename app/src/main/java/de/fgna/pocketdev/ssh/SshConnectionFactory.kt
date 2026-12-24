@@ -122,8 +122,11 @@ internal object SshConnectionFactory {
                 val keys = try {
                     client.loadKeys(secret, null, null)
                 } catch (error: java.io.IOException) {
+                    // Says what arrived without revealing any of it.
+                    val header = if (secret.trimStart().startsWith("-----BEGIN ")) "starts with a BEGIN line" else "has no BEGIN line"
                     throw SshConnectException("The stored private key could not be read. Paste the complete key, " +
-                        "including its BEGIN and END lines. (${error.message})", SshFailureKind.AUTHENTICATION, error)
+                        "including its BEGIN and END lines. (${error.message}; ${secret.length} characters, $header)",
+                        SshFailureKind.AUTHENTICATION, error)
                 }
                 client.authPublickey(profile.username, keys)
             }

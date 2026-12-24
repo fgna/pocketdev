@@ -1,0 +1,463 @@
+package de.fgna.pocketdev
+
+import android.Manifest
+import android.os.Looper
+import androidx.lifecycle.SavedStateHandle
+import de.fgna.pocketdev.artifact.SshArtifactRetriever
+import de.fgna.pocketdev.data.ProjectConfigRepository
+import de.fgna.pocketdev.data.SshProfileRepository
+import de.fgna.pocketdev.diagnostics.DiagnosticDraftBuilder
+import de.fgna.pocketdev.project.ActionDefinition
+import de.fgna.pocketdev.project.ActionProfileTemplates
+import de.fgna.pocketdev.project.GitProvider
+import de.fgna.pocketdev.project.ProjectConfig
+import de.fgna.pocketdev.ssh.LocalSshd
+import de.fgna.pocketdev.ssh.SshjCommandExecutor
+import java.io.File
+import java.util.concurrent.TimeUnit
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.ConscryptMode
+
+/** Uses every workspace function once against a loopback SSH server and checks what it does on the server. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+@ConscryptMode(ConscryptMode.Mode.OFF)
+class WorkspaceFunctionsTest {
+    private val app get() = RuntimeEnvironment.getApplication()
+
+    @Before fun prepare() {
+        FakeAndroidKeyStore.install()
+        Shadows.shadowOf(app).grantPermissions(Manifest.permission.NEARBY_WIFI_DEVICES, Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    private fun PocketDevViewModel.await(what: String, condition: (PocketDevState) -> Boolean) {
+        val deadline = System.nanoTime() + 20_000_000_000
+        while (!condition(state.value)) {
+            assertTrue("timed out waiting for $what: ${state.value}", System.nanoTime() < deadline)
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(20, TimeUnit.MILLISECONDS)
+            Thread.sleep(10)
+        }
+    }
+
+    private fun git(directory: File, vararg arguments: String): String {
+        val process = ProcessBuilder("git", "-C", directory.path, "-c", "user.name=t", "-c", "user.email=t@example.org", *arguments)
+            .redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        check(process.waitFor() == 0) { output }
+        return output.trim()
+    }
+
+    /** A repository below the server's home that Git finds in place of GitHub. */
+    private fun publish(sshd: LocalSshd, repository: String): File {
+        val origin = File(sshd.home, "remotes/$repository.git").apply { mkdirs() }
+        git(origin, "init", "-q", "-b", "main")
+        git(origin, "commit", "-q", "--allow-empty", "-m", "first")
+        // Stands in for the SSH connection to GitHub: the last argument is the command for the Git server.
+        val ssh = File(sshd.home, "git-ssh").apply {
+            writeText("#!/bin/sh\ncd ${sshd.home}/remotes && shift && eval \"${'$'}1\"\n")
+            setExecutable(true, false)
+        }
+        File(sshd.home, ".gitconfig").writeText("[core]\n\tsshCommand = ${ssh.path}\n[ssh]\n\tvariant = simple\n[safe]\n\tdirectory = *\n")
+        return origin
+    }
+
+    private fun gitKey(sshd: LocalSshd, passphrase: String) {
+        val key = File(sshd.home, ".ssh").apply { mkdirs() }.resolve("id_ed25519")
+        check(ProcessBuilder("ssh-keygen", "-q", "-t", "ed25519", "-N", passphrase, "-f", key.path).start().waitFor() == 0)
+    }
+
+    private fun connect(sshd: LocalSshd, vararg projects: ProjectConfig): PocketDevViewModel {
+        SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+        projects.forEach { ProjectConfigRepository(app).upsert(it, makeActive = false) }
+        val vm = PocketDevViewModel(app, SavedStateHandle())
+        vm.await("connection") { it.sshStatus.state == CheckState.OK && it.sessions[SERVER_SESSION_ID]?.workingDirectory != null }
+        return vm
+    }
+
+    private fun PocketDevViewModel.run(command: String? = null) {
+        command?.let(::setCommand)
+        runCommand()
+        finish()
+    }
+
+    private fun PocketDevViewModel.finish() =
+        await("command") { !it.command.running && (it.command.exitCode != null || it.command.connectionError != null) }
+
+    private fun folder(sshd: LocalSshd, name: String) = File(sshd.home, name).apply { mkdirs() }
+
+    @Test fun parentDirectoryAndProjectActionsRunWhereTheyShould() = LocalSshd().use { sshd ->
+        val project = folder(sshd, "app/sub").parentFile!!
+        git(project, "init", "-q", "-b", "main")
+        val vm = connect(sshd, ProjectConfig("app", project.path, "pwd; echo test", "pwd; echo build"))
+        vm.run("cd sub")
+        assertTrue(vm.prepareParentDirectory())
+        vm.run()
+        assertEquals(project.path, vm.state.value.currentWorkingDirectory)
+        assertTrue(vm.prepareParentDirectory())
+        vm.run()
+        assertEquals(sshd.home.path, vm.state.value.currentWorkingDirectory)
+        for ((action, output) in listOf("test" to "${project.path}\ntest", "build" to "${project.path}\nbuild", "git-status" to "## No commits yet on main")) {
+            vm.run("cd ${sshd.home.path}")
+            assertTrue(vm.prepareProjectAction(action))
+            vm.run()
+            assertEquals(action, output, vm.state.value.command.stdout.trim())
+        }
+        assertFalse(vm.prepareProjectAction("missing"))
+        assertNotNull(vm.state.value.command.connectionError)
+    }
+
+    @Test fun testAndBuildFindTheGradleFolder() = LocalSshd().use { sshd ->
+        val test = "(cd android && ./gradlew test)"
+        val build = "(cd android && ./gradlew assembleDebug)"
+        fun gradle(folder: String) = folder(sshd, folder).resolve("gradlew").apply {
+            writeText("#!/bin/sh\necho \"${'$'}PWD ${'$'}*\"\n")
+            setExecutable(true, false)
+        }
+        val app = folder(sshd, "app").path
+        val vm = connect(sshd, ProjectConfig("app", app, test, build))
+        fun press(action: String): String {
+            assertTrue(vm.prepareProjectAction(action))
+            vm.run()
+            return vm.state.value.command.command
+        }
+        // Nothing found: the command runs as configured and says what is missing.
+        assertEquals(test, press("test"))
+        assertNotEquals(0, vm.state.value.command.exitCode)
+        val root = gradle("app")
+        assertEquals("./gradlew test", press("test"))
+        assertEquals("$app test", vm.state.value.command.stdout.trim())
+        assertEquals("./gradlew assembleDebug", press("build"))
+        gradle("app/android")
+        assertEquals(build, press("build"))
+        assertEquals("$app/android assembleDebug", vm.state.value.command.stdout.trim())
+        assertTrue(root.delete() && File(app, "android/gradlew").delete())
+        gradle("app/apps/my phone")
+        assertEquals("(cd './apps/my phone' && ./gradlew test)", press("test"))
+        assertEquals("$app/apps/my phone test", vm.state.value.command.stdout.trim())
+        // Typed commands run as entered, even with the text of a button, and the saved project keeps its own.
+        for (typed in listOf("./gradlew test", test)) {
+            assertTrue(vm.prepareProjectAction("test"))
+            vm.run(typed)
+            assertEquals(typed, vm.state.value.command.command)
+            assertNotEquals(0, vm.state.value.command.exitCode)
+        }
+        assertEquals(test, ProjectConfigRepository(this.app).load().projects.single().testCommand)
+    }
+
+    @Test fun issueDraftNamesTheCommandThatFailed() = LocalSshd().use { sshd ->
+        val vm = connect(sshd, ProjectConfig("app", folder(sshd, "app").path, "", ""))
+        vm.run("echo broken; exit 3")
+        // The field is free for the next command while the failure is still shown.
+        vm.setCommand("something else")
+        val draft = DiagnosticDraftBuilder.build(vm.state.value.project!!, vm.state.value.command)
+        assertTrue(draft.body, draft.body.contains("echo broken; exit 3"))
+        assertFalse(draft.body, draft.body.contains("something else"))
+    }
+
+    @Test fun tabsKeepTheirOwnDirectoryNameAndCommand() = LocalSshd().use { sshd ->
+        val one = folder(sshd, "one/sub").parentFile!!
+        val two = folder(sshd, "two")
+        val vm = connect(sshd, ProjectConfig("one", one.path, "", ""), ProjectConfig("two", two.path, "", ""))
+        val first = vm.state.value.tabSelection.tabs.first { tab -> vm.state.value.projects.first { it.id == tab.projectId }.name == "one" }
+        vm.selectTab(first.id)
+        vm.openTab(first.projectId)
+        val second = vm.state.value.activeTabId!!
+        assertNotEquals(first.id, second)
+        vm.run("cd sub")
+        // Choosing the project that is already open must not leave its current tab.
+        vm.selectProject(first.projectId)
+        assertEquals(second, vm.state.value.activeTabId)
+        vm.openProjectEditor()
+        assertEquals(one.path, vm.state.value.projectEditor.remotePath)
+        vm.updateProjectEditor { it.copy(name = "renamed") }
+        vm.saveProjectEditor()
+        assertFalse(vm.state.value.projectEditorOpen)
+        assertEquals(second, vm.state.value.activeTabId)
+        assertEquals("${one.path}/sub", vm.state.value.currentWorkingDirectory)
+
+        vm.renameTab(second, "  Logs ")
+        assertEquals("Logs", vm.state.value.tabSelection.activeTab!!.customTitle)
+        vm.renameTab(second, "")
+        assertNull(vm.state.value.tabSelection.activeTab!!.customTitle)
+        vm.selectTab(first.id)
+        assertEquals(one.path, vm.state.value.currentWorkingDirectory)
+        assertEquals("", vm.state.value.command.command)
+
+        vm.setCommand("sleep 30")
+        vm.runCommand()
+        vm.await("start") { it.command.startedAtMs != null && SshjCommandExecutor.captureInputFor(first.id) != null }
+        vm.closeTab(first.id)
+        assertTrue(vm.state.value.tabSelection.tabs.any { it.id == first.id })
+        vm.selectTab(second)
+        vm.closeTab(second)
+        assertTrue(vm.state.value.tabSelection.tabs.none { it.id == second })
+        vm.selectTab(first.id)
+        Thread { SshjCommandExecutor.cancelMatching(first.id) }.start()
+        vm.finish()
+        assertEquals(130, vm.state.value.command.exitCode)
+    }
+
+    @Test fun favoritesAreSavedLoadedAndRemoved() = LocalSshd().use { sshd ->
+        val vm = connect(sshd, ProjectConfig("app", folder(sshd, "app/sub").parentFile!!.path, "", ""))
+        val id = vm.state.value.project!!.id
+        vm.run("cd sub")
+        vm.setCommandFavorite(id, "echo hi", true)
+        vm.setCommand("")
+        vm.loadCommandFavorite(id, "echo hi")
+        assertEquals("echo hi", vm.state.value.command.command)
+        val saved = ProjectConfigRepository(app).load().projects.single()
+        assertEquals(listOf("echo hi"), saved.commandFavorites)
+        assertEquals(File(sshd.home, "app").path, saved.remotePath)
+        vm.setCommandFavorite(id, "echo hi", false)
+        assertTrue(ProjectConfigRepository(app).load().projects.single().commandFavorites.isEmpty())
+    }
+
+    @Test fun actionProfilesAreSharedAndCopied() = LocalSshd().use { sshd ->
+        val home = folder(sshd, "app").path
+        val vm = connect(sshd, ProjectConfig("app", home, "echo t", "echo b"), ProjectConfig("other", home, "", ""))
+        vm.openProjectEditor()
+        val extra = ActionDefinition("custom-1", "Deploy", "echo deployed")
+        vm.updateProjectEditor { it.copy(actions = listOf(extra) + it.actions) }
+        vm.saveActionProfile("Mine", replace = true)
+        assertNotNull("a built-in profile stays unchanged", vm.state.value.projectEditor.error)
+        vm.saveActionProfile("Mine", replace = false)
+        assertNull(vm.state.value.projectEditor.error)
+        vm.saveProjectEditor()
+        val mine = vm.state.value.actionProfiles.single { it.name == "Mine" }
+        assertEquals(mine.id, vm.state.value.project!!.actionProfileId)
+        assertTrue(mine.supportsApk)
+        for ((action, output) in listOf("custom-1" to "deployed", "test" to "t", "build" to "b")) {
+            assertTrue(action, vm.prepareProjectAction(action))
+            vm.run()
+            assertEquals(output, vm.state.value.command.stdout.trim())
+        }
+        vm.selectProject(vm.state.value.projects.first { it.name == "other" }.id)
+        vm.openProjectEditor()
+        vm.selectActionProfile(mine.id)
+        vm.saveProjectEditor()
+        assertTrue(vm.prepareProjectAction("custom-1"))
+        vm.openProjectEditor()
+        vm.updateProjectEditor { editor -> editor.copy(actions = editor.actions.map { if (it.id == "custom-1") it.copy(command = "echo again") else it }) }
+        vm.saveActionProfile("Mine", replace = true)
+        vm.closeProjectEditor()
+        vm.selectProject(vm.state.value.projects.first { it.name == "app" }.id)
+        assertTrue(vm.prepareProjectAction("custom-1"))
+        vm.run()
+        assertEquals("again", vm.state.value.command.stdout.trim())
+        vm.openProjectEditor()
+        vm.selectActionProfile(ActionProfileTemplates.generic.id)
+        vm.saveProjectEditor()
+        assertFalse(vm.prepareProjectAction("custom-1"))
+    }
+
+    @Test fun projectsAreCreatedEditedAndDeleted() = LocalSshd().use { sshd ->
+        val vm = connect(sshd)
+        vm.openProjectEditor()
+        assertNull(vm.state.value.projectEditorId)
+        vm.saveProjectEditor()
+        assertNotNull(vm.state.value.projectEditor.error)
+        val path = "${sshd.home}/new project"
+        vm.updateProjectEditor { it.copy(name = "new", remotePath = path) }
+        vm.saveProjectEditor()
+        // A missing folder is offered for creation, and the command then continues.
+        vm.setCommand("pwd")
+        vm.runCommand()
+        vm.await("offer") { it.pendingProjectCreate != null }
+        assertFalse(vm.state.value.command.running)
+        vm.dismissProjectCreate()
+        assertFalse(File(path).exists())
+        vm.runCommand()
+        vm.await("offer") { it.pendingProjectCreate != null }
+        vm.createPendingProject()
+        vm.await("command") { it.command.exitCode != null && it.command.stdout.trim() == path }
+        val moved = folder(sshd, "moved").path
+        vm.openProjectEditor()
+        vm.updateProjectEditor { it.copy(remotePath = moved) }
+        vm.saveProjectEditor()
+        vm.run("pwd")
+        assertEquals(moved, vm.state.value.command.stdout.trim())
+        vm.openProjectEditor()
+        vm.deleteCurrentProject()
+        assertNull(vm.state.value.project)
+        assertTrue(ProjectConfigRepository(app).load().projects.isEmpty())
+        assertTrue(File(moved).isDirectory)
+        // Without a project, commands run on the server alone.
+        vm.run("echo server")
+        assertEquals("server", vm.state.value.command.stdout.trim())
+    }
+
+    @Test fun quickImportClonesReusesAndRejects() = LocalSshd().use { sshd ->
+        publish(sshd, "me/tool")
+        val vm = connect(sshd)
+        fun import(repository: String) {
+            vm.openQuickImport()
+            vm.importRepository(repository, GitProvider.GitHub)
+            vm.await("import") { !it.quickImportBusy }
+        }
+        import("not a repository")
+        assertNotNull(vm.state.value.quickImportError)
+        vm.closeQuickImport()
+        import("https://github.com/me/tool")
+        assertNull(vm.state.value.quickImportError)
+        assertFalse(vm.state.value.quickImportOpen)
+        assertEquals("${sshd.home}/Projects/tool", vm.state.value.project!!.remotePath)
+        vm.await("branch") { it.currentGitBranch == "main" }
+        import("me/tool")
+        assertFalse(vm.state.value.quickImportOpen)
+        assertEquals(1, vm.state.value.projects.size)
+        folder(sshd, "Projects/taken")
+        import("me/taken")
+        assertTrue(vm.state.value.quickImportError!!.contains("different checkout"))
+        import("me/absent")
+        assertTrue(vm.state.value.quickImportError!!.contains("clone failed"))
+        assertEquals(1, vm.state.value.projects.size)
+    }
+
+    @Test fun lockedGitKeyIsUnlockedBeforeCloning() = LocalSshd().use { sshd ->
+        publish(sshd, "me/tool")
+        gitKey(sshd, "correct horse")
+        val path = "${sshd.home}/work/tool"
+        val vm = connect(sshd, ProjectConfig("tool", path, "", "", githubRepository = "me/tool"))
+        vm.await("key") { it.gitKeyStatus == GitKeyStatus.LOCKED }
+        vm.setCommand("git branch --show-current")
+        vm.runCommand()
+        vm.await("offer") { it.pendingProjectCreate != null }
+        vm.createPendingProject()
+        assertTrue(vm.state.value.gitKeyUnlockOpen)
+        vm.closeGitKeyUnlock()
+        vm.openGitKeyUnlock()
+        vm.unlockGitKey("wrong")
+        vm.await("refusal") { it.gitKeyStatus == GitKeyStatus.LOCKED && it.gitKeyMessage != null }
+        vm.openGitKeyUnlock()
+        vm.unlockGitKey("correct horse")
+        vm.await("clone") { it.command.exitCode != null && !it.command.running && it.command.stdout.trim() == "main" }
+        vm.refreshGitKeyStatus()
+        vm.await("ready") { it.gitKeyStatus == GitKeyStatus.READY }
+    }
+
+    @Test fun gitKeyWithoutPassphraseNeedsNoUnlock() = LocalSshd().use { sshd ->
+        publish(sshd, "me/tool")
+        gitKey(sshd, "")
+        val vm = connect(sshd, ProjectConfig("tool", "${sshd.home}/work/tool", "", "", githubRepository = "me/tool"))
+        vm.await("key") { it.gitKeyStatus == GitKeyStatus.READY }
+        vm.setCommand("git branch --show-current")
+        vm.runCommand()
+        vm.await("offer") { it.pendingProjectCreate != null }
+        vm.createPendingProject()
+        assertFalse(vm.state.value.gitKeyUnlockOpen)
+        vm.await("clone") { it.command.exitCode != null && !it.command.running && it.command.stdout.trim() == "main" }
+    }
+
+    @Test fun apkIsChosenDownloadedAndVerified() = LocalSshd().use { sshd ->
+        val project = folder(sshd, "app/sub").parentFile!!
+        val vm = connect(sshd, ProjectConfig("app", project.path, "", ""))
+        fun get() {
+            vm.downloadLatestApk()
+            vm.await("download") { !it.artifact.downloading }
+        }
+        vm.run("cd sub")
+        get()
+        assertTrue(vm.state.value.artifact.error!!.contains("No APK found"))
+        val outputs = folder(sshd, "app/app/build/outputs/apk/debug")
+        File(outputs, "a b.apk").writeText("first")
+        get()
+        assertNull(vm.state.value.artifact.error)
+        assertEquals("first", File(vm.state.value.artifact.localPath!!).readText())
+        File(outputs, "other.apk").writeText("second")
+        get()
+        assertEquals(2, vm.state.value.pendingApkChoices.size)
+        vm.dismissApkChoices()
+        assertTrue(vm.state.value.pendingApkChoices.isEmpty())
+        get()
+        vm.chooseApk("app/build/outputs/apk/debug/other.apk")
+        vm.await("download") { !it.artifact.downloading }
+        val local = File(vm.state.value.artifact.localPath!!)
+        assertEquals("second", local.readText())
+        assertEquals(SshArtifactRetriever.localSha256(local), File(local.path + SshArtifactRetriever.VERIFIED_SUFFIX).readText())
+        // The choice is remembered, and the project keeps its folder although the tab is elsewhere.
+        val saved = ProjectConfigRepository(app).load().projects.single()
+        assertEquals("app/build/outputs/apk/debug/other.apk", saved.apkPath)
+        assertEquals(project.path, saved.remotePath)
+        assertEquals("${project.path}/sub", vm.state.value.currentWorkingDirectory)
+        get()
+        assertTrue(vm.state.value.pendingApkChoices.isEmpty())
+    }
+
+    @Test fun hostKeyMustBeConfirmedBeforeAProjectCommand() = LocalSshd().use { sshd ->
+        SshProfileRepository(app).save(sshd.profile.copy(hostKeySha256 = ""), sshd.clientKey)
+        ProjectConfigRepository(app).upsert(ProjectConfig("app", folder(sshd, "app").path, "", ""))
+        val vm = PocketDevViewModel(app, SavedStateHandle())
+        vm.setCommand("echo hi")
+        vm.runCommand()
+        vm.await("question") { it.pendingHostKeyFingerprint != null && !it.command.running }
+        assertEquals(sshd.profile.hostKeySha256, vm.state.value.pendingHostKeyFingerprint)
+        vm.rejectPendingHostKey()
+        assertNull(vm.state.value.pendingHostKeyFingerprint)
+        assertEquals("", SshProfileRepository(app).load()!!.profile.hostKeySha256)
+        vm.runCommand()
+        vm.await("question") { it.pendingHostKeyFingerprint != null && !it.command.running }
+        vm.trustPendingHostKey()
+        vm.finish()
+        assertEquals("hi", vm.state.value.command.stdout.trim())
+        assertEquals(sshd.profile.hostKeySha256, SshProfileRepository(app).load()!!.profile.hostKeySha256)
+    }
+
+    @Test fun commandInputReachesTheRunningCommand() = LocalSshd().use { sshd ->
+        val vm = connect(sshd, ProjectConfig("app", folder(sshd, "app").path, "", ""))
+        vm.setCommand("printf 'Enter name: '; read name; echo \"hello \$name\"")
+        vm.runCommand()
+        vm.await("prompt") { it.command.inputPrompt != null }
+        val input = vm.captureCommandInput(vm.state.value.activeTabId!!)!!
+        assertTrue(input.sendLine("Ada"))
+        vm.finish()
+        assertTrue(vm.state.value.command.stdout.contains("hello Ada"))
+        assertFalse(input.sendLine("late"))
+        assertNull(vm.captureCommandInput(vm.state.value.activeTabId!!))
+    }
+
+    @Test fun anotherServerStartsInItsOwnDirectories() = LocalSshd().use { first ->
+        LocalSshd().use { second ->
+            val vm = connect(first)
+            vm.run("cd ~; mkdir old; cd old")
+            assertEquals("${first.home}/old", vm.state.value.currentWorkingDirectory)
+            vm.openEditor()
+            vm.updateEditor { it.copy(port = second.profile.port.toString(), secret = second.clientKey) }
+            assertTrue(vm.saveEditor())
+            vm.await("question") { it.pendingHostKeyFingerprint != null }
+            vm.trustPendingHostKey()
+            vm.await("connection") { it.sshStatus.state == CheckState.OK && it.terminalAvailable }
+            assertFalse(vm.state.value.currentWorkingDirectory!!.startsWith(first.home.path))
+            vm.run("echo ~")
+            assertEquals(second.home.path, vm.state.value.command.stdout.trim())
+        }
+    }
+
+    @Test fun serverOnlyTabRecoversFromADeletedDirectory() = LocalSshd().use { sshd ->
+        val vm = connect(sshd)
+        vm.run("cd ~; mkdir gone; cd gone; rmdir ../gone")
+        vm.run("echo works")
+        assertEquals("never run elsewhere unnoticed", 1, vm.state.value.command.exitCode)
+        vm.await("home") { it.terminalAvailable && it.currentWorkingDirectory != "${sshd.home}/gone" }
+        vm.run("echo works")
+        assertEquals(vm.state.value.command.stderr, "works", vm.state.value.command.stdout.trim())
+        // Ordinary failures keep the directory, even if the command replaced the shell that reports it.
+        vm.run("cd ~; mkdir kept; cd kept")
+        vm.run("exec sh -c 'exit 1'")
+        assertEquals(1, vm.state.value.command.exitCode)
+        vm.await("check of the directory") { state ->
+            repeat(50) { Shadows.shadowOf(Looper.getMainLooper()).idleFor(20, TimeUnit.MILLISECONDS); Thread.sleep(20) }
+            state.sshStatus.state == CheckState.OK
+        }
+        assertEquals("${sshd.home}/kept", vm.state.value.currentWorkingDirectory)
+        vm.run("cd ~; false")
+        assertEquals(1, vm.state.value.command.exitCode)
+        assertEquals(sshd.home.path, vm.state.value.currentWorkingDirectory)
+    }
+}

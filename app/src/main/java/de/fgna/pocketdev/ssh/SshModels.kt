@@ -34,7 +34,10 @@ sealed interface CommandEvent {
 }
 
 data class CommandUiState(
+    /** Text of the command field, which may already hold the next command. */
     val command: String = "pwd",
+    /** The command that the output and exit code belong to. */
+    val executedCommand: String? = null,
     val running: Boolean = false,
     val stdout: String = "",
     val stderr: String = "",

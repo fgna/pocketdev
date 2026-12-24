@@ -19,7 +19,7 @@ object DiagnosticDraftBuilder {
         val exitCode = requireNotNull(command.exitCode) { "A diagnostic draft requires a completed command." }
         require(exitCode != 0) { "A diagnostic draft is only available for failed commands." }
 
-        val safeCommand = redact(command.command.trim())
+        val safeCommand = redact((command.executedCommand ?: command.command).trim())
         val rawOutput = redact(command.combinedOutput.trim())
         val boundedOutput = if (rawOutput.length <= MAX_OUTPUT_CHARS) {
             rawOutput

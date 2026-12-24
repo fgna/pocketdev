@@ -43,16 +43,19 @@ class PtyTerminalSession {
             channel.allocatePTY("xterm", columns, rows, 0, 0, emptyMap())
             val remote = channel.startShell()
             shell = remote
-            input = remote.outputStream
             // A viewport measurement can arrive during SSH authentication.
             size().let { (width, height) ->
                 if (width != columns || height != rows) runCatching { remote.changeWindowDimensions(width, height, 0, 0) }
             }
             // Never leave users in $HOME when the project directory is missing.
             // A failed initial write also aborts the PTY instead of showing a misleading shell.
-            check(send(projectStartupCommand(directory))) {
-                "Could not initialize the remote project directory."
-            }
+            val stream = remote.outputStream
+            check(active.get() && runCatching {
+                stream.write(projectStartupCommand(directory).toByteArray(Charsets.UTF_8))
+                stream.flush()
+            }.isSuccess) { "Could not initialize the remote project directory." }
+            // Only now: input typed earlier would run first and could then read this command as its answer.
+            input = stream
             // Reader buffers split UTF-8 sequences across SSH network chunks.
             // Decoding each byte chunk independently corrupts Unicode terminal output.
             val reader = remote.inputStream.reader(Charsets.UTF_8)

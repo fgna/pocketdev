@@ -61,7 +61,13 @@ class FileTransferViewModel(application: Application) : AndroidViewModel(applica
     fun saveServerPath() {
         val value = _state.value.serverPath.trim().ifBlank { SshFileTransferClient.DEFAULT_SERVER_PATH }
         prefs.edit().putString(KEY_SERVER_PATH, value).apply()
-        _state.update { it.copy(serverPath = value, message = "Server transfer directory saved.", error = null) }
+        _state.update {
+            // Files of the previous directory must not stay selectable if the new one cannot be opened.
+            it.copy(
+                serverPath = value, resolvedServerPath = null, serverFiles = emptyList(), selectedServerFiles = emptySet(),
+                message = "Server transfer directory saved.", error = null,
+            )
+        }
         refresh()
     }
 
@@ -110,7 +116,7 @@ class FileTransferViewModel(application: Application) : AndroidViewModel(applica
         viewModelScope.launch {
             runCatchingIo {
                 val (profile, secret) = profileAndSecret()
-                client.deleteFile(profile, secret, _state.value.serverPath, file.name)
+                client.deleteFile(profile, secret, listedServerPath(), file.name)
             }.onSuccess { resolvedPath ->
                 _state.update {
                     it.copy(
@@ -230,7 +236,7 @@ class FileTransferViewModel(application: Application) : AndroidViewModel(applica
                         }
                         target
                     }
-                    client.upload(profile, secret, _state.value.serverPath, localFiles) { current, total, name ->
+                    client.upload(profile, secret, listedServerPath(), localFiles) { current, total, name ->
                         _state.update { it.copy(progress = "Uploading $current/$total · $name") }
                     }
                 }.onSuccess { resolvedPath ->
@@ -268,7 +274,7 @@ class FileTransferViewModel(application: Application) : AndroidViewModel(applica
                     val files = client.download(
                         profile,
                         secret,
-                        _state.value.serverPath,
+                        listedServerPath(),
                         selected.map { it.name },
                         staging,
                     ) { current, total, name ->
@@ -276,7 +282,11 @@ class FileTransferViewModel(application: Application) : AndroidViewModel(applica
                     }
                     files.forEachIndexed { index, file ->
                         _state.update { it.copy(progress = "Saving ${index + 1}/${files.size} · ${file.name}") }
-                        phoneRoot.findFile(file.name)?.delete()
+                        phoneRoot.findFile(file.name)?.let { existing ->
+                            // Deleting a folder would remove everything inside it.
+                            require(!existing.isDirectory) { "The phone folder already contains a folder named ${file.name}." }
+                            existing.delete()
+                        }
                         val target = phoneRoot.createFile("application/octet-stream", file.name)
                             ?: error("Could not create ${file.name} in the phone transfer directory.")
                         app.contentResolver.openOutputStream(target.uri, "w").use { output ->
@@ -301,6 +311,9 @@ class FileTransferViewModel(application: Application) : AndroidViewModel(applica
             }
         }
     }
+
+    /** The directory whose files are on screen. The path field may hold an edit that was not opened yet. */
+    private fun listedServerPath(): String = _state.value.let { it.resolvedServerPath ?: it.serverPath }
 
     /** Transferred files may be private; do not leave copies in the app cache. */
     private suspend fun clearStaging() = withContext(NonCancellable + Dispatchers.IO) {
