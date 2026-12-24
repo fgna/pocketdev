@@ -22,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import de.fgna.pocketdev.project.RepositorySettings
+import de.fgna.pocketdev.ssh.SshProfile
 import de.fgna.pocketdev.project.RepositoryEndpoint
 import de.fgna.pocketdev.project.ActionDefinition
 import de.fgna.pocketdev.project.ActionProfile
@@ -34,6 +35,7 @@ import java.util.UUID
 @Composable
 internal fun ProjectDialog(
     state: ProjectEditorState,
+    servers: List<SshProfile>,
     repositories: RepositorySettings,
     editingExisting: Boolean,
     profiles: List<ActionProfile>,
@@ -67,6 +69,8 @@ internal fun ProjectDialog(
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(value = state.name, onValueChange = { value -> onChange { it.copy(name = value) } }, label = { Text("Name") }, singleLine = true)
+                if (servers.size > 1) Text("Server", style = MaterialTheme.typography.titleSmall)
+                ServerPicker(servers, state.serverId) { id -> onChange { it.copy(serverId = id) } }
                 OutlinedTextField(
                     value = state.remotePath,
                     onValueChange = { value -> onChange { it.copy(remotePath = value) } },

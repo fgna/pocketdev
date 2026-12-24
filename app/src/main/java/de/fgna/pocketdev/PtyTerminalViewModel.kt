@@ -48,13 +48,14 @@ class PtyTerminalViewModel(application: Application) : AndroidViewModel(applicat
     @Volatile private var generation = 0L
     private val _state = MutableStateFlow(PtyTerminalState())
     val state = _state.asStateFlow()
-    private var target: Pair<SshProfile, String>? = null
+    private data class Target(val profile: SshProfile, val directory: String, val startCommand: String?)
+    private var target: Target? = null
     @Volatile private var viewport = 80 to 24
     private var resizeJob: Job? = null
 
-    fun start(profile: SshProfile, directory: String) {
+    fun start(profile: SshProfile, directory: String, startCommand: String? = null) {
         // The login shell setting does not affect a terminal; everything else identifies the connection.
-        val requested = profile.copy(loginShell = true) to directory
+        val requested = Target(profile.copy(loginShell = true, name = ""), directory, startCommand)
         if (target == requested) return
         target = requested
         connect()
@@ -65,7 +66,7 @@ class PtyTerminalViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     private fun connect() {
-        val (profile, directory) = target ?: return
+        val (profile, directory, startCommand) = target ?: return
         val previous = session
         // Closing an SSH socket may block; never perform it from a Compose callback.
         cleanupScope.launch { previous.close() }
@@ -78,10 +79,10 @@ class PtyTerminalViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch {
             try {
                 val secret = withContext(Dispatchers.IO) {
-                    SshProfileRepository(getApplication()).loadSecret()
+                    SshProfileRepository(getApplication()).loadSecret(profile.id)
                 } ?: error("No SSH credentials stored")
                 if (token != generation) return@launch
-                current.run(profile, secret, directory, size = { viewport }) { chunk ->
+                current.run(profile, secret, directory, size = { viewport }, startCommand = startCommand) { chunk ->
                     currentScreen.accept(chunk)
                     currentScreen.takeReplies().takeIf(String::isNotEmpty)?.let { current.send(it) }
                     val rendered = currentScreen.renderWithScrollback()

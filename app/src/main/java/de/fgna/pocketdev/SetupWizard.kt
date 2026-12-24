@@ -64,6 +64,7 @@ internal fun SetupWizard(
             Text("Step ${step + 1} of 2", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         val forgejo = rememberForgejoForm(state.repositories)
+        val sshStatus = state.editorServerId?.let { state.connection(it).sshStatus } ?: ServiceStatus()
         Column(
             modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -72,7 +73,7 @@ internal fun SetupWizard(
                 Text("Your development server", style = MaterialTheme.typography.titleLarge)
                 Text("PocketDev connects directly over SSH. Nothing needs to be installed on the server.", style = MaterialTheme.typography.bodyMedium)
                 SshProfileFields(state.editor, state.keepsStoredSecret, onEditor)
-                ServiceStatusRow("SSH server", state.sshStatus)
+                ServiceStatusRow("SSH server", sshStatus)
             } else {
                 Text("Forgejo (optional)", style = MaterialTheme.typography.titleLarge)
                 Text("Only for projects on your own Forgejo server. GitHub projects need no setup here.", style = MaterialTheme.typography.bodyMedium)
@@ -81,9 +82,9 @@ internal fun SetupWizard(
             }
         }
         val scope = rememberCoroutineScope()
-        val checking = if (step == 0) state.sshStatus.state == CheckState.CHECKING
+        val checking = if (step == 0) sshStatus.state == CheckState.CHECKING
             else forgejo.busy || state.forgejoStatus.state == CheckState.CHECKING
-        val connected = if (step == 0) state.sshStatus.state == CheckState.OK && state.editor.secret.isEmpty()
+        val connected = if (step == 0) sshStatus.state == CheckState.OK && state.editor.secret.isEmpty()
             else state.forgejoStatus.state == CheckState.OK && !forgejo.changed(state.repositories)
         Row(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (step > 0) TextButton(onClick = { step = 0 }) { Text("Back") }
@@ -125,6 +126,8 @@ internal fun SshProfileFields(
             OutlinedTextField(state.port, { value -> onChange { it.copy(port = value.filter(Char::isDigit).take(5)) } }, Modifier.weight(0.4f),
                 label = { Text("Port") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
         }
+        OutlinedTextField(state.name, { value -> onChange { it.copy(name = value.take(40)) } }, Modifier.fillMaxWidth(),
+            label = { Text("Name (optional)") }, singleLine = true)
         OutlinedTextField(state.username, { value -> onChange { it.copy(username = value) } }, Modifier.fillMaxWidth(),
             label = { Text("Username") }, singleLine = true, keyboardOptions = plain)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

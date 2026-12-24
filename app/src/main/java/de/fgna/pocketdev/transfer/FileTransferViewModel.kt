@@ -8,6 +8,8 @@ import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import de.fgna.pocketdev.data.SshProfileRepository
+import de.fgna.pocketdev.ssh.DEFAULT_SERVER_ID
+import de.fgna.pocketdev.ssh.SshProfile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -27,6 +29,9 @@ data class PhoneTransferFile(
 )
 
 data class FileTransferState(
+    val servers: List<SshProfile> = emptyList(),
+    /** The server on screen. Independent of the open project. */
+    val serverId: String? = null,
     val serverPath: String = SshFileTransferClient.DEFAULT_SERVER_PATH,
     val resolvedServerPath: String? = null,
     val phoneTreeUri: String? = null,
@@ -46,13 +51,32 @@ class FileTransferViewModel(application: Application) : AndroidViewModel(applica
     private val client = SshFileTransferClient()
 
     private val _state = MutableStateFlow(
-        FileTransferState(
-            serverPath = prefs.getString(KEY_SERVER_PATH, SshFileTransferClient.DEFAULT_SERVER_PATH)
-                ?: SshFileTransferClient.DEFAULT_SERVER_PATH,
-            phoneTreeUri = prefs.getString(KEY_PHONE_TREE, null),
-        ),
+        withServer(FileTransferState(phoneTreeUri = prefs.getString(KEY_PHONE_TREE, null)), prefs.getString(KEY_SERVER, null)),
     )
     val state: StateFlow<FileTransferState> = _state.asStateFlow()
+
+    /** Shows this server, or the selected one if it no longer exists. Files of another server never stay on screen. */
+    private fun withServer(state: FileTransferState, requested: String?): FileTransferState {
+        val saved = profileRepository.load()
+        val server = saved.servers.firstOrNull { it.id == requested } ?: saved.servers.firstOrNull { it.id == saved.selectedId }
+        val shown = state.servers.firstOrNull { it.id == state.serverId }
+        if (server != null && shown != null && server.id == shown.id && server.sameAccount(shown)) return state.copy(servers = saved.servers)
+        return state.copy(
+            servers = saved.servers, serverId = server?.id,
+            serverPath = prefs.getString(pathKey(server?.id), null) ?: SshFileTransferClient.DEFAULT_SERVER_PATH,
+            resolvedServerPath = null, serverFiles = emptyList(), selectedServerFiles = emptySet(),
+        )
+    }
+
+    private fun pathKey(serverId: String?) =
+        if (serverId == null || serverId == DEFAULT_SERVER_ID) KEY_SERVER_PATH else "$KEY_SERVER_PATH.$serverId"
+
+    fun selectServer(id: String) {
+        if (_state.value.busy || _state.value.serverId == id) return
+        prefs.edit().putString(KEY_SERVER, id).apply()
+        _state.update { withServer(it, id).copy(message = null, error = null) }
+        refresh()
+    }
 
     fun setServerPath(value: String) {
         _state.update { it.copy(serverPath = value, message = null, error = null) }
@@ -60,7 +84,7 @@ class FileTransferViewModel(application: Application) : AndroidViewModel(applica
 
     fun saveServerPath() {
         val value = _state.value.serverPath.trim().ifBlank { SshFileTransferClient.DEFAULT_SERVER_PATH }
-        prefs.edit().putString(KEY_SERVER_PATH, value).apply()
+        prefs.edit().putString(pathKey(_state.value.serverId), value).apply()
         _state.update {
             // Files of the previous directory must not stay selectable if the new one cannot be opened.
             it.copy(
@@ -167,7 +191,7 @@ class FileTransferViewModel(application: Application) : AndroidViewModel(applica
 
     fun refresh() {
         if (_state.value.busy) return
-        _state.update { it.copy(busy = true, progress = "Refreshing…", error = null) }
+        _state.update { withServer(it, it.serverId).copy(busy = true, progress = "Refreshing…", error = null) }
         viewModelScope.launch {
             runCatchingIo {
                 val (profile, secret) = profileAndSecret()
@@ -322,11 +346,14 @@ class FileTransferViewModel(application: Application) : AndroidViewModel(applica
     }
 
     private fun profileAndSecret() = run {
-        val stored = profileRepository.load() ?: error("Configure the SSH server first.")
-        require(stored.profile.hostKeySha256.isNotBlank()) { "Trust the SSH server first." }
-        val secret = profileRepository.loadSecret()?.takeIf { it.isNotBlank() }
+        val state = _state.value
+        val profile = state.serverId?.let(profileRepository::find) ?: error("Add an SSH server first.")
+        // The files on screen belong to the account they were listed from.
+        require(state.servers.any { it.id == profile.id && it.sameAccount(profile) }) { "The server was changed. Refresh first." }
+        require(profile.hostKeySha256.isNotBlank()) { "Trust the SSH server first." }
+        val secret = profileRepository.loadSecret(profile.id)?.takeIf { it.isNotBlank() }
             ?: error("No SSH authentication secret is stored.")
-        stored.profile to secret
+        profile to secret
     }
 
     private fun phoneRoot(): DocumentFile? {
@@ -370,6 +397,7 @@ class FileTransferViewModel(application: Application) : AndroidViewModel(applica
     private companion object {
         const val PREFS_NAME = "pocketdev-transfer"
         const val KEY_SERVER_PATH = "serverPath"
+        const val KEY_SERVER = "serverId"
         const val KEY_PHONE_TREE = "phoneTreeUri"
     }
 }

@@ -1,5 +1,7 @@
 package de.fgna.pocketdev.project
 
+import de.fgna.pocketdev.ssh.DEFAULT_SERVER_ID
+
 data class ProjectConfig(
     val name: String,
     val remotePath: String,
@@ -13,6 +15,8 @@ data class ProjectConfig(
     val commandFavorites: List<String> = emptyList(),
     val apkPath: String = "",
     val provider: GitProvider = GitProvider.GitHub,
+    /** The SSH server that holds [remotePath]. */
+    val serverId: String = DEFAULT_SERVER_ID,
     val webPage: String = "",
 ) {
     fun withCommandFavorite(command: String, saved: Boolean): ProjectConfig {

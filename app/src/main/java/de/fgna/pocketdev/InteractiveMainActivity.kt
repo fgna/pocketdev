@@ -102,18 +102,23 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel) {
     val anyArtifactDownloading = state.sessions.values.any { it.artifact.downloading }
     var showFiles by remember { mutableStateOf(false) }
     var showTerminal by rememberSaveable { mutableStateOf(false) }
+    // Fixed when the agent starts, so that nothing can move a running session elsewhere.
+    var agentId by rememberSaveable { mutableStateOf<String?>(null) }
+    var agentDirectory by rememberSaveable { mutableStateOf("") }
+    val agentLaunch = agentId?.let(state::agentLaunch)?.copy(directory = agentDirectory)
     var navigationRequest by remember { mutableStateOf<String?>(null) }
 
     fun navigate(destination: String) {
         when (destination) {
             "Workspace" -> { showFiles = false; showTerminal = false }
-            "Server", "Projects", "Settings" -> {
+            "Servers", "Agents", "Projects", "Settings" -> {
                 showFiles = false
                 showTerminal = false
                 navigationRequest = destination
             }
             "Files" -> { showTerminal = false; showFiles = true }
             "Interactive SSH terminal" -> if (state.terminalAvailable) {
+                agentId = null
                 showFiles = false
                 showTerminal = true
             }
@@ -144,7 +149,17 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel) {
     BackHandler(enabled = showFiles && !showTerminal) { navigate("Workspace") }
 
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).imePadding()) {
-        if (showTerminal && state.terminalAvailable) {
+        if (showTerminal && agentLaunch != null) {
+            key(activeTabId, agentLaunch.agent.id) {
+                PtyTerminalScreen(
+                    tabId = activeTabId,
+                    profile = agentLaunch.server,
+                    projectPath = agentLaunch.directory,
+                    agent = agentLaunch.agent,
+                    onNavigate = ::navigate,
+                )
+            }
+        } else if (showTerminal && agentId == null && state.terminalAvailable) {
             // Key the PTY to this exact tab. Project identity alone is not sufficient.
             key(activeTabId) {
                 PtyTerminalScreen(
@@ -164,6 +179,11 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel) {
                 vm = vm,
                 onFiles = { navigate("Files") },
                 onTerminal = { navigate("Interactive SSH terminal") },
+                onStartAgent = { launch ->
+                    agentId = launch.agent.id
+                    agentDirectory = launch.directory
+                    showTerminal = true
+                },
                 navigationRequest = navigationRequest,
                 onNavigationHandled = { navigationRequest = null },
             )

@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import de.fgna.pocketdev.agent.AgentProfile
 import de.fgna.pocketdev.ssh.SshProfile
 import de.fgna.pocketdev.ui.PocketDevNavigationMenu
 import de.fgna.pocketdev.ui.PocketDevSectionLabel
@@ -69,8 +70,10 @@ fun PtyTerminalScreen(
     tabId: String,
     profile: SshProfile,
     projectPath: String,
+    /** The agent to start, or null for a plain shell. */
+    agent: AgentProfile? = null,
     onNavigate: (String) -> Unit,
-    vm: PtyTerminalViewModel = viewModel(key = "pty-$tabId"),
+    vm: PtyTerminalViewModel = viewModel(key = if (agent == null) "pty-$tabId" else "pty-$tabId-${agent.id}"),
 ) {
     val state by vm.state.collectAsState()
     var leaveTo by remember { mutableStateOf<String?>(null) }
@@ -82,7 +85,7 @@ fun PtyTerminalScreen(
     val lineHeightPx = with(density) { 14.sp.roundToPx() }.coerceAtLeast(1)
     val charWidthPx = textMeasurer.measure("M", style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp)).size.width.coerceAtLeast(1)
     val horizontalPaddingPx = with(density) { 16.dp.roundToPx() }
-    LaunchedEffect(profile, projectPath, tabId) { vm.start(profile, projectPath) }
+    LaunchedEffect(profile, projectPath, tabId) { vm.start(profile, projectPath, agent?.command) }
     LaunchedEffect(state.output, selectionSnapshot == null) {
         if (selectionSnapshot == null) scroll.animateScrollTo(scroll.maxValue)
     }
@@ -117,7 +120,7 @@ fun PtyTerminalScreen(
     ) {
         Surface(color = MaterialTheme.colorScheme.surface) {
             Row(modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Terminal · ${profile.host}", style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text("${agent?.name ?: "Terminal"} · ${profile.label}", style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 PocketDevNavigationMenu(onNavigate = { destination ->
                     if (destination != "Interactive SSH terminal") leave(destination)
                 })
@@ -127,6 +130,7 @@ fun PtyTerminalScreen(
         Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(10.dp)) {
+                Text(profile.account, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(projectPath, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }

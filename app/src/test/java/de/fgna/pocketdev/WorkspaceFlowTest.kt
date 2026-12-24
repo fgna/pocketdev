@@ -24,6 +24,10 @@ import de.fgna.pocketdev.project.GitProvider
 import de.fgna.pocketdev.ssh.SshFailureKind
 import de.fgna.pocketdev.ssh.SshProfile
 import de.fgna.pocketdev.ssh.AuthMode
+import de.fgna.pocketdev.agent.AgentCollection
+import de.fgna.pocketdev.agent.AgentProfile
+import de.fgna.pocketdev.agent.AgentRepository
+import de.fgna.pocketdev.agent.AgentType
 import de.fgna.pocketdev.data.ProjectConfigRepository
 import de.fgna.pocketdev.data.SshProfileRepository
 import de.fgna.pocketdev.project.ForgejoConfig
@@ -103,7 +107,7 @@ class WorkspaceFlowTest {
                 // The screen and the server log say why the terminal ended.
                 val shown = compose.onAllNodes(hasText("", substring = true)).fetchSemanticsNodes()
                     .joinToString("\n") { it.config.getOrNull(SemanticsProperties.Text).orEmpty().joinToString() }
-                val stored = SshProfileRepository(app).loadSecret()
+                val stored = SshProfileRepository(app).loadSecret("default")
                 val secret = "Stored key intact: ${stored == sshd.clientKey}, ${stored?.length} of ${sshd.clientKey.length} characters"
                 throw AssertionError("Terminal is not ready. $secret. Screen:\n$shown\nServer:\n${sshd.log()}", timeout)
             }
@@ -172,6 +176,8 @@ class WorkspaceFlowTest {
         val project = File(sshd.home, "app").apply { mkdirs() }
         val gradle = File(project, "gradlew").apply { writeText("#!/bin/sh\necho gradle \"${'$'}@\"\n"); setExecutable(true, false) }
         SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+        SshProfileRepository(app).save(sshd.profile.copy(id = "two", name = "backup"), sshd.clientKey)
+        AgentRepository(app).save(AgentCollection(listOf(AgentProfile("helper", "Helper", "default", AgentType.CLAUDE_CODE, "echo agent in ${'$'}(pwd)"))))
         val repository = ProjectConfigRepository(app)
         repository.upsert(ProjectConfig("other", sshd.home.path, "", "", id = "other"))
         repository.upsert(ProjectConfig("app", project.path, "(cd android && ./gradlew test)", "(cd android && ./gradlew assembleDebug)", id = "app", githubRepository = "me/app"))
@@ -259,11 +265,25 @@ class WorkspaceFlowTest {
             waitFor("Project-independent transfer")
             menu("Open navigation menu", "Projects")
             waitFor("✓ other")
-            // The tab bar behind the dialog has a button with the same name.
-            compose.onNode(hasText("app") and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
+            compose.onNode(hasText("app · 127.0.0.1") and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
             waitFor(project.path)
+            menu("Open navigation menu", "Servers")
+            waitFor("2 projects")
+            waitFor("backup · Not checked yet")
+            click("Close")
+            waitFor("Start Helper")
             menu("Open navigation menu", "Interactive SSH terminal")
             waitFor("Select text")
+            waitFor("Terminal · 127.0.0.1")
+            menu("Open navigation menu", "Agents")
+            waitFor("End terminal session?")
+            click("End session")
+            waitFor("Claude Code on")
+            click("Start")
+            waitFor("Start Helper?")
+            click("Start agent")
+            waitFor("Helper · 127.0.0.1")
+            waitFor("agent in ${project.path}")
         }
         assertTrue(gradle.exists())
     }
@@ -326,7 +346,8 @@ class WorkspaceFlowTest {
         val ok = ServiceStatus(CheckState.OK)
         val failed = ServiceStatus(CheckState.FAILED, "Reason")
         val project = ProjectConfig("app", "/srv/app", "", "", provider = GitProvider.Forgejo)
-        var state by mutableStateOf(PocketDevState(sshStatus = ok, forgejoStatus = failed, hasForgejoToken = true))
+        fun ssh(status: ServiceStatus) = mapOf("default" to ServerConnection(sshStatus = status))
+        var state by mutableStateOf(PocketDevState(servers = listOf(SshProfile("dev", username = "me")), selectedServerId = "default", connections = ssh(ok), forgejoStatus = failed, hasForgejoToken = true))
         fun shown(text: String): Boolean {
             compose.waitForIdle()
             return compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
@@ -336,14 +357,14 @@ class WorkspaceFlowTest {
             assertFalse(shown("Forgejo") || shown("SSH"))
             state = state.copy(project = project)
             assertTrue(shown("Forgejo · Needs attention"))
-            state = state.copy(forgejoStatus = ok, sshStatus = ServiceStatus(CheckState.CHECKING))
+            state = state.copy(forgejoStatus = ok, connections = ssh(ServiceStatus(CheckState.CHECKING)))
             assertFalse(shown("Forgejo") || shown("SSH"))
-            state = state.copy(sshStatus = failed)
+            state = state.copy(connections = ssh(failed))
             assertTrue(shown("SSH · Needs attention"))
             // Repeating the check keeps the row in place until it succeeds.
-            state = state.copy(sshStatus = ServiceStatus(CheckState.CHECKING))
+            state = state.copy(connections = ssh(ServiceStatus(CheckState.CHECKING)))
             assertTrue(shown("SSH · Checking"))
-            state = state.copy(sshStatus = ok)
+            state = state.copy(connections = ssh(ok))
             assertFalse(shown("SSH"))
         }
     }
@@ -358,7 +379,7 @@ class WorkspaceFlowTest {
         }
         assertEquals(false to "Enter the password.", edit(AuthMode.PASSWORD) { it.copy(host = "127.0.0.2") })
         assertEquals(false to "Enter the password.", edit(AuthMode.PASSWORD) { it.copy(port = "2") })
-        assertEquals("127.0.0.1", SshProfileRepository(app).load()!!.profile.host)
+        assertEquals("127.0.0.1", SshProfileRepository(app).load().servers.single().host)
         assertTrue(edit(AuthMode.PASSWORD) { it.copy(username = "other") }.first)
         assertTrue(edit(AuthMode.PASSWORD) { it.copy(host = "127.0.0.2", secret = "new") }.first)
         // A private key only signs; it never leaves the device.

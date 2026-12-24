@@ -85,16 +85,16 @@ class PocketDevTabStateTest {
             workingDirectory = "/home/user",
         )
         val state = PocketDevState(
-            profile = profile, hasStoredSecret = true,
+            servers = listOf(profile), selectedServerId = profile.id, connections = mapOf(profile.id to ServerConnection(hasSecret = true)),
             sessions = sessions + (SERVER_SESSION_ID to session),
         )
         assertEquals(SERVER_SESSION_ID, state.commandSessionId)
         assertEquals("ls", state.command.command)
         assertEquals("/home/user", state.currentWorkingDirectory)
         assertFalse(state.terminalAvailable)
-        val trusted = state.copy(profile = profile.copy(hostKeySha256 = "pinned"))
+        val trusted = state.copy(servers = listOf(profile.copy(hostKeySha256 = "pinned")))
         assertTrue(trusted.terminalAvailable)
-        assertFalse(trusted.copy(hasStoredSecret = false).terminalAvailable)
+        assertFalse(trusted.copy(connections = emptyMap()).terminalAvailable)
         assertFalse(trusted.copy(sessions = emptyMap()).terminalAvailable)
         val selected = trusted.copy(project = project, tabSelection = WorkspaceTabSelection(tabs, "tab-first"))
         assertEquals("tab-first", selected.commandSessionId)

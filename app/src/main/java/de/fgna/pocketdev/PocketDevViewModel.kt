@@ -10,6 +10,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import de.fgna.pocketdev.artifact.ArtifactDownloadState
+import de.fgna.pocketdev.agent.AgentCollection
+import de.fgna.pocketdev.agent.AgentProfile
+import de.fgna.pocketdev.agent.AgentRepository
 import de.fgna.pocketdev.artifact.SshArtifactRetriever
 import de.fgna.pocketdev.data.ApkEvidenceStore
 import de.fgna.pocketdev.workflow.ApkEvidence
@@ -39,6 +42,7 @@ import de.fgna.pocketdev.project.TypedCommand
 import de.fgna.pocketdev.project.WorkspaceTab
 import de.fgna.pocketdev.project.WorkspaceTabSelection
 import de.fgna.pocketdev.ssh.AuthMode
+import de.fgna.pocketdev.ssh.DEFAULT_SERVER_ID
 import de.fgna.pocketdev.ssh.CommandEvent
 import de.fgna.pocketdev.ssh.CommandInputHandle
 import de.fgna.pocketdev.ssh.commandOutputUpdates
@@ -48,6 +52,7 @@ import de.fgna.pocketdev.ssh.CommandUiState
 import de.fgna.pocketdev.ssh.CodexProgress
 import de.fgna.pocketdev.ssh.GitSshAgent
 import de.fgna.pocketdev.ssh.OutputStreamKind
+import de.fgna.pocketdev.ssh.PtyTerminalSession
 import de.fgna.pocketdev.ssh.SshProfile
 import de.fgna.pocketdev.ssh.SshjCommandExecutor
 import kotlinx.coroutines.Dispatchers
@@ -65,6 +70,7 @@ import java.io.File
 import java.util.UUID
 
 data class ProfileEditorState(
+    val name: String = "",
     val host: String = "",
     val port: String = "22",
     val username: String = "",
@@ -105,10 +111,34 @@ enum class GitKeyStatus {
 
 internal const val SERVER_SESSION_ID = "ssh-server"
 
+/** The command session of a server without a project. */
+internal fun serverSessionId(serverId: String) = if (serverId == DEFAULT_SERVER_ID) SERVER_SESSION_ID else "$SERVER_SESSION_ID-$serverId"
+
+private fun isServerSession(id: String) = id.startsWith(SERVER_SESSION_ID)
+
+/** What is known about one server while the app runs. */
+data class ServerConnection(
+    val hasSecret: Boolean = false,
+    val sshStatus: ServiceStatus = ServiceStatus(CheckState.UNCHECKED),
+    val gitKeyStatus: GitKeyStatus = GitKeyStatus.UNKNOWN,
+    val gitKeyMessage: String? = null,
+)
+
+/** An agent with the exact server and folder it will be started in. */
+data class AgentLaunch(val agent: AgentProfile, val server: SshProfile, val directory: String)
+
 data class PocketDevState(
-    val profile: SshProfile? = null,
-    val hasStoredSecret: Boolean = false,
+    val agents: AgentCollection = AgentCollection(),
+    /** The latest test result of each agent. */
+    val agentChecks: Map<String, String> = emptyMap(),
+    val servers: List<SshProfile> = emptyList(),
+    val connections: Map<String, ServerConnection> = emptyMap(),
+    /** The server for new projects and while no project is open. */
+    val selectedServerId: String? = null,
+    val serversOpen: Boolean = false,
     val editorOpen: Boolean = false,
+    /** Null while a new server is entered. */
+    val editorServerId: String? = null,
     val editor: ProfileEditorState = ProfileEditorState(),
     val projects: List<ProjectConfig> = emptyList(),
     val project: ProjectConfig? = null,
@@ -122,33 +152,61 @@ data class PocketDevState(
     val projectEditor: ProjectEditorState = ProjectEditorState(),
     val actionProfiles: List<ActionProfile> = ActionProfileTemplates.all,
     val pendingHostKeyFingerprint: String? = null,
+    /** The server that presented the fingerprint, exactly as it was contacted. */
+    val pendingHostKeyServer: SshProfile? = null,
     val pendingHostKeyProjectId: String? = null,
-    val gitKeyStatus: GitKeyStatus = GitKeyStatus.UNKNOWN,
-    val gitKeyMessage: String? = null,
-    val gitKeyUnlockOpen: Boolean = false,
+    val gitKeyUnlockServerId: String? = null,
     val pendingProjectCreate: ProjectCreateRequest? = null,
     val repositories: RepositorySettings = RepositorySettings(),
     val quickImportOpen: Boolean = false,
     val quickImportBusy: Boolean = false,
     val quickImportError: String? = null,
-    val sshStatus: ServiceStatus = ServiceStatus(),
     val forgejoStatus: ServiceStatus = ServiceStatus(),
     val hasForgejoToken: Boolean = false,
     val setupOpen: Boolean = false,
 ) {
     val activeTabId: String?
         get() = tabSelection.activeTabId
+
+    /** The server of the open project; without one, the selected server. */
+    val profile: SshProfile?
+        get() {
+            val projectId = tabSelection.activeTab?.projectId
+            val id = projects.firstOrNull { it.id == projectId }?.serverId ?: selectedServerId
+            return servers.firstOrNull { it.id == id }
+        }
+
+    fun connection(serverId: String?): ServerConnection = connections[serverId] ?: ServerConnection()
+
+    val hasStoredSecret: Boolean get() = connection(profile?.id).hasSecret
+    val sshStatus: ServiceStatus get() = profile?.let { connection(it.id).sshStatus } ?: ServiceStatus()
+    val gitKeyStatus: GitKeyStatus get() = connection(profile?.id).gitKeyStatus
+    val gitKeyMessage: String? get() = connection(profile?.id).gitKeyMessage
+    val gitKeyUnlockOpen: Boolean get() = gitKeyUnlockServerId != null
+
+    /** Null while the agent's own server cannot be used. Another server never takes its place. */
+    fun agentLaunch(agentId: String): AgentLaunch? {
+        val agent = agents.agents.firstOrNull { it.id == agentId } ?: return null
+        val server = servers.firstOrNull { it.id == agent.serverId } ?: return null
+        if (server.hostKeySha256.isBlank() || !connection(server.id).hasSecret) return null
+        val directory = if (profile?.id == server.id) currentWorkingDirectory else null
+        return AgentLaunch(agent, server, directory ?: PtyTerminalSession.HOME)
+    }
+
     val commandSessionId: String?
-        get() = activeTabId ?: SERVER_SESSION_ID.takeIf { profile != null }
+        get() = activeTabId ?: profile?.let { serverSessionId(it.id) }
 
     /**
      * Whether the edited profile may go on using the stored secret. A stored password is not a key and the other
      * way round, and a password must never be sent to another server than the one it was entered for.
      */
     val keepsStoredSecret: Boolean
-        get() = hasStoredSecret && profile != null && profile.authMode == editor.authMode &&
-            (editor.authMode == AuthMode.PRIVATE_KEY ||
-                (profile.host == editor.host.trim() && profile.port == editor.port.toIntOrNull()))
+        get() {
+            val edited = servers.firstOrNull { it.id == editorServerId } ?: return false
+            return connection(edited.id).hasSecret && edited.authMode == editor.authMode &&
+                (editor.authMode == AuthMode.PRIVATE_KEY ||
+                    (edited.host == editor.host.trim() && edited.port == editor.port.toIntOrNull()))
+        }
 
     val terminalAvailable: Boolean
         get() = !command.running && hasStoredSecret && profile?.hostKeySha256?.isNotBlank() == true &&
@@ -188,6 +246,7 @@ class PocketDevViewModel(
     private val setupPrefs = application.getSharedPreferences("pocketdev-setup", Context.MODE_PRIVATE)
     private val executor = SshjCommandExecutor()
     private val artifactRetriever = SshArtifactRetriever()
+    private val agentRepository = AgentRepository(application)
     private val apkEvidence = ApkEvidenceStore(application)
 
     private val _state = MutableStateFlow(loadInitialState())
@@ -217,18 +276,40 @@ class PocketDevViewModel(
             else -> return@onEach
         }
         // A late result for edited settings says nothing about the current ones.
-        updateState { if (it.profile == profile) it.copy(sshStatus = status) else it }
+        updateState { if (profile in it.servers) it.withConnection(profile.id) { copy(sshStatus = status) } else it }
+    }
+
+    private fun PocketDevState.withConnection(serverId: String, change: ServerConnection.() -> ServerConnection) =
+        copy(connections = connections + (serverId to connection(serverId).change()))
+
+    private fun PocketDevState.server(id: String?): SshProfile? = servers.firstOrNull { it.id == id }
+
+    /** The server that a tab or a server session belongs to, whichever one is on screen. */
+    private fun PocketDevState.serverOf(sessionId: String): SshProfile? {
+        if (isServerSession(sessionId)) return servers.firstOrNull { serverSessionId(it.id) == sessionId }
+        val projectId = tabSelection.tabs.firstOrNull { it.id == sessionId }?.projectId
+        return server(projects.firstOrNull { it.id == projectId }?.serverId)
+    }
+
+    private fun PocketDevState.sessionsOn(serverId: String) = sessions.filterKeys { serverOf(it)?.id == serverId }
+
+    /** The first look at a server that became visible. */
+    private fun checkCurrentServer() {
+        val state = _state.value
+        val profile = state.profile ?: return
+        if (state.sshStatus.state == CheckState.UNCHECKED && profile.hostKeySha256.isNotBlank() && state.hasStoredSecret) testSsh()
+        else state.activeTabId?.let(::refreshGitBranch)
     }
 
     /** Sign in once without side effects. A first connection asks for fingerprint confirmation and continues. */
-    fun testSsh() {
-        val profile = _state.value.profile ?: return
-        val secret = repository.loadSecret()
+    fun testSsh(serverId: String? = _state.value.profile?.id) {
+        val profile = _state.value.server(serverId) ?: return
+        val secret = repository.loadSecret(profile.id)
         if (secret.isNullOrBlank()) {
-            updateState { it.copy(sshStatus = ServiceStatus(CheckState.FAILED, "Enter the password or private key.")) }
+            updateState { it.withConnection(profile.id) { copy(sshStatus = ServiceStatus(CheckState.FAILED, "Enter the password or private key.")) } }
             return
         }
-        updateState { it.copy(sshStatus = it.sshStatus.copy(state = CheckState.CHECKING, detail = null)) }
+        updateState { it.withConnection(profile.id) { copy(sshStatus = sshStatus.copy(state = CheckState.CHECKING, detail = null)) } }
         viewModelScope.launch {
             var output = ""
             var exitCode: Int? = null
@@ -237,20 +318,21 @@ class PocketDevViewModel(
                     is CommandEvent.Output -> if (event.stream == OutputStreamKind.STDOUT) output += event.text
                     is CommandEvent.Completed -> exitCode = event.exitCode
                     is CommandEvent.HostKeyTrustRequired -> updateState {
-                        if (it.profile != profile) it
-                        else it.copy(pendingHostKeyFingerprint = event.fingerprint, pendingHostKeyProjectId = null)
+                        if (profile !in it.servers) it
+                        else it.copy(pendingHostKeyFingerprint = event.fingerprint, pendingHostKeyServer = profile, pendingHostKeyProjectId = null)
                     }
                     else -> Unit
                 }
             }
-            if (exitCode == null || _state.value.profile != profile) return@launch
+            if (exitCode == null || profile !in _state.value.servers) return@launch
             // The home directory makes the server-only terminal available without a first command.
             val home = output.lineSequence().map(String::trim).lastOrNull { it.startsWith("/") }
-            if (home != null && _state.value.sessions[SERVER_SESSION_ID]?.workingDirectory == null) {
-                updateSession(SERVER_SESSION_ID) { it.copy(workingDirectory = home) }
+            val session = serverSessionId(profile.id)
+            if (home != null && _state.value.sessions[session]?.workingDirectory == null) {
+                updateSession(session) { it.copy(workingDirectory = home) }
             }
-            refreshGitKeyStatus()
-            _state.value.activeTabId?.let(::refreshGitBranch)
+            refreshGitKeyStatus(profile.id)
+            _state.value.activeTabId?.takeIf { _state.value.serverOf(it)?.id == profile.id }?.let(::refreshGitBranch)
         }
     }
 
@@ -288,7 +370,7 @@ class PocketDevViewModel(
     }
 
     fun openSetup() {
-        openEditor()
+        openEditor(_state.value.profile?.id)
         updateState { it.copy(editorOpen = false, setupOpen = true) }
     }
 
@@ -297,12 +379,104 @@ class PocketDevViewModel(
         updateState { it.copy(setupOpen = false, editor = ProfileEditorState()) }
     }
 
-    fun openEditor() {
-        val current = _state.value.profile
+    /** With nothing to choose from, the first server is entered right away. */
+    fun openServers() {
+        if (_state.value.servers.isEmpty()) openEditor(null) else updateState { it.copy(serversOpen = true) }
+    }
+
+    fun closeServers() = updateState { it.copy(serversOpen = false) }
+
+    fun selectServer(serverId: String) {
+        if (_state.value.server(serverId) == null) return
+        repository.select(serverId)
+        updateState { it.copy(selectedServerId = serverId) }
+        checkCurrentServer()
+    }
+
+    /** Null once removed, otherwise what has to be done first. */
+    fun removeServer(serverId: String): String? {
+        val state = _state.value
+        val server = state.server(serverId) ?: return null
+        val projects = state.projects.filter { it.serverId == serverId }
+        if (projects.isNotEmpty()) {
+            return "${server.label} is used by ${projects.joinToString { it.name }}. Move these projects to another server or delete them first."
+        }
+        val agents = state.agents.agents.filter { it.serverId == serverId }
+        if (agents.isNotEmpty()) return "${server.label} is used by the agents ${agents.joinToString { it.name }}. Remove them or choose another server for them first."
+        val session = serverSessionId(serverId)
+        if (state.sessions[session]?.command?.running == true) return "Stop the command on ${server.label} first."
+        LocalPortForwardService.stop(getApplication(), serverId)
+        repository.remove(serverId)
+        val selected = repository.load().selectedId
+        updateState {
+            it.copy(
+                servers = it.servers - server, connections = it.connections - serverId, sessions = it.sessions - session,
+                selectedServerId = selected, pendingHostKeyFingerprint = it.pendingHostKeyFingerprint?.takeIf { _ -> it.pendingHostKeyServer?.id != serverId },
+            )
+        }
+        clearPersistedSession(session)
+        checkCurrentServer()
+        return null
+    }
+
+    fun saveAgent(agent: AgentProfile): String? {
+        val complete = agent.copy(id = agent.id.ifEmpty { "agent-${UUID.randomUUID()}" }, name = agent.name.trim(), command = agent.command.trim())
+        complete.problem()?.let { return it }
+        if (_state.value.server(complete.serverId) == null) return "Choose a server."
+        updateAgents { it.with(complete) }
+        updateState { it.copy(agentChecks = it.agentChecks - complete.id) }
+        return null
+    }
+
+    fun removeAgent(id: String) = updateAgents { it.without(id) }
+
+    fun selectAgent(id: String) = updateAgents { agents ->
+        agents.agents.firstOrNull { it.id == id }?.let { agents.copy(selected = agents.selected + (it.serverId to id)) } ?: agents
+    }
+
+    private fun updateAgents(change: (AgentCollection) -> AgentCollection) {
+        val next = change(_state.value.agents)
+        agentRepository.save(next)
+        updateState { it.copy(agents = next) }
+    }
+
+    /** Looks for the program on the agent's server without starting it. */
+    fun testAgent(id: String) {
+        val launch = _state.value.agentLaunch(id) ?: return
+        val secret = repository.loadSecret(launch.server.id) ?: return
+        fun report(text: String) = updateState {
+            // A late result for an edited agent says nothing about the current one.
+            if (launch.agent in it.agents.agents) it.copy(agentChecks = it.agentChecks + (id to text)) else it
+        }
+        val command = runCatching { launch.agent.checkCommand() }.getOrElse { return report(it.message.orEmpty()) }
+        report("Checking…")
+        viewModelScope.launch {
+            var output = ""
+            var failure: String? = null
+            executor.execute(launch.server, secret, command, interactiveSudo = false).trackConnection(launch.server).collect { event ->
+                when (event) {
+                    is CommandEvent.Output -> if (event.stream == OutputStreamKind.STDOUT) output += event.text
+                    is CommandEvent.ConnectionFailed -> failure = event.message
+                    else -> Unit
+                }
+            }
+            val version = AgentProfile.foundVersion(output)
+            report(when {
+                failure != null -> "! ${launch.server.label}: $failure"
+                version == null -> "! Not found on ${launch.server.label}. Install it there or enter its full path."
+                else -> "✓ Found on ${launch.server.label}" + if (version.isEmpty()) "" else " · $version"
+            })
+        }
+    }
+
+    fun openEditor(serverId: String?) {
+        val current = _state.value.server(serverId)
         updateState {
             it.copy(
                 editorOpen = true,
+                editorServerId = current?.id,
                 editor = if (current == null) ProfileEditorState() else ProfileEditorState(
+                    name = current.name,
                     host = current.host,
                     port = current.port.toString(),
                     username = current.username,
@@ -333,7 +507,9 @@ class PocketDevViewModel(
             updateState { it.copy(editor = it.editor.copy(error = problem)) }
             return false
         }
-        val existingFingerprint = _state.value.profile
+        val state = _state.value
+        val previous = state.server(state.editorServerId)
+        val existingFingerprint = previous
             ?.takeIf { it.host == editor.host.trim() && it.port == (editor.port.toIntOrNull() ?: 22) }
             ?.hostKeySha256.orEmpty()
         val profile = SshProfile(
@@ -343,35 +519,44 @@ class PocketDevViewModel(
             hostKeySha256 = existingFingerprint,
             authMode = editor.authMode,
             loginShell = editor.loginShell,
+            // The first server takes over projects that were added without one.
+            id = previous?.id ?: if (state.servers.isEmpty()) DEFAULT_SERVER_ID else "server-${UUID.randomUUID()}",
+            name = editor.name.trim(),
         )
-        LocalPortForwardService.stop(getApplication())
+        val sameAccount = previous != null && previous.sameAccount(profile)
+        if (!sameAccount && state.sessionsOn(profile.id).values.any { it.command.running || it.artifact.downloading }) {
+            updateState { it.copy(editor = it.editor.copy(error = "Wait for the running commands and downloads on this server first.")) }
+            return false
+        }
+        LocalPortForwardService.stop(getApplication(), profile.id)
         runCatching { repository.save(profile, editor.secret.ifBlank { null }) }.onFailure {
             updateState { it.copy(editor = it.editor.copy(error = "Could not store the credentials securely on this device.")) }
             return false
         }
-        val previous = _state.value.profile
-        val sameAccount = previous != null && previous.host == profile.host && previous.port == profile.port &&
-            previous.username == profile.username
         updateState {
-            // Directories and branches seen on one server mean nothing on another.
-            val sessions = if (sameAccount) it.sessions else it.sessions.mapValues { (tabId, session) ->
+            val known = previous != null
+            val servers = if (known) it.servers.map { server -> if (server.id == profile.id) profile else server } else it.servers + profile
+            val updated = it.copy(servers = servers, selectedServerId = it.selectedServerId ?: profile.id)
+            // Directories, branches and APKs seen on one server mean nothing on another.
+            val affected = if (sameAccount) emptySet() else updated.sessionsOn(profile.id).keys
+            val sessions = updated.sessions.mapValues { (tabId, session) ->
                 val projectId = it.tabSelection.tabs.firstOrNull { tab -> tab.id == tabId }?.projectId
-                session.copy(workingDirectory = it.projects.firstOrNull { project -> project.id == projectId }?.remotePath, gitBranch = null)
-            }
-            it.copy(
+                if (tabId !in affected) session else session.copy(
+                    workingDirectory = it.projects.firstOrNull { project -> project.id == projectId }?.remotePath,
+                    gitBranch = null, artifact = ArtifactDownloadState(), workflow = null,
+                )
+            } + if (known) emptyMap() else mapOf(serverSessionId(profile.id) to ProjectSessionState(command = CommandUiState(command = "pwd")))
+            updated.copy(
                 sessions = sessions,
                 project = displayProject(it.projects.firstOrNull { project -> project.id == it.tabSelection.activeTab?.projectId }, sessions, it.activeTabId),
-                profile = profile,
-                hasStoredSecret = !repository.loadSecret().isNullOrBlank(),
+                connections = it.connections + (profile.id to ServerConnection(hasSecret = !repository.loadSecret(profile.id).isNullOrBlank())),
                 editorOpen = false,
+                editorServerId = profile.id,
                 editor = editor.copy(secret = ""),
-                gitKeyStatus = GitKeyStatus.UNKNOWN,
-                gitKeyMessage = null,
-                sshStatus = ServiceStatus(CheckState.UNCHECKED),
             )
         }
-        if (!sameAccount) _state.value.sessions.forEach(::persistSession)
-        testSsh()
+        if (!sameAccount) _state.value.sessionsOn(profile.id).forEach(::persistSession)
+        testSsh(profile.id)
         return true
     }
 
@@ -393,6 +578,7 @@ class PocketDevViewModel(
                     buildCommand = current.buildCommand,
                     githubRepository = current.githubRepository,
                     provider = current.provider,
+                    serverId = current.serverId,
                     apkPath = current.apkPath,
                     webPage = current.webPage,
                     actionProfileId = current.actionProfileId,
@@ -423,7 +609,7 @@ class PocketDevViewModel(
         if (hasToken) testForgejo()
     }
 
-    fun importRepository(input: String, provider: GitProvider) {
+    fun importRepository(input: String, provider: GitProvider, serverId: String? = _state.value.profile?.id) {
         if (_state.value.quickImportBusy) return
         val (repo, command) = runCatching {
             val endpoint = _state.value.repositories.endpoint(provider)
@@ -433,8 +619,8 @@ class PocketDevViewModel(
             updateState { it.copy(quickImportError = error.message) }
             return
         }
-        val profile = _state.value.profile
-        val secret = repository.loadSecret()
+        val profile = _state.value.server(serverId)
+        val secret = profile?.let { repository.loadSecret(it.id) }
         if (profile == null || secret.isNullOrBlank()) {
             updateState { it.copy(quickImportError = "Configure an SSH server first.") }
             return
@@ -451,7 +637,7 @@ class PocketDevViewModel(
                         is CommandEvent.Output -> if (event.stream == OutputStreamKind.STDOUT) output += event.text
                         is CommandEvent.Completed -> exitCode = event.exitCode
                         is CommandEvent.ConnectionFailed -> failure = event.message
-                        is CommandEvent.HostKeyTrustRequired -> failure = "Confirm the SSH server host key in Server settings first."
+                        is CommandEvent.HostKeyTrustRequired -> failure = "Check the server under Servers and confirm its host key first."
                         else -> Unit
                     }
                 }
@@ -459,7 +645,7 @@ class PocketDevViewModel(
                     ?.removePrefix("POCKETDEV_IMPORT_OK:")?.trim()
                 if (failure == null && exitCode == 0 && path != null && path.startsWith("/")) {
                     val existing = _state.value.projects.firstOrNull {
-                        it.provider == provider && it.githubRepository.equals(repo, ignoreCase = true) && it.remotePath == path
+                        it.serverId == profile.id && it.provider == provider && it.githubRepository.equals(repo, ignoreCase = true) && it.remotePath == path
                     }
                     if (existing != null) {
                         selectProject(existing.id)
@@ -467,7 +653,7 @@ class PocketDevViewModel(
                         return@launch
                     }
                     val project = ProjectConfig(
-                        provider = provider,
+                        provider = provider, serverId = profile.id,
                         name = repo.substringAfter('/'), remotePath = path,
                         githubRepository = repo, testCommand = "(cd android && ./gradlew test)",
                         buildCommand = "(cd android && ./gradlew assembleDebug)",
@@ -502,7 +688,7 @@ class PocketDevViewModel(
         it.copy(
             projectEditorOpen = true,
             projectEditorId = null,
-            projectEditor = ProjectEditorState(provider = provider),
+            projectEditor = ProjectEditorState(provider = provider, serverId = it.profile?.id ?: DEFAULT_SERVER_ID),
         )
     }
 
@@ -579,10 +765,10 @@ class PocketDevViewModel(
                     }
                 }
             }
-            if (previous != null && previous.remotePath != project.remotePath) {
+            if (previous != null && (previous.remotePath != project.remotePath || previous.serverId != project.serverId)) {
                 tabs.tabs.filter { tab -> tab.projectId == project.id }.forEach { tab ->
                     sessions[tab.id]?.let { session ->
-                        sessions = sessions + (tab.id to session.copy(workingDirectory = project.remotePath, artifact = ArtifactDownloadState(), workflow = null))
+                        sessions = sessions + (tab.id to session.copy(workingDirectory = project.remotePath, gitBranch = null, artifact = ArtifactDownloadState(), workflow = null))
                     }
                 }
             }
@@ -598,7 +784,7 @@ class PocketDevViewModel(
         tabs.tabs.filter { it.projectId == collection.activeProjectId }.forEach { tab ->
             _state.value.sessions[tab.id]?.let { persistSession(tab.id, it) }
         }
-        tabs.activeTabId?.let(::refreshGitBranch)
+        checkCurrentServer()
     }
 
     fun selectProject(projectId: String) {
@@ -620,7 +806,7 @@ class PocketDevViewModel(
             )
         }
         persistTabs(next)
-        next.activeTabId?.let(::refreshGitBranch)
+        checkCurrentServer()
     }
 
     fun renameTab(tabId: String, title: String) {
@@ -641,7 +827,7 @@ class PocketDevViewModel(
             )
         }
         persistTabs(next)
-        refreshGitBranch(tabId)
+        checkCurrentServer()
     }
 
     fun closeTab(tabId: String) {
@@ -662,7 +848,7 @@ class PocketDevViewModel(
         }
         clearPersistedSession(tabId)
         persistTabs(next)
-        next.activeTabId?.let(::refreshGitBranch)
+        checkCurrentServer()
     }
 
     fun deleteCurrentProject() {
@@ -693,7 +879,7 @@ class PocketDevViewModel(
         projectTabs.forEach { clearPersistedSession(it.id) }
         apkEvidence.delete(projectId)
         persistTabs(tabs)
-        tabs.activeTabId?.let(::refreshGitBranch)
+        checkCurrentServer()
     }
 
     fun prepareProjectAction(actionId: String): Boolean {
@@ -756,7 +942,7 @@ class PocketDevViewModel(
         if (!runCatching { ProjectCommandBuilder.actionProfile(project, state.actionProfiles).supportsApk }.getOrDefault(false)) return null
         val tabId = state.activeTabId ?: return null
         if (state.sessions[tabId]?.artifact?.downloading == true) return null
-        val secret = repository.loadSecret()
+        val secret = repository.loadSecret(profile.id)
         val problem = when {
             secret.isNullOrBlank() -> "No authentication secret is stored."
             profile.hostKeySha256.isBlank() -> "Trust the SSH server before downloading artifacts."
@@ -840,7 +1026,7 @@ class PocketDevViewModel(
             } finally {
                 updateSession(tabId) { it.copy(command = it.command.copy(running = false), artifact = it.artifact.copy(downloading = false)) }
             }
-            refreshGitKeyStatus()
+            refreshGitKeyStatus(target.profile.id)
             refreshGitBranch(tabId)
         }
     }
@@ -886,33 +1072,39 @@ class PocketDevViewModel(
     }
 
     fun trustPendingHostKey() {
-        val fingerprint = _state.value.pendingHostKeyFingerprint ?: return
-        val profile = _state.value.profile ?: return
-        val projectId = _state.value.pendingHostKeyProjectId
-        val trusted = profile.copy(hostKeySha256 = fingerprint)
+        val state = _state.value
+        val fingerprint = state.pendingHostKeyFingerprint ?: return
+        val contacted = state.pendingHostKeyServer
+        val sessionId = state.pendingHostKeyProjectId
+        rejectPendingHostKey()
+        // A server that was edited meanwhile must present its fingerprint again.
+        if (contacted == null || contacted !in state.servers) return
+        val trusted = contacted.copy(hostKeySha256 = fingerprint)
         repository.save(trusted, null)
-        updateState { it.copy(profile = trusted, pendingHostKeyFingerprint = null, pendingHostKeyProjectId = null) }
-        if (projectId != null) runCommandFor(projectId) else testSsh()
+        updateState { it.copy(servers = it.servers.map { server -> if (server == contacted) trusted else server }) }
+        if (sessionId != null) runCommandFor(sessionId) else testSsh(trusted.id)
     }
 
     fun rejectPendingHostKey() = updateState {
-        it.copy(pendingHostKeyFingerprint = null, pendingHostKeyProjectId = null)
+        it.copy(pendingHostKeyFingerprint = null, pendingHostKeyServer = null, pendingHostKeyProjectId = null)
     }
 
-    fun openGitKeyUnlock() = updateState {
-        it.copy(gitKeyUnlockOpen = true, gitKeyMessage = null)
+    fun openGitKeyUnlock() = updateState { state ->
+        state.copy(gitKeyUnlockServerId = state.profile?.id).let { open ->
+            state.profile?.let { open.withConnection(it.id) { copy(gitKeyMessage = null) } } ?: open
+        }
     }
 
-    fun closeGitKeyUnlock() = updateState { it.copy(gitKeyUnlockOpen = false) }
+    fun closeGitKeyUnlock() = updateState { it.copy(gitKeyUnlockServerId = null) }
 
-    fun refreshGitKeyStatus() {
-        if (_state.value.projects.isEmpty()) return
-        val profile = _state.value.profile ?: return
-        val secret = repository.loadSecret() ?: return
+    fun refreshGitKeyStatus(serverId: String? = _state.value.profile?.id) {
+        val profile = _state.value.server(serverId) ?: return
+        if (_state.value.projects.none { it.serverId == profile.id }) return
+        val secret = repository.loadSecret(profile.id) ?: return
         if (secret.isBlank() || profile.hostKeySha256.isBlank()) return
-        if (_state.value.gitKeyStatus == GitKeyStatus.CHECKING) return
+        if (_state.value.connection(profile.id).gitKeyStatus == GitKeyStatus.CHECKING) return
 
-        updateState { it.copy(gitKeyStatus = GitKeyStatus.CHECKING, gitKeyMessage = null) }
+        updateState { it.withConnection(profile.id) { copy(gitKeyStatus = GitKeyStatus.CHECKING, gitKeyMessage = null) } }
         viewModelScope.launch {
             var stdout = ""
             var stderr = ""
@@ -934,23 +1126,23 @@ class PocketDevViewModel(
                 else -> GitKeyStatus.ERROR
             }
             updateState {
-                it.copy(
-                    gitKeyStatus = status,
-                    gitKeyMessage = when (status) {
-                        GitKeyStatus.ERROR -> connectionError ?: stderr.trim().ifBlank { "Could not inspect the remote SSH agent." }
-                        else -> null
-                    },
-                )
+                if (profile !in it.servers) it else it.withConnection(profile.id) {
+                    copy(
+                        gitKeyStatus = status,
+                        gitKeyMessage = if (status != GitKeyStatus.ERROR) null
+                            else connectionError ?: stderr.trim().ifBlank { "Could not inspect the remote SSH agent." },
+                    )
+                }
             }
         }
     }
 
     private fun refreshGitBranch(tabId: String) {
-        val profile = _state.value.profile ?: return
+        val profile = _state.value.serverOf(tabId) ?: return
         if (profile.hostKeySha256.isBlank()) return
         val projectId = _state.value.tabSelection.tabs.firstOrNull { it.id == tabId }?.projectId ?: return
         val project = _state.value.projects.firstOrNull { it.id == projectId } ?: return
-        val secret = repository.loadSecret()?.takeIf { it.isNotBlank() } ?: return
+        val secret = repository.loadSecret(profile.id)?.takeIf { it.isNotBlank() } ?: return
         val session = _state.value.sessions[tabId] ?: return
         if (session.command.running) return
         val cwd = session.workingDirectory?.takeIf { it.startsWith("/") } ?: project.remotePath
@@ -975,22 +1167,19 @@ class PocketDevViewModel(
             }
             if (!failed && (exitCode == 0 || exitCode == null)) {
                 val branch = stdout.lineSequence().map(String::trim).lastOrNull { it.isNotBlank() }
-                updateSession(tabId) { current -> current.copy(gitBranch = branch) }
+                if (_state.value.serverOf(tabId) == profile) updateSession(tabId) { current -> current.copy(gitBranch = branch) }
             }
         }
     }
 
     fun unlockGitKey(passphrase: String) {
-        val profile = _state.value.profile ?: return
-        val secret = repository.loadSecret() ?: return
+        val profile = _state.value.server(_state.value.gitKeyUnlockServerId) ?: return
+        val secret = repository.loadSecret(profile.id) ?: return
         if (passphrase.isBlank() || profile.hostKeySha256.isBlank()) return
 
         updateState {
-            it.copy(
-                gitKeyUnlockOpen = false,
-                gitKeyStatus = GitKeyStatus.CHECKING,
-                gitKeyMessage = null,
-            )
+            it.copy(gitKeyUnlockServerId = null)
+                .withConnection(profile.id) { copy(gitKeyStatus = GitKeyStatus.CHECKING, gitKeyMessage = null) }
         }
         viewModelScope.launch {
             var stdout = ""
@@ -1015,13 +1204,16 @@ class PocketDevViewModel(
             }
             val ready = exitCode == 0 && stdout.contains("POCKETDEV_GIT_KEY_READY")
             updateState {
-                it.copy(
-                    gitKeyStatus = if (ready) GitKeyStatus.READY else GitKeyStatus.LOCKED,
-                    gitKeyMessage = if (ready) null else connectionError ?: stderr.trim().ifBlank { "The Git key could not be unlocked." },
-                )
+                if (profile !in it.servers) it else it.withConnection(profile.id) {
+                    copy(
+                        gitKeyStatus = if (ready) GitKeyStatus.READY else GitKeyStatus.LOCKED,
+                        gitKeyMessage = if (ready) null else connectionError ?: stderr.trim().ifBlank { "The Git key could not be unlocked." },
+                    )
+                }
             }
             if (ready) {
-                if (_state.value.pendingProjectCreate != null) createPendingProject()
+                val waiting = _state.value.pendingProjectCreate
+                if (waiting != null && _state.value.serverOf(waiting.tabId)?.id == profile.id) createPendingProject()
                 _state.value.activeTabId?.let(::refreshGitBranch)
             }
         }
@@ -1039,12 +1231,12 @@ class PocketDevViewModel(
             dismissProjectCreate()
             return
         }
-        if (project.githubRepository.isNotBlank() && _state.value.gitKeyStatus != GitKeyStatus.READY) {
-            updateState { it.copy(gitKeyUnlockOpen = true, gitKeyMessage = null) }
+        val profile = _state.value.server(project.serverId) ?: return
+        if (project.githubRepository.isNotBlank() && _state.value.connection(profile.id).gitKeyStatus != GitKeyStatus.READY) {
+            updateState { it.copy(gitKeyUnlockServerId = profile.id).withConnection(profile.id) { copy(gitKeyMessage = null) } }
             return
         }
-        val profile = _state.value.profile ?: return
-        val secret = repository.loadSecret()
+        val secret = repository.loadSecret(profile.id)
         if (secret.isNullOrBlank()) return
         val command = runCatching { ProjectProvisioning.createCommand(project, _state.value.repositories) }.getOrElse { error ->
             updateSession(request.tabId) { session ->
@@ -1072,12 +1264,12 @@ class PocketDevViewModel(
                 result = update.command
                 update.trustFingerprint?.let { fingerprint ->
                     updateState {
-                        it.copy(pendingHostKeyFingerprint = fingerprint, pendingHostKeyProjectId = request.tabId)
+                        it.copy(pendingHostKeyFingerprint = fingerprint, pendingHostKeyServer = profile, pendingHostKeyProjectId = request.tabId)
                     }
                 }
                 updateSession(request.tabId) { session -> session.copy(command = update.command) }
             }
-            refreshGitKeyStatus()
+            refreshGitKeyStatus(profile.id)
             if (result?.succeeded == true && result?.stdout?.contains(ProjectProvisioning.CREATED_MARKER) == true) {
                 updateSession(request.tabId) { session ->
                     session.copy(
@@ -1163,16 +1355,15 @@ class PocketDevViewModel(
     }
 
     private fun runCommandFor(tabId: String, skipProjectCheck: Boolean = false) {
-        val profile = _state.value.profile ?: return
         val state = _state.value
-        val project = if (tabId == SERVER_SESSION_ID) {
-            if (state.commandSessionId != tabId) return
+        val profile = state.serverOf(tabId) ?: return
+        val project = if (isServerSession(tabId)) {
             null
         } else {
             val projectId = state.tabSelection.tabs.firstOrNull { it.id == tabId }?.projectId ?: return
             state.projects.firstOrNull { it.id == projectId } ?: return
         }
-        val secret = repository.loadSecret()
+        val secret = repository.loadSecret(profile.id)
         if (secret.isNullOrBlank()) {
             updateSession(tabId) { it.copy(command = it.command.copy(running = false, connectionError = "No authentication secret is stored.")) }
             return
@@ -1216,6 +1407,7 @@ class PocketDevViewModel(
                             updateState {
                                 it.copy(
                                     pendingHostKeyFingerprint = event.fingerprint,
+                                    pendingHostKeyServer = profile,
                                     pendingHostKeyProjectId = tabId,
                                 )
                             }
@@ -1289,7 +1481,7 @@ class PocketDevViewModel(
                 lastUpdate = update
                 update.trustFingerprint?.let { fingerprint ->
                     updateState {
-                        it.copy(pendingHostKeyFingerprint = fingerprint, pendingHostKeyProjectId = tabId)
+                        it.copy(pendingHostKeyFingerprint = fingerprint, pendingHostKeyServer = profile, pendingHostKeyProjectId = tabId)
                     }
                 }
                 updateSession(tabId) { current ->
@@ -1300,7 +1492,7 @@ class PocketDevViewModel(
                 }
             }
             if (project != null) {
-                refreshGitKeyStatus()
+                refreshGitKeyStatus(profile.id)
                 refreshGitBranch(tabId)
             } else if (workingDirectory != null && lastUpdate?.workingDirectory == null && lastUpdate?.command?.exitCode == 1) {
                 leaveMissingDirectory(tabId, workingDirectory)
@@ -1310,8 +1502,8 @@ class PocketDevViewModel(
 
     /** Continue at home once the directory is gone. The exit code alone is no proof: exec can end the same way. */
     private suspend fun leaveMissingDirectory(tabId: String, directory: String) {
-        val profile = _state.value.profile ?: return
-        val secret = repository.loadSecret()?.takeIf { it.isNotBlank() } ?: return
+        val profile = _state.value.serverOf(tabId) ?: return
+        val secret = repository.loadSecret(profile.id)?.takeIf { it.isNotBlank() } ?: return
         var stdout = ""
         val probe = "cd ${ProjectCommandBuilder.shellQuote(directory)} 2>/dev/null || echo POCKETDEV_DIRECTORY_MISSING"
         executor.execute(profile, secret, probe, interactiveSudo = false).trackConnection(profile).collect { event ->
@@ -1320,7 +1512,7 @@ class PocketDevViewModel(
         val session = _state.value.sessions[tabId] ?: return
         if ("POCKETDEV_DIRECTORY_MISSING" !in stdout || session.workingDirectory != directory) return
         updateSession(tabId) { it.copy(workingDirectory = null) }
-        testSsh()
+        testSsh(profile.id)
     }
 
     /** Keep private, unmodified Codex stdout and stderr logs on the SSH host. */
@@ -1345,7 +1537,7 @@ class PocketDevViewModel(
     private fun updateSession(tabId: String, transform: (ProjectSessionState) -> ProjectSessionState) {
         _state.update { state ->
             // Late callbacks from a closed tab must never recreate its session.
-            if (tabId != SERVER_SESSION_ID && state.tabSelection.tabs.none { it.id == tabId }) return@update state
+            if (if (isServerSession(tabId)) state.serverOf(tabId) == null else state.tabSelection.tabs.none { it.id == tabId }) return@update state
             val current = state.sessions[tabId] ?: ProjectSessionState()
             val updated = transform(current)
             val sessions = state.sessions + (tabId to updated)
@@ -1371,7 +1563,7 @@ class PocketDevViewModel(
             } else {
                 existing
             }
-        } + current.filterKeys { it == SERVER_SESSION_ID }
+        } + current.filterKeys(::isServerSession)
     }
 
     private fun displayProject(
@@ -1413,7 +1605,7 @@ class PocketDevViewModel(
         val wasRunning = savedStateHandle.get<Boolean>(prefix + "running") == true
         return ProjectSessionState(
             command = CommandUiState(
-                command = savedStateHandle.get<String>(prefix + "command") ?: if (projectId == SERVER_SESSION_ID) "pwd" else "",
+                command = savedStateHandle.get<String>(prefix + "command") ?: if (isServerSession(projectId)) "pwd" else "",
                 executedCommand = savedStateHandle.get<String>(prefix + "executedCommand"),
                 running = false,
                 stdout = savedStateHandle.get<String>(prefix + "stdout").orEmpty(),
@@ -1486,18 +1678,19 @@ class PocketDevViewModel(
         val sessions = tabs.tabs.associate { tab ->
             val project = projectCollection.projects.first { it.id == tab.projectId }
             tab.id to restoreSession(tab.id, project.remotePath)
-        } + (SERVER_SESSION_ID to restoreSession(SERVER_SESSION_ID, null))
+        } + stored.servers.associate { serverSessionId(it.id).let { id -> id to restoreSession(id, null) } }
         val repositories = providerStore.load()
         val hasToken = repositories.forgejo?.let { runCatching { providerStore.token(it) }.getOrNull() } != null
         return PocketDevState(
             repositories = repositories,
             hasForgejoToken = hasToken,
             forgejoStatus = initialForgejoStatus(repositories.forgejo, hasToken),
-            sshStatus = ServiceStatus(if (stored == null) CheckState.NOT_CONFIGURED else CheckState.UNCHECKED),
-            setupOpen = stored == null && !setupPrefs.getBoolean(KEY_SETUP_DONE, false),
+            setupOpen = stored.servers.isEmpty() && !setupPrefs.getBoolean(KEY_SETUP_DONE, false),
             actionProfiles = actionProfileRepository.load(),
-            profile = stored?.profile,
-            hasStoredSecret = stored?.hasSecret == true,
+            servers = stored.servers,
+            agents = agentRepository.load(),
+            connections = stored.servers.associate { it.id to ServerConnection(hasSecret = !repository.loadSecret(it.id).isNullOrEmpty()) },
+            selectedServerId = stored.selectedId,
             projects = projectCollection.projects,
             project = displayProject(projectCollection.projects.firstOrNull { it.id == tabs.activeTab?.projectId }, sessions, tabs.activeTabId),
             sessions = sessions,

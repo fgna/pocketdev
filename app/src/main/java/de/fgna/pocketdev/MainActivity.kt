@@ -73,6 +73,7 @@ import de.fgna.pocketdev.project.ProjectCommandBuilder
 import de.fgna.pocketdev.project.ProjectConfig
 import de.fgna.pocketdev.project.WorkspaceTabSelection
 import de.fgna.pocketdev.project.WorkspaceTabs
+import de.fgna.pocketdev.ssh.SshProfile
 import de.fgna.pocketdev.ssh.LocalPortForwardState
 import de.fgna.pocketdev.ssh.AuthMode
 import de.fgna.pocketdev.ui.PocketDevCompactMeta
@@ -89,6 +90,7 @@ fun PocketDevApp(
     vm: PocketDevViewModel = viewModel(),
     onFiles: (() -> Unit)? = null,
     onTerminal: (() -> Unit)? = null,
+    onStartAgent: (AgentLaunch) -> Unit = {},
     navigationRequest: String? = null,
     onNavigationHandled: () -> Unit = {},
 ) {
@@ -97,11 +99,13 @@ fun PocketDevApp(
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var issueDraft by remember(state.project?.id, state.project?.provider, state.project?.githubRepository, state.repositories) { mutableStateOf<DiagnosticIssueDraft?>(null) }
     var projectSwitcherOpen by remember { mutableStateOf(false) }
+    var agentsOpen by rememberSaveable { mutableStateOf(false) }
     var tunnelOpen by rememberSaveable { mutableStateOf(false) }
     val tunnelState by LocalPortForwardRuntime.state.collectAsState()
     LaunchedEffect(navigationRequest) {
         when (navigationRequest) {
-            "Server" -> vm.openEditor()
+            "Servers" -> vm.openServers()
+            "Agents" -> agentsOpen = true
             "Settings" -> settingsOpen = true
             "Projects" -> projectSwitcherOpen = true
             else -> Unit
@@ -153,9 +157,11 @@ fun PocketDevApp(
                 state = state,
                 onTestSsh = { withLanPermission { vm.testSsh() } },
                 onTestForgejo = vm::testForgejo,
-                onConfigure = vm::openEditor,
+                onConfigure = vm::openServers,
                 onSettings = { settingsOpen = true },
                 onTunnel = { tunnelOpen = true },
+                onAgents = { agentsOpen = true },
+                onStartAgent = { launch -> withLanPermission { onStartAgent(launch) } },
                 tunnelState = tunnelState,
                 onProjects = { projectSwitcherOpen = true },
                 onFiles = onFiles,
@@ -190,8 +196,17 @@ fun PocketDevApp(
             )
         }
 
+        if (agentsOpen) {
+            AgentsDialog(
+                state = state,
+                onStart = { launch -> agentsOpen = false; withLanPermission { onStartAgent(launch) } },
+                onSelect = vm::selectAgent, onTest = { withLanPermission { vm.testAgent(it) } },
+                onSave = vm::saveAgent, onRemove = vm::removeAgent, onDismiss = { agentsOpen = false },
+            )
+        }
+
         if (tunnelOpen) {
-            LocalPortForwardDialog(state.profile, state.hasStoredSecret, tunnelState) { tunnelOpen = false }
+            LocalPortForwardDialog(state.profile, state.servers, state.hasStoredSecret, tunnelState) { tunnelOpen = false }
         }
 
         if (state.pendingApkChoices.isNotEmpty() && state.pendingApkTabId == state.activeTabId) {
@@ -219,6 +234,13 @@ fun PocketDevApp(
             )
         }
 
+        if (state.serversOpen && !state.editorOpen) {
+            ServersDialog(
+                state = state, onSelect = vm::selectServer, onEdit = vm::openEditor,
+                onCheck = { withLanPermission { vm.testSsh(it) } }, onRemove = vm::removeServer, onDismiss = vm::closeServers,
+            )
+        }
+
         if (state.editorOpen) {
             ProfileDialog(state.editor, state.keepsStoredSecret, vm::updateEditor, vm::closeEditor) { withLanPermission { vm.saveEditor() } }
         }
@@ -226,6 +248,7 @@ fun PocketDevApp(
         if (projectSwitcherOpen) {
             ProjectSwitcherDialog(
                 projects = state.projects,
+                servers = state.servers,
                 activeProjectId = state.project?.id,
                 onSelect = { projectId ->
                     vm.selectProject(projectId)
@@ -264,11 +287,13 @@ fun PocketDevApp(
         if (state.quickImportOpen) {
             var provider by rememberSaveable { mutableStateOf(state.repositories.defaultProvider) }
             var repositoryInput by remember { mutableStateOf("") }
+            var serverId by rememberSaveable { mutableStateOf(state.profile?.id) }
             AlertDialog(
                 onDismissRequest = vm::closeQuickImport,
                 title = { Text("Add from $provider") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ServerPicker(state.servers, serverId, !state.quickImportBusy) { serverId = it }
                         ProviderPicker(state.repositories, provider, !state.quickImportBusy) { provider = it }
                         OutlinedTextField(
                             value = repositoryInput,
@@ -279,14 +304,14 @@ fun PocketDevApp(
                             enabled = !state.quickImportBusy,
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        Text("Checks ~/Projects on the SSH server. Reuses a matching checkout or clones a missing one.", style = MaterialTheme.typography.bodySmall)
+                        Text("Checks ~/Projects on ${state.servers.firstOrNull { it.id == serverId }?.label ?: "the SSH server"}. Reuses a matching checkout or clones a missing one.", style = MaterialTheme.typography.bodySmall)
                         state.quickImportError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                         if (state.quickImportBusy) Text("Checking server…")
                     }
                 },
                 confirmButton = {
                     TextButton(
-                        onClick = { vm.importRepository(repositoryInput, provider) },
+                        onClick = { vm.importRepository(repositoryInput, provider, serverId) },
                         enabled = repositoryInput.isNotBlank() && !state.quickImportBusy,
                     ) { Text("Add project") }
                 },
@@ -305,6 +330,7 @@ fun PocketDevApp(
         if (state.projectEditorOpen) {
             ProjectDialog(
                 state = state.projectEditor,
+                servers = state.servers,
                 repositories = state.repositories,
                 editingExisting = state.projectEditorId != null,
                 profiles = state.actionProfiles,
@@ -323,7 +349,7 @@ fun PocketDevApp(
             if (project != null) {
                 ProjectCreateDialog(
                     project = project,
-                    gitKeyStatus = state.gitKeyStatus,
+                    gitKeyStatus = state.connection(project.serverId).gitKeyStatus,
                     onDismiss = vm::dismissProjectCreate,
                     onCreate = vm::createPendingProject,
                 )
@@ -362,6 +388,7 @@ fun PocketDevApp(
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text("This is the first connection to this SSH server. PocketDev has not sent your password yet.")
+                        state.pendingHostKeyServer?.let { Text(it.description, style = MaterialTheme.typography.titleMedium) }
                         Text("Server fingerprint:")
                         SelectionContainer { Text(fingerprint, style = MaterialTheme.typography.bodySmall) }
                         Text("Compare it on the server with: for f in /etc/ssh/ssh_host_*.pub; do ssh-keygen -lf \$f; done", style = MaterialTheme.typography.bodySmall)
@@ -383,6 +410,8 @@ private fun PocketDevHome(
     onConfigure: () -> Unit,
     onSettings: () -> Unit,
     onTunnel: () -> Unit,
+    onAgents: () -> Unit,
+    onStartAgent: (AgentLaunch) -> Unit,
     tunnelState: LocalPortForwardState,
     onProjects: () -> Unit,
     onFiles: (() -> Unit)?,
@@ -489,8 +518,12 @@ private fun PocketDevHome(
                                 onDismissRequest = { navigationMenuOpen = false },
                             ) {
                                 DropdownMenuItem(
-                                    text = { Text("Server") },
+                                    text = { Text("Servers") },
                                     onClick = { navigationMenuOpen = false; onConfigure() },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Agents") },
+                                    onClick = { navigationMenuOpen = false; onAgents() },
                                 )
                                 DropdownMenuItem(
                                     text = { Text("Settings") },
@@ -557,13 +590,16 @@ private fun PocketDevHome(
                     when {
                         profile == null -> Text("Configure an SSH server to start.", style = MaterialTheme.typography.bodyMedium)
                         project == null -> {
-                            PocketDevCompactMeta("Server", "${profile.username}@${profile.host}:${profile.port}")
+                            PocketDevCompactMeta("Server", profile.description)
                             Text("Git hosting is optional. Add a project later for one-tap actions.", style = MaterialTheme.typography.bodyMedium)
                             if (state.hasStoredSecret && !state.terminalAvailable && !busy) {
                                 Text("Run pwd below to verify the server and enable the terminal.", style = MaterialTheme.typography.bodySmall)
                             }
                             if (onTerminal != null && state.terminalAvailable) {
                                 OutlinedButton(onClick = onTerminal) { Text("Open SSH terminal") }
+                            }
+                            state.agents.on(profile.id)?.let { state.agentLaunch(it.id) }?.let { launch ->
+                                OutlinedButton(onClick = { onStartAgent(launch) }, enabled = !busy) { Text("Start ${launch.agent.name}") }
                             }
                             OutlinedButton(onClick = onProjects, enabled = !busy) { Text("Projects") }
                         }
@@ -573,7 +609,7 @@ private fun PocketDevHome(
                                     // The tab title above already names the project unless the tab was renamed.
                                     if (!tabTitle.startsWith(project.name)) Text(project.name, style = MaterialTheme.typography.titleMedium)
                                     Text(
-                                        listOfNotNull("${profile.username}@${profile.host}", state.currentGitBranch?.let { "branch $it" }).joinToString(" · "),
+                                        listOfNotNull(profile.description, state.currentGitBranch?.let { "branch $it" }).joinToString(" · "),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -662,7 +698,7 @@ private fun PocketDevHome(
                             if (confirmGetApk) AlertDialog(
                                 onDismissRequest = { confirmGetApk = false },
                                 title = { Text("Run Get APK?") },
-                                text = { Text("${profile.username}@${profile.host}\n\n${steps.joinToString("\n") { it.command }}") },
+                                text = { Text("${profile.description}\n\n${steps.joinToString("\n") { it.command }}") },
                                 confirmButton = { TextButton(enabled = !busy, onClick = { confirmGetApk = false; onGetApk() }) { Text("Run") } },
                                 dismissButton = { TextButton(onClick = { confirmGetApk = false }) { Text("Cancel") } },
                             )
@@ -713,6 +749,12 @@ private fun PocketDevHome(
                             }
 
                             WebPageButton(project.webPage, profile.host)
+                            state.agents.on(profile.id)?.let { agent ->
+                                val launch = state.agentLaunch(agent.id)
+                                OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = launch != null && !busy, onClick = { launch?.let(onStartAgent) }) {
+                                    Text("Start ${agent.name}")
+                                }
+                            }
 
                             artifact.localPath?.let { localPath ->
                                 Text(
@@ -992,6 +1034,7 @@ private fun BottomProjectTabs(
 @Composable
 private fun ProjectSwitcherDialog(
     projects: List<ProjectConfig>,
+    servers: List<SshProfile>,
     activeProjectId: String?,
     onSelect: (String) -> Unit,
     onNew: () -> Unit,
@@ -1005,7 +1048,10 @@ private fun ProjectSwitcherDialog(
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (projects.isEmpty()) Text("No projects configured yet.", style = MaterialTheme.typography.bodyMedium)
                 else projects.forEach { project ->
-                    OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { onSelect(project.id) }) { Text(if (project.id == activeProjectId) "✓ ${project.name}" else project.name) }
+                    val server = servers.takeIf { it.size > 1 }?.firstOrNull { it.id == project.serverId }?.let { " · ${it.label}" }.orEmpty()
+                    OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { onSelect(project.id) }) {
+                        Text((if (project.id == activeProjectId) "✓ ${project.name}" else project.name) + server)
+                    }
                 }
             }
         },
@@ -1060,7 +1106,7 @@ private fun ProfileDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("SSH server") },
+        title = { Text("Server") },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) { SshProfileFields(state, keepsStoredSecret, onChange) }
         },
