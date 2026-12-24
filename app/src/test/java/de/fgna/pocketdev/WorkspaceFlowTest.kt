@@ -267,6 +267,8 @@ class WorkspaceFlowTest {
             waitFor("✓ other")
             compose.onNode(hasText("app · 127.0.0.1") and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
             waitFor(project.path)
+            menu("Open navigation menu", "Local models")
+            waitFor("Download a model in GGUF format with your browser, then tap Add model. Files of 0.5 to 2 GB suit most phones.")
             menu("Open navigation menu", "Overview")
             waitFor("Checked just now")
             waitFor("Sort: Date of main ↓")

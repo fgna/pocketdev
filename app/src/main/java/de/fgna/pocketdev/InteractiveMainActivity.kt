@@ -53,6 +53,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import de.fgna.pocketdev.ssh.SshjCommandExecutor
 import de.fgna.pocketdev.ssh.PtyActivityRegistry
 import de.fgna.pocketdev.ssh.InputPromptDetector
+import de.fgna.pocketdev.localmodel.LocalModelsScreen
 import de.fgna.pocketdev.overview.OverviewScreen
 import de.fgna.pocketdev.ssh.CommandInputHandle
 import de.fgna.pocketdev.transfer.FileTransferScreen
@@ -110,13 +111,15 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel) {
     var navigationRequest by remember { mutableStateOf<String?>(null) }
 
     var showOverview by rememberSaveable { mutableStateOf(false) }
+    var showModels by rememberSaveable { mutableStateOf(false) }
     var openedFromOverview by rememberSaveable { mutableStateOf(false) }
 
     fun navigate(destination: String) {
         showOverview = destination == "Overview"
+        showModels = destination == "Local models"
         openedFromOverview = false
         when (destination) {
-            "Workspace", "Overview" -> { showFiles = false; showTerminal = false }
+            "Workspace", "Overview", "Local models" -> { showFiles = false; showTerminal = false }
             "Servers", "Agents", "Projects", "Settings" -> {
                 showFiles = false
                 showTerminal = false
@@ -152,8 +155,8 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel) {
 
     suspend fun cancelActiveCommand(): Boolean = vm.stopCommand(activeTabId)
 
-    BackHandler(enabled = (showFiles || showOverview) && !showTerminal) { navigate("Workspace") }
-    BackHandler(enabled = openedFromOverview && !showFiles && !showOverview && !showTerminal && !state.setupOpen) { navigate("Overview") }
+    BackHandler(enabled = (showFiles || showOverview || showModels) && !showTerminal) { navigate("Workspace") }
+    BackHandler(enabled = openedFromOverview && !showFiles && !showOverview && !showModels && !showTerminal && !state.setupOpen) { navigate("Overview") }
 
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).imePadding()) {
         if (showTerminal && agentLaunch != null) {
@@ -181,6 +184,8 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel) {
                 onNavigate = ::navigate,
                 terminalEnabled = state.terminalAvailable,
             )
+        } else if (showModels) {
+            LocalModelsScreen(onNavigate = ::navigate, terminalEnabled = state.terminalAvailable)
         } else if (showOverview) {
             fun leaveFor(open: () -> Unit) {
                 open()
@@ -199,6 +204,7 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel) {
                 onFiles = { navigate("Files") },
                 onTerminal = { navigate("Interactive SSH terminal") },
                 onOverview = { navigate("Overview") },
+                onLocalModels = { navigate("Local models") },
                 onStartAgent = { launch ->
                     agentId = launch.agent.id
                     agentDirectory = launch.directory

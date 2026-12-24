@@ -7,6 +7,7 @@ import java.nio.file.Files
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 /** The probe runs on real Git checkouts. */
@@ -98,13 +99,21 @@ class ProjectOverviewTest {
             gh.setExecutable(true)
             return probe(repository = "me/app").let { it.pullRequests to it.issues }
         }
-        // Applies the real filter to an answer of GitHub.
-        fun json(pulls: Int, issues: Int) = "echo \"\$@\" > '$root/arguments'; echo '{\"data\":{\"repository\":{\"pullRequests\":{\"totalCount\":$pulls},\"issues\":{\"totalCount\":$issues}}}}' | jq -r \"\${@: -1}\""
-        assertEquals(3 to 0, answer(json(3, 0)))
+        fun counts(pulls: Int, issues: Int) = "echo \"\$@\" > '$root/arguments'; echo 'counts:$pulls $issues'"
+        assertEquals(3 to 0, answer(counts(3, 0)))
         assertEquals(true, File(root, "arguments").readText().startsWith("api graphql -f owner=me -f name=app -f query=query(\$owner:String!"))
-        assertEquals(0 to 12, answer(json(0, 12)))
+        assertEquals(0 to 12, answer(counts(0, 12)))
         assertEquals(null to null, answer("echo '{\"message\":\"Bad credentials\"}'; exit 1"))
         assertNull(probe().pullRequests)
+    }
+
+    /** gh has its own jq; this check of the filter needs a separate one. */
+    @Test fun theFilterReadsTheAnswerOfGitHub() {
+        assumeTrue("jq is not installed", listOf("/usr/bin/jq", "/bin/jq").any { File(it).canExecute() })
+        prepare()
+        val json = """{"data":{"repository":{"pullRequests":{"totalCount":3},"issues":{"totalCount":0}}}}"""
+        File(tools, "gh").apply { writeText("#!/bin/bash\necho '$json' | jq -r \"\${@: -1}\"\n"); setExecutable(true) }
+        assertEquals(3 to 0, probe(repository = "me/app").let { it.pullRequests to it.issues })
     }
 
     private val ok = ProjectProbe(ProjectProbe.State.OK, upstream = "c2".repeat(20), head = "c2".repeat(20), branch = "main", apks = mapOf("app.apk" to "new"))
