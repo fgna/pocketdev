@@ -5,15 +5,12 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import de.fgna.pocketdev.data.ActionProfileRepository
 import de.fgna.pocketdev.data.CheckRunStore
-import de.fgna.pocketdev.data.ProjectConfigRepository
-import de.fgna.pocketdev.data.SshProfileRepository
-import de.fgna.pocketdev.project.GitProvider
 import de.fgna.pocketdev.project.ProjectCommandBuilder
 import de.fgna.pocketdev.project.ProjectConfig
-import de.fgna.pocketdev.project.RepositoryEndpoint
 import de.fgna.pocketdev.ssh.CommandUiState
-import de.fgna.pocketdev.ssh.SshProfile
 import de.fgna.pocketdev.ssh.SshjCommandExecutor
+import de.fgna.pocketdev.workflow.ProjectConnection
+import de.fgna.pocketdev.workflow.ProjectTarget
 import de.fgna.pocketdev.workflow.RemoteResult
 import de.fgna.pocketdev.workflow.RemoteSteps
 import kotlin.concurrent.thread
@@ -65,13 +62,10 @@ data class ProjectChecks(
 
 /** Finds candidates for a merge and checks them on the server. Runs go on while other screens are open. */
 class ChecksViewModel(application: Application) : AndroidViewModel(application) {
-    private class Target(val project: ProjectConfig, val profile: SshProfile, val secret: String)
-
-    private val servers = SshProfileRepository(application)
-    private val projects = ProjectConfigRepository(application)
     private val actionProfiles = ActionProfileRepository(application)
     private val store = CheckRunStore(application)
     private val executor = SshjCommandExecutor()
+    private val connection = ProjectConnection(application, executor)
 
     private val _state = MutableStateFlow<Map<String, ProjectChecks>>(emptyMap())
     val state = _state.asStateFlow()
@@ -81,28 +75,17 @@ class ChecksViewModel(application: Application) : AndroidViewModel(application) 
     private fun change(projectId: String, change: (ProjectChecks) -> ProjectChecks) =
         _state.update { it + (projectId to change(it[projectId] ?: ProjectChecks())) }
 
-    private fun target(projectId: String): Target {
-        val project = requireNotNull(projects.load().projects.firstOrNull { it.id == projectId }) { "The project no longer exists." }
-        val profile = requireNotNull(servers.find(project.serverId)) { "The project has no server." }
-        require(profile.hostKeySha256.isNotBlank()) { "Check the server under Servers first." }
-        return Target(project, profile, requireNotNull(servers.loadSecret(profile.id)?.ifBlank { null }) { "No sign-in data for this server." })
-    }
-
-    private fun steps(target: Target) = RemoteSteps(executor, target.profile, target.secret, commandId(target.project.id))
+    private fun steps(target: ProjectTarget) = RemoteSteps(executor, target.profile, target.secret, commandId(target.project.id))
 
     /** Reading goes under a name of its own, so that it neither blocks nor stops a run. */
-    private suspend fun read(target: Target, script: String): String {
-        val result = RemoteSteps(executor, target.profile, target.secret, "read-${commandId(target.project.id)}").probe(script)
-        check(result.exitCode == 0) { result.errors.lineSequence().lastOrNull { it.isNotBlank() }?.trim() ?: "The server did not answer completely." }
-        return result.output
-    }
+    private suspend fun read(target: ProjectTarget, script: String) = connection.read(target, script, "read-${commandId(target.project.id)}")
 
-    private fun load(projectId: String, work: suspend (Target) -> Unit) {
+    private fun load(projectId: String, work: suspend (ProjectTarget) -> Unit) {
         if (of(projectId).loading) return
         change(projectId) { it.copy(loading = true, error = null) }
         viewModelScope.launch {
             try {
-                work(withContext(Dispatchers.IO) { target(projectId) })
+                work(withContext(Dispatchers.IO) { connection.target(projectId) })
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -117,13 +100,10 @@ class ChecksViewModel(application: Application) : AndroidViewModel(application) 
         val project = target.project
         val runs = withContext(Dispatchers.IO) { store.load(target.profile, project) }
         change(projectId) { it.copy(runs = runs) }
-        val repository = repository(project)
+        val repository = target.gitHubRepository
         val found = CheckScripts.parseCandidates(read(target, CheckScripts.candidates(project.remotePath, repository)))
         change(projectId) { it.copy(candidates = found.candidates, pullRequestsKnown = found.pullRequests || repository == null) }
     }
-
-    private fun repository(project: ProjectConfig) =
-        project.githubRepository.takeIf { project.provider == GitProvider.GitHub && RepositoryEndpoint.validName(it) }
 
     fun open(projectId: String, candidate: Candidate) = load(projectId) { target ->
         val details = describe(target, candidate)
@@ -132,7 +112,7 @@ class ChecksViewModel(application: Application) : AndroidViewModel(application) 
 
     fun close(projectId: String) = change(projectId) { it.copy(details = null, error = null) }
 
-    private suspend fun describe(target: Target, candidate: Candidate): CandidateDetails {
+    private suspend fun describe(target: ProjectTarget, candidate: Candidate): CandidateDetails {
         val project = target.project
         val answer = checkNotNull(CheckScripts.parseDescription(read(target, CheckScripts.describe(project.remotePath, candidate.branch, candidate.base)))) {
             "The server did not answer completely."
@@ -148,15 +128,15 @@ class ChecksViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
-    private suspend fun pullRequest(target: Target, candidate: Candidate): PullRequestState? {
-        val repository = repository(target.project) ?: return null
+    private suspend fun pullRequest(target: ProjectTarget, candidate: Candidate): PullRequestState? {
+        val repository = target.gitHubRepository ?: return null
         val number = candidate.pullRequest ?: return null
         return checkNotNull(MergeScripts.parse(read(target, MergeScripts.state(target.project.remotePath, repository, number)))) { "The answer of GitHub was not understood." }
     }
 
     fun markReady(projectId: String) = load(projectId) { target ->
         val candidate = of(projectId).details?.candidate ?: return@load
-        val repository = repository(target.project) ?: return@load
+        val repository = target.gitHubRepository ?: return@load
         read(target, MergeScripts.ready(target.project.remotePath, repository, candidate.pullRequest ?: return@load))
         val details = describe(target, candidate.copy(draft = false))
         change(projectId) { it.copy(details = details) }
@@ -176,7 +156,7 @@ class ChecksViewModel(application: Application) : AndroidViewModel(application) 
                 val run = withContext(Dispatchers.IO) { store.load(target.profile, project) }.firstOrNull { it.revision == now.revision }
                 now.mergeBlocker(run)?.let { error("$it. Nothing was merged.") }
                 val pull = now.pullRequest!!
-                val output = read(target, MergeScripts.merge(project.remotePath, repository(project)!!, pull.number, now.revision, pull.method!!))
+                val output = read(target, MergeScripts.merge(project.remotePath, target.gitHubRepository!!, pull.number, now.revision, pull.method!!))
                 val commit = MergeScripts.parse(output)?.mergeCommit.orEmpty()
                 val tree = MergeScripts.parseTree(output)
                 val record = MergeRecord(commit, System.currentTimeMillis(), if (tree == null || run!!.tree.isEmpty()) null else tree == run.tree)
@@ -216,7 +196,7 @@ class ChecksViewModel(application: Application) : AndroidViewModel(application) 
         change(projectId) { it.copy(running = waiting, output = null, step = "Preparing", error = null) }
         viewModelScope.launch {
             try {
-                val target = withContext(Dispatchers.IO) { target(projectId) }
+                val target = withContext(Dispatchers.IO) { connection.target(projectId) }
                 val steps = steps(target)
                 val previous = withContext(Dispatchers.IO) { store.load(target.profile, target.project) }.firstOrNull { it.revision.branch == details.revision.branch && it.merged == null }
                 val plan = CheckPlan(details.revision, details.assessment, details.selected, details.reason, details.fromRepository, reuse,

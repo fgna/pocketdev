@@ -12,6 +12,7 @@ import androidx.lifecycle.viewModelScope
 import de.fgna.pocketdev.artifact.ArtifactDownloadState
 import de.fgna.pocketdev.artifact.SshArtifactRetriever
 import de.fgna.pocketdev.data.ApkEvidenceStore
+import de.fgna.pocketdev.data.AcceptanceStore
 import de.fgna.pocketdev.data.CheckRunStore
 import de.fgna.pocketdev.workflow.ApkEvidence
 import de.fgna.pocketdev.workflow.ApkWorkflow
@@ -819,6 +820,7 @@ class PocketDevViewModel(
         projectTabs.forEach { clearPersistedSession(it.id) }
         apkEvidence.delete(projectId)
         CheckRunStore(getApplication()).delete(projectId)
+        AcceptanceStore(getApplication()).delete(projectId)
         persistTabs(tabs)
         checkCurrentServer()
     }

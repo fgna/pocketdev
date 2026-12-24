@@ -93,6 +93,7 @@ fun PocketDevApp(
     onTerminal: (() -> Unit)? = null,
     onOverview: (() -> Unit)? = null,
     onChecks: (projectId: String) -> Unit = {},
+    onAcceptance: (projectId: String) -> Unit = {},
     projectsWithoutApp: Set<String> = emptySet(),
     navigationRequest: String? = null,
     onNavigationHandled: () -> Unit = {},
@@ -167,6 +168,7 @@ fun PocketDevApp(
                 onTerminal = onTerminal,
                 onOverview = onOverview,
                 onChecks = onChecks,
+                onAcceptance = onAcceptance,
                 onSelectProject = { tabId ->
                     vm.selectTab(tabId)
                     issueDraft = null
@@ -410,6 +412,7 @@ private fun PocketDevHome(
     onTerminal: (() -> Unit)?,
     onOverview: (() -> Unit)?,
     onChecks: (projectId: String) -> Unit,
+    onAcceptance: (projectId: String) -> Unit,
     onSelectProject: (String) -> Unit,
     onOpenTab: (String) -> Unit,
     onCloseTab: (String) -> Unit,
@@ -626,6 +629,7 @@ private fun PocketDevHome(
                                     val tabBusy = state.sessions[activeTabId]?.let { it.command.running || it.artifact.downloading } == true
                                     TabMenu(
                                         onChecks = { onChecks(project.id) },
+                                        onAcceptance = { onAcceptance(project.id) },
                                         canClose = !tabBusy && state.pendingProjectCreate?.tabId != activeTabId &&
                                             state.pendingHostKeyProjectId != activeTabId,
                                         onRename = {
@@ -982,7 +986,7 @@ private fun StepsMenu(
 }
 
 @Composable
-private fun TabMenu(canClose: Boolean, onChecks: () -> Unit, onRename: () -> Unit, onClose: () -> Unit) {
+private fun TabMenu(canClose: Boolean, onChecks: () -> Unit, onAcceptance: () -> Unit, onRename: () -> Unit, onClose: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { open = true }) {
@@ -990,6 +994,7 @@ private fun TabMenu(canClose: Boolean, onChecks: () -> Unit, onRename: () -> Uni
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             DropdownMenuItem(text = { Text("Checks before merge") }, onClick = { open = false; onChecks() })
+            DropdownMenuItem(text = { Text("Owner checks") }, onClick = { open = false; onAcceptance() })
             DropdownMenuItem(text = { Text("Rename tab") }, onClick = { open = false; onRename() })
             DropdownMenuItem(text = { Text("Close tab") }, enabled = canClose, onClick = { open = false; onClose() })
         }
@@ -1073,7 +1078,7 @@ private fun ProjectSwitcherDialog(
 }
 
 @Composable
-private fun IssueDraftDialog(
+internal fun IssueDraftDialog(
     draft: DiagnosticIssueDraft,
     destination: Result<String>,
     provider: GitProvider,

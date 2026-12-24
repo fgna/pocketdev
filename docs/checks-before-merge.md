@@ -40,6 +40,17 @@ The result records the exact commits, what ran and how it ended, what was skippe
 
 If a check fails, its copy stays on the server for a day, for example to look at a Playwright report.
 
+## Merging
+
+For a pull request on GitHub, **Merge into …** becomes available when nothing stands against it:
+
+- the checks belong to exactly these commits and rules, all required ones passed and none failed,
+- the pull request is no draft, a required review is there, and GitHub's own checks and branch protection allow it.
+
+Otherwise the reason is shown. Before merging, PocketDev looks at both branches again and tells GitHub which commit it may merge. Protections are never bypassed. The merge uses `gh` with your account and the usual merge method of the repository.
+
+Afterwards the entry moves to **Merged** and says whether the merged files are the checked ones. For an Android project, continue with **Get APK**; installing still needs your confirmation. PocketDev starts no deployment by itself.
+
 ## Limits
 
 - Pull request numbers and titles need the GitHub command line tool (`gh`), signed in on the server. Without it, and on Forgejo, branches are listed.

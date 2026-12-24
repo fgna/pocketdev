@@ -283,10 +283,10 @@ private fun MergeCard(state: ProjectChecks, details: CandidateDetails, run: Chec
 }
 
 @Composable
-private fun Card(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) = PocketDevHairlineSurface(modifier = modifier.fillMaxWidth()) {
+internal fun Card(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) = PocketDevHairlineSurface(modifier = modifier.fillMaxWidth()) {
     Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp), content = content)
 }
 
 @Composable
-private fun Quiet(text: String, modifier: Modifier = Modifier) =
+internal fun Quiet(text: String, modifier: Modifier = Modifier) =
     Text(text, modifier = modifier, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

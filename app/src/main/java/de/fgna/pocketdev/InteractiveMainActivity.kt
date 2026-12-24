@@ -57,9 +57,13 @@ import de.fgna.pocketdev.ssh.InputPromptDetector
 import de.fgna.pocketdev.overview.OverviewScreen
 import de.fgna.pocketdev.overview.OverviewViewModel
 import de.fgna.pocketdev.ssh.CommandInputHandle
+import de.fgna.pocketdev.acceptance.AcceptanceScreen
+import de.fgna.pocketdev.acceptance.AcceptanceViewModel
+import de.fgna.pocketdev.acceptance.ProjectAcceptance
 import de.fgna.pocketdev.checks.ChecksScreen
 import de.fgna.pocketdev.checks.ChecksViewModel
 import de.fgna.pocketdev.checks.ProjectChecks
+import de.fgna.pocketdev.diagnostics.DiagnosticIssueDraft
 import de.fgna.pocketdev.transfer.FileTransferScreen
 import de.fgna.pocketdev.transfer.TransferActivityRegistry
 import de.fgna.pocketdev.ui.PocketDevTheme
@@ -70,6 +74,7 @@ import kotlinx.coroutines.withContext
 class InteractiveMainActivity : ComponentActivity() {
     private val overview: OverviewViewModel by viewModels()
     private val checks: ChecksViewModel by viewModels()
+    private val acceptance: AcceptanceViewModel by viewModels()
 
     override fun onStart() {
         super.onStart()
@@ -85,7 +90,7 @@ class InteractiveMainActivity : ComponentActivity() {
         setContent {
             val vm: PocketDevViewModel = viewModel()
             PocketDevTheme {
-                PocketDevInteractiveApp(vm, overview, checks)
+                PocketDevInteractiveApp(vm, overview, checks, acceptance)
             }
         }
     }
@@ -104,9 +109,10 @@ class InteractiveMainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun PocketDevInteractiveApp(vm: PocketDevViewModel, overview: OverviewViewModel, checks: ChecksViewModel) {
+private fun PocketDevInteractiveApp(vm: PocketDevViewModel, overview: OverviewViewModel, checks: ChecksViewModel, acceptance: AcceptanceViewModel) {
     val state by vm.state.collectAsState()
     val checksState by checks.state.collectAsState()
+    val acceptanceState by acceptance.state.collectAsState()
     val overviewState by overview.state.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -123,12 +129,14 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel, overview: OverviewVi
     var showOverview by rememberSaveable { mutableStateOf(false) }
     var openedFromOverview by rememberSaveable { mutableStateOf(false) }
     var checksProjectId by rememberSaveable { mutableStateOf<String?>(null) }
+    var acceptanceProjectId by rememberSaveable { mutableStateOf<String?>(null) }
     var checksFromOverview by rememberSaveable { mutableStateOf(false) }
 
     fun navigate(destination: String) {
         showOverview = destination == "Overview"
         openedFromOverview = false
         checksProjectId = null
+        acceptanceProjectId = null
         when (destination) {
             "Workspace", "Overview" -> { showFiles = false; showTerminal = false }
             "Servers", "Projects", "Settings" -> {
@@ -170,7 +178,11 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel, overview: OverviewVi
         val project = checksProjectId!!
         if (checksState[project]?.details != null) checks.close(project) else navigate(if (checksFromOverview) "Overview" else "Workspace")
     }
-    BackHandler(enabled = checksProjectId == null && openedFromOverview && !showFiles && !showOverview && !showTerminal && !state.setupOpen) { navigate("Overview") }
+    BackHandler(enabled = acceptanceProjectId != null) {
+        val project = acceptanceProjectId!!
+        if (acceptanceState[project]?.let { it.current != null || it.review != null } == true) acceptance.close(project) else navigate("Workspace")
+    }
+    BackHandler(enabled = checksProjectId == null && acceptanceProjectId == null && openedFromOverview && !showFiles && !showOverview && !showTerminal && !state.setupOpen) { navigate("Overview") }
 
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).imePadding()) {
         if (showTerminal && state.terminalAvailable) {
@@ -202,6 +214,36 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel, overview: OverviewVi
                 onMerge = { checks.merge(projectId) },
                 onGetApk = if (overviewState.projects.none { it.projectId == projectId && it.android }) null else ({ navigate("Workspace"); vm.getApkFor(projectId) }),
             )
+        } else if (acceptanceProjectId != null) {
+            val projectId = acceptanceProjectId!!
+            var defect by remember { mutableStateOf<DiagnosticIssueDraft?>(null) }
+            AcceptanceScreen(
+                project = state.projects.firstOrNull { it.id == projectId }?.name.orEmpty(),
+                state = acceptanceState[projectId] ?: ProjectAcceptance(),
+                onNavigate = ::navigate,
+                terminalEnabled = state.terminalAvailable,
+                onRefresh = { acceptance.refresh(projectId) },
+                onOpen = { acceptance.open(projectId, it) },
+                onNote = { acceptance.setNote(projectId, it) },
+                onAnswer = { acceptance.answer(projectId, it) },
+                onReview = { acceptance.review(projectId, it) },
+                onReviewText = { acceptance.setReview(projectId, it) },
+                onSave = { acceptance.save(projectId) },
+                onDiscard = { acceptance.discard(projectId) },
+                onClose = { acceptance.close(projectId) },
+                onDefect = { defect = it },
+            )
+            state.projects.firstOrNull { it.id == projectId }?.let { project ->
+                defect?.let { draft ->
+                    IssueDraftDialog(
+                        draft = draft,
+                        destination = runCatching { state.repositories.endpoint(project.provider).web(project.githubRepository) },
+                        provider = project.provider,
+                        onDismiss = { defect = null },
+                        onOpen = { title, body -> scope.launch { if (openRepository(context, state.repositories, project, title to body)) defect = null } },
+                    )
+                }
+            }
         } else if (showFiles) {
             FileTransferScreen(
                 onNavigate = ::navigate,
@@ -234,6 +276,7 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel, overview: OverviewVi
                 onTerminal = { navigate("Interactive SSH terminal") },
                 onOverview = { navigate("Overview") },
                 onChecks = { id -> checksFromOverview = false; checksProjectId = id },
+                onAcceptance = { id -> acceptanceProjectId = id },
                 navigationRequest = navigationRequest,
                 onNavigationHandled = { navigationRequest = null },
             )

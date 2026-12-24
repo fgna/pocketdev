@@ -3,6 +3,9 @@ package de.fgna.pocketdev.checks
 import android.Manifest
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
@@ -19,6 +22,7 @@ import de.fgna.pocketdev.InteractiveMainActivity
 import de.fgna.pocketdev.data.ProjectConfigRepository
 import de.fgna.pocketdev.data.SshProfileRepository
 import de.fgna.pocketdev.project.ProjectConfig
+import de.fgna.pocketdev.forgetEarlierApplication
 import de.fgna.pocketdev.ssh.LocalSshd
 import java.io.File
 import org.junit.Before
@@ -43,10 +47,16 @@ class ChecksScreenTest {
 
     @Before fun prepare() {
         FakeAndroidKeyStore.install()
+        forgetEarlierApplication()
         Shadows.shadowOf(app).grantPermissions(Manifest.permission.NEARBY_WIFI_DEVICES, Manifest.permission.POST_NOTIFICATIONS)
     }
 
-    private fun waitFor(text: String) = compose.waitUntilAtLeastOneExists(hasText(text, substring = true), 20_000)
+    private fun waitFor(text: String) = try {
+        compose.waitUntilAtLeastOneExists(hasText(text, substring = true), 20_000)
+    } catch (error: ComposeTimeoutException) {
+        val shown = compose.onAllNodes(hasText("", substring = true)).fetchSemanticsNodes().flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }
+        throw AssertionError("“$text” is missing. Shown: $shown", error)
+    }
 
     private fun press(text: String) {
         val button = hasText(text, substring = true) and hasClickAction() and isEnabled()
