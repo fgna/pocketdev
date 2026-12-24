@@ -57,6 +57,9 @@ import de.fgna.pocketdev.ssh.InputPromptDetector
 import de.fgna.pocketdev.overview.OverviewScreen
 import de.fgna.pocketdev.overview.OverviewViewModel
 import de.fgna.pocketdev.ssh.CommandInputHandle
+import de.fgna.pocketdev.checks.ChecksScreen
+import de.fgna.pocketdev.checks.ChecksViewModel
+import de.fgna.pocketdev.checks.ProjectChecks
 import de.fgna.pocketdev.transfer.FileTransferScreen
 import de.fgna.pocketdev.transfer.TransferActivityRegistry
 import de.fgna.pocketdev.ui.PocketDevTheme
@@ -66,6 +69,7 @@ import kotlinx.coroutines.withContext
 
 class InteractiveMainActivity : ComponentActivity() {
     private val overview: OverviewViewModel by viewModels()
+    private val checks: ChecksViewModel by viewModels()
 
     override fun onStart() {
         super.onStart()
@@ -81,7 +85,7 @@ class InteractiveMainActivity : ComponentActivity() {
         setContent {
             val vm: PocketDevViewModel = viewModel()
             PocketDevTheme {
-                PocketDevInteractiveApp(vm, overview)
+                PocketDevInteractiveApp(vm, overview, checks)
             }
         }
     }
@@ -100,15 +104,16 @@ class InteractiveMainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun PocketDevInteractiveApp(vm: PocketDevViewModel, overview: OverviewViewModel) {
+private fun PocketDevInteractiveApp(vm: PocketDevViewModel, overview: OverviewViewModel, checks: ChecksViewModel) {
     val state by vm.state.collectAsState()
+    val checksState by checks.state.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val command = state.command
     val activeTabId = state.commandSessionId.orEmpty()
     var inputTarget by remember(activeTabId, command.startedAtMs) { mutableStateOf<CommandInputHandle?>(null) }
     var promptedText by remember(activeTabId, command.startedAtMs) { mutableStateOf<String?>(null) }
-    val anyCommandRunning = state.sessions.values.any { it.command.running }
+    val anyCommandRunning = state.sessions.values.any { it.command.running } || checksState.values.any { it.running != null }
     val anyArtifactDownloading = state.sessions.values.any { it.artifact.downloading }
     var showFiles by remember { mutableStateOf(false) }
     var showTerminal by rememberSaveable { mutableStateOf(false) }
@@ -116,10 +121,13 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel, overview: OverviewVi
 
     var showOverview by rememberSaveable { mutableStateOf(false) }
     var openedFromOverview by rememberSaveable { mutableStateOf(false) }
+    var checksProjectId by rememberSaveable { mutableStateOf<String?>(null) }
+    var checksFromOverview by rememberSaveable { mutableStateOf(false) }
 
     fun navigate(destination: String) {
         showOverview = destination == "Overview"
         openedFromOverview = false
+        checksProjectId = null
         when (destination) {
             "Workspace", "Overview" -> { showFiles = false; showTerminal = false }
             "Servers", "Projects", "Settings" -> {
@@ -157,7 +165,11 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel, overview: OverviewVi
     suspend fun cancelActiveCommand(): Boolean = vm.stopCommand(activeTabId)
 
     BackHandler(enabled = (showFiles || showOverview) && !showTerminal) { navigate("Workspace") }
-    BackHandler(enabled = openedFromOverview && !showFiles && !showOverview && !showTerminal && !state.setupOpen) { navigate("Overview") }
+    BackHandler(enabled = checksProjectId != null) {
+        val project = checksProjectId!!
+        if (checksState[project]?.details != null) checks.close(project) else navigate(if (checksFromOverview) "Overview" else "Workspace")
+    }
+    BackHandler(enabled = checksProjectId == null && openedFromOverview && !showFiles && !showOverview && !showTerminal && !state.setupOpen) { navigate("Overview") }
 
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).imePadding()) {
         if (showTerminal && state.terminalAvailable) {
@@ -170,6 +182,22 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel, overview: OverviewVi
                     onNavigate = ::navigate,
                 )
             }
+        } else if (checksProjectId != null) {
+            val projectId = checksProjectId!!
+            ChecksScreen(
+                project = state.projects.firstOrNull { it.id == projectId }?.name.orEmpty(),
+                state = checksState[projectId] ?: ProjectChecks(),
+                onNavigate = ::navigate,
+                terminalEnabled = state.terminalAvailable,
+                onRefresh = { checks.refresh(projectId) },
+                onOpen = { checks.open(projectId, it) },
+                onClose = { checks.close(projectId) },
+                onLevel = { checks.choose(projectId, it) },
+                onToggle = { checks.toggle(projectId, it) },
+                onReason = { checks.setReason(projectId, it) },
+                onRun = { reuse -> checks.run(projectId, reuse) },
+                onStop = { checks.stop(projectId) },
+            )
         } else if (showFiles) {
             FileTransferScreen(
                 onNavigate = ::navigate,
@@ -186,6 +214,7 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel, overview: OverviewVi
                 terminalEnabled = state.terminalAvailable,
                 onOpen = { id -> leaveFor { vm.selectProject(id) } },
                 onGetApk = { id -> leaveFor { vm.getApkFor(id) } },
+                onChecks = { id -> checksFromOverview = true; checksProjectId = id },
             )
         } else {
             val checked by overview.state.collectAsState()
@@ -200,6 +229,7 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel, overview: OverviewVi
                 onFiles = { navigate("Files") },
                 onTerminal = { navigate("Interactive SSH terminal") },
                 onOverview = { navigate("Overview") },
+                onChecks = { id -> checksFromOverview = false; checksProjectId = id },
                 navigationRequest = navigationRequest,
                 onNavigationHandled = { navigationRequest = null },
             )

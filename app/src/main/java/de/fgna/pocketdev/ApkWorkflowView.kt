@@ -32,46 +32,49 @@ internal fun ApkWorkflowView(workflow: ApkWorkflow) {
     var opened by remember { mutableStateOf<ApkStage?>(null) }
     Column(modifier = Modifier.fillMaxWidth()) {
         workflow.stages.forEach { state ->
-            val hasOutput = state.output.isNotBlank()
-            Column(
-                modifier = Modifier.fillMaxWidth()
-                    .clickable(enabled = hasOutput) { opened = state.stage.takeIf { it != opened } }
-                    .padding(vertical = 6.dp),
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(modifier = Modifier.size(18.dp), contentAlignment = Alignment.Center) { StageSymbol(state.status) }
-                    Text(
-                        "${state.stage.label} — ${state.statusText()}",
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = when (state.status) {
-                            StageStatus.FAILED -> MaterialTheme.colorScheme.error
-                            StageStatus.PENDING, StageStatus.SKIPPED, StageStatus.CANCELLED -> MaterialTheme.colorScheme.onSurfaceVariant
-                            else -> MaterialTheme.colorScheme.onSurface
-                        },
-                    )
-                    if (hasOutput) Text(
-                        if (opened == state.stage) "Hide" else "Output",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-                if (state.note.isNotBlank() && state.note != state.statusText()) Text(
-                    state.note,
-                    modifier = Modifier.padding(start = 26.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (hasOutput && opened == state.stage) SelectionContainer {
-                Text(
-                    state.output.takeLast(OUTPUT_TAIL),
-                    modifier = Modifier.fillMaxWidth().padding(start = 26.dp, bottom = 6.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
-                )
+            StageLine(state.stage.label, state.status, state.statusText(), state.note, state.output, opened == state.stage) {
+                opened = state.stage.takeIf { it != opened }
             }
         }
+    }
+}
+
+@Composable
+internal fun StageLine(label: String, status: StageStatus, statusText: String, note: String, output: String, open: Boolean, onToggle: () -> Unit) {
+    val hasOutput = output.isNotBlank()
+    Column(modifier = Modifier.fillMaxWidth().clickable(enabled = hasOutput, onClick = onToggle).padding(vertical = 6.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(modifier = Modifier.size(18.dp), contentAlignment = Alignment.Center) { StageSymbol(status) }
+            Text(
+                "$label — $statusText",
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyMedium,
+                color = when (status) {
+                    StageStatus.FAILED -> MaterialTheme.colorScheme.error
+                    StageStatus.PENDING, StageStatus.SKIPPED, StageStatus.CANCELLED -> MaterialTheme.colorScheme.onSurfaceVariant
+                    else -> MaterialTheme.colorScheme.onSurface
+                },
+            )
+            if (hasOutput) Text(
+                if (open) "Hide" else "Output",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        if (note.isNotBlank() && note != statusText) Text(
+            note,
+            modifier = Modifier.padding(start = 26.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    if (hasOutput && open) SelectionContainer {
+        Text(
+            output.takeLast(OUTPUT_TAIL),
+            modifier = Modifier.fillMaxWidth().padding(start = 26.dp, bottom = 6.dp),
+            style = MaterialTheme.typography.bodySmall,
+            fontFamily = FontFamily.Monospace,
+        )
     }
 }
 

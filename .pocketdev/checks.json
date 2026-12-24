@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "lowRisk": ["docs/**", "*.md", "fastlane/**", "LICENSE"],
+  "risky": ["*.gradle.kts", "gradle/**", "gradle.properties", "app/src/main/AndroidManifest.xml", "app/src/main/java/de/fgna/pocketdev/ssh/**", "app/src/main/java/de/fgna/pocketdev/checks/**"],
+  "checks": [
+    {"id": "unit", "name": "Unit tests", "command": "./gradlew testDebugUnitTest", "required": true},
+    {"id": "app", "name": "App build", "command": "./gradlew assembleDebug", "required": true},
+    {"id": "release", "name": "Lint and release build", "command": "./gradlew lintRelease assembleRelease"}
+  ]
+}

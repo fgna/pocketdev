@@ -46,6 +46,7 @@ fun OverviewScreen(
     terminalEnabled: Boolean,
     onOpen: (projectId: String) -> Unit,
     onGetApk: (projectId: String) -> Unit,
+    onChecks: (projectId: String) -> Unit,
     vm: OverviewViewModel = viewModel(),
 ) {
     val state by vm.state.collectAsState()
@@ -71,7 +72,7 @@ fun OverviewScreen(
             modifier = Modifier.fillMaxSize().navigationBarsPadding().padding(horizontal = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(state.projects, key = { it.projectId }) { ProjectCard(it, onOpen, onGetApk) }
+            items(state.projects, key = { it.projectId }) { ProjectCard(it, onOpen, onGetApk, onChecks) }
         }
     }
 }
@@ -95,7 +96,7 @@ private fun SortMenu(state: OverviewState, onSort: (OverviewSort) -> Unit) {
 }
 
 @Composable
-private fun ProjectCard(project: ProjectOverview, onOpen: (String) -> Unit, onGetApk: (String) -> Unit) {
+private fun ProjectCard(project: ProjectOverview, onOpen: (String) -> Unit, onGetApk: (String) -> Unit, onChecks: (String) -> Unit) {
     val context = LocalContext.current
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth().clickable(onClickLabel = "Open project") { onOpen(project.projectId) }) {
@@ -130,6 +131,7 @@ private fun ProjectCard(project: ProjectOverview, onOpen: (String) -> Unit, onGe
                 // A missing number is not zero.
                 project.pullRequestsUrl?.let { url -> TextButton(onClick = { open(context, url) }) { Text("Pull requests ${project.pullRequests ?: "?"}") } }
                 project.issuesUrl?.let { url -> TextButton(onClick = { open(context, url) }) { Text("Issues ${project.issues ?: "?"}") } }
+                if ((project.pullRequests ?: 0) > 0) TextButton(onClick = { onChecks(project.projectId) }) { Text("Checks") }
                 if (project.android && project.steps != null && project.status != OverviewStatus.CURRENT && project.status != OverviewStatus.BLOCKED) {
                     TextButton(onClick = { onGetApk(project.projectId) }) { Text("Get APK") }
                 }
