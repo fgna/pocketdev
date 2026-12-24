@@ -111,6 +111,38 @@ class WorkspaceFlowTest {
         assertFalse(PocketDevViewModel(app, SavedStateHandle()).state.value.setupOpen)
     }
 
+    // Temporary: repeats the test that fails only on CI.
+    @Test fun repeated0() = firstLaunchGuidesToAVerifiedConnection()
+    @Test fun repeated1() = firstLaunchGuidesToAVerifiedConnection()
+    @Test fun repeated2() = firstLaunchGuidesToAVerifiedConnection()
+    @Test fun repeated3() = firstLaunchGuidesToAVerifiedConnection()
+    @Test fun repeated4() = firstLaunchGuidesToAVerifiedConnection()
+    @Test fun repeated5() = firstLaunchGuidesToAVerifiedConnection()
+    @Test fun repeated6() = firstLaunchGuidesToAVerifiedConnection()
+    @Test fun repeated7() = firstLaunchGuidesToAVerifiedConnection()
+    @Test fun repeated8() = firstLaunchGuidesToAVerifiedConnection()
+    @Test fun repeated9() = firstLaunchGuidesToAVerifiedConnection()
+    @Test fun repeated10() = firstLaunchGuidesToAVerifiedConnection()
+    @Test fun repeated11() = firstLaunchGuidesToAVerifiedConnection()
+    @Test fun repeated12() = firstLaunchGuidesToAVerifiedConnection()
+    @Test fun repeated13() = firstLaunchGuidesToAVerifiedConnection()
+    @Test fun repeated14() = firstLaunchGuidesToAVerifiedConnection()
+    @Test fun repeated15() = firstLaunchGuidesToAVerifiedConnection()
+    @Test fun repeated16() = firstLaunchGuidesToAVerifiedConnection()
+    @Test fun repeated17() = firstLaunchGuidesToAVerifiedConnection()
+    @Test fun repeated18() = firstLaunchGuidesToAVerifiedConnection()
+    @Test fun repeated19() = firstLaunchGuidesToAVerifiedConnection()
+    @Test fun repeated20() = firstLaunchGuidesToAVerifiedConnection()
+    @Test fun repeated21() = firstLaunchGuidesToAVerifiedConnection()
+    @Test fun repeated22() = firstLaunchGuidesToAVerifiedConnection()
+    @Test fun repeated23() = firstLaunchGuidesToAVerifiedConnection()
+    @Test fun repeated24() = firstLaunchGuidesToAVerifiedConnection()
+    @Test fun repeated25() = firstLaunchGuidesToAVerifiedConnection()
+    @Test fun repeated26() = firstLaunchGuidesToAVerifiedConnection()
+    @Test fun repeated27() = firstLaunchGuidesToAVerifiedConnection()
+    @Test fun repeated28() = firstLaunchGuidesToAVerifiedConnection()
+    @Test fun repeated29() = firstLaunchGuidesToAVerifiedConnection()
+
     @Test fun projectCommandsUpdateDirectoryBranchAndStatus() = LocalSshd().use { sshd ->
         val project = File(sshd.home, "app").apply { mkdirs() }
         check(ProcessBuilder("git", "init", "-q", "-b", "main", project.path).start().waitFor() == 0)
