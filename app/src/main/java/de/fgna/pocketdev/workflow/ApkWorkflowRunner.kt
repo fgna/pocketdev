@@ -45,6 +45,10 @@ class ApkWorkflowRunner(
     private var evidence = ApkEvidence()
     private lateinit var inputs: Fingerprint
 
+    /** The project has no Gradle wrapper, although its commands need one. */
+    var gradleMissing = false
+        private set
+
     /** Ends normally in every state except when the user has to choose an APK first. */
     suspend fun run() {
         try {
@@ -101,7 +105,14 @@ class ApkWorkflowRunner(
         val note = ApkWorkflowScripts.note(probe(ApkWorkflowScripts.update(projectPath)).output)
         // The update may have moved the wrapper, so look for it afterwards.
         val search = if (test?.findsGradle == true || build?.findsGradle == true) probe(GradleWrapper.searchCommand(projectPath)).output else ""
-        fun WorkflowAction.located() = if (findsGradle) GradleWrapper.locate(command, search) else command
+        fun WorkflowAction.located(): String {
+            if (!findsGradle) return command
+            GradleWrapper.problem(command, search)?.let { problem ->
+                gradleMissing = GradleWrapper.isMissing(search)
+                throw StageEnd(StageStatus.FAILED, problem, "")
+            }
+            return GradleWrapper.locate(command, search)
+        }
         val buildCommand = build?.located() ?: throw StageEnd(StageStatus.FAILED, "No Build command is configured for this project", "")
         inputs = fingerprint(buildCommand)
         set(StageStatus.PASSED, note)

@@ -26,6 +26,19 @@ class GradleWrapperTest {
         assertEquals("(cd app && ./gradlew test)", locate("(cd app && ./gradlew test)", "one/gradlew", "two/gradlew"))
     }
 
+    @Test fun saysWhyNoFolderFits() {
+        fun problem(command: String, vararg wrappers: String) =
+            GradleWrapper.problem(command, wrappers.joinToString("") { "POCKETDEV_GRADLEW:./$it\n" })
+        assertTrue(problem(command)!!.contains("no Gradle wrapper"))
+        assertTrue(GradleWrapper.isMissing("POCKETDEV_PROJECT_EXISTS\n"))
+        assertTrue(problem(command, "one/gradlew", "two/gradlew")!!.contains("one, two"))
+        for (wrapper in listOf("gradlew", "android/gradlew", "mobile/app/gradlew", "it's/gradlew")) {
+            assertEquals(null, problem(command, wrapper))
+            assertEquals(null, problem("./gradlew test", wrapper))
+        }
+        assertEquals("(cd android && ./gradlew test)", locate("./gradlew test", "android/gradlew", "android/gradlew"))
+    }
+
     @Test fun onlyTestAndBuildWithTheirUsualCommandsAreCorrected() {
         assertTrue(GradleWrapper.isDefaultAction("test", command))
         assertTrue(GradleWrapper.isDefaultAction("build", "./gradlew assembleDebug"))
