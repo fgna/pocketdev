@@ -1,0 +1,36 @@
+# Overview
+
+Open **Overview** in the menu to see which projects have changes on main that are not yet on the server, built or installed. Opening the page or tapping **Refresh** checks all projects once. Nothing runs in the background.
+
+Tap a project to open its tab, and use Back to return. **Get APK** opens the project and starts the [Get APK](get-apk.md) workflow. Installing always needs your confirmation. If a Test or Build command asks for confirmation, start it in the project.
+
+## What is checked
+
+| Stage | Meaning |
+|---|---|
+| **Sync** | Compares the checkout on the server with `origin/main`, or with the default branch if there is no main. Shows missing and own commits, the branch and local edits. |
+| **Build** | Shows from which commit the APK on the server was built. |
+| **Install** | Shows from which commit the app on this phone was built. |
+
+A check runs `git fetch` for main. It never pulls, switches branches or changes files.
+
+Projects without an Android build have only the Sync stage.
+
+## When the state is unknown
+
+PocketDev recognizes an APK by its SHA-256 and remembers the commit when **Get APK** builds it. For installed apps it reads the installed file itself. A download or an opened installer does not count as installed.
+
+The state stays **Unknown** if the APK was built or installed in another way, was built with local edits, or was never downloaded with PocketDev. Results from before this function are unknown as well. Run Get APK once and install the result.
+
+If a check fails, the last known values stay visible and are marked as such, but the project counts as unknown. An app without a launcher icon is reported as not found on the phone, because Android hides it from other apps.
+
+## Pull requests and issues
+
+Drafts are counted, and pull requests are not counted as issues. Tap a number to open the list in the browser. A question mark means that the number could not be read.
+
+- **GitHub:** needs the command line tool `gh`, signed in on the server (`gh auth login`).
+- **Forgejo:** uses the access token from the settings. Public repositories may work without one.
+
+## Order
+
+The project with the newest commit on main comes first. **Sort** also offers status, name, pull requests and issues. Choose the same entry again to reverse the order. Unknown values are always last.

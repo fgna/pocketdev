@@ -5,6 +5,13 @@ package de.fgna.pocketdev.project
  * that names the wrong place is pointed at the folder that has it; every other command stays as written.
  */
 internal object GradleWrapper {
+    /** Whether a Gradle command names the variant of this APK, such as assembleDebug and outputs/apk/debug/app.apk. */
+    fun builds(command: String, apkPath: String): Boolean {
+        val variant = apkPath.substringAfter("/outputs/apk/", "").substringBeforeLast('/', "").replace("/", "")
+        return variant.isNotEmpty() && "gradle" in command && Regex("(assemble|install)[A-Za-z0-9]*").findAll(command)
+            .any { it.value.endsWith(variant, ignoreCase = true) }
+    }
+
     private const val MARKER = "POCKETDEV_GRADLEW:"
     private const val ARGUMENTS = """(?: [^;&|()<>\r\n]*)?"""
     private val atTop = Regex("""\./gradlew$ARGUMENTS""")

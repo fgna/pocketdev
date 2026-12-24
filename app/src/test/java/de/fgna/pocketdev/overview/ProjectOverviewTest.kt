@@ -1,0 +1,159 @@
+package de.fgna.pocketdev.overview
+
+import de.fgna.pocketdev.workflow.ApkEvidence
+import de.fgna.pocketdev.workflow.Revision
+import java.io.File
+import java.nio.file.Files
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+/** The probe runs on real Git checkouts. */
+class ProjectOverviewTest {
+    private val root: File = Files.createTempDirectory("pocketdev-overview").toFile()
+    private val tools = File(root, "tools").apply { mkdirs() }
+    private val app = File(root, "it's an app")
+
+    @After fun clean() { root.deleteRecursively() }
+
+    private fun run(script: String, shell: String = "bash", directory: File = root): String {
+        val process = ProcessBuilder(shell, "-c", script).directory(directory).redirectErrorStream(true).apply {
+            environment().apply {
+                clear()
+                putAll(mapOf("PATH" to "$tools:/usr/bin:/bin", "HOME" to root.path))
+                for (role in listOf("AUTHOR", "COMMITTER")) putAll(mapOf("GIT_${role}_NAME" to "t", "GIT_${role}_EMAIL" to "t@example.org"))
+            }
+        }.start()
+        val output = process.inputStream.bufferedReader().readText()
+        check(process.waitFor() == 0) { "$script\n$output" }
+        return output
+    }
+
+    private fun git(script: String) = run(script, directory = app).trim()
+
+    private fun prepare(main: String = "main") {
+        run("git init -q --bare -b $main origin.git; git clone -q origin.git \"it's an app\"; git clone -q origin.git other")
+        git("echo one > file; git add .; git commit -q -m one; git push -q -u origin HEAD")
+    }
+
+    private fun publish(name: String) = run("cd other && git pull -q && echo x > $name && git add . && git commit -q -m x && git push -q")
+
+    private fun probe(path: String = app.path, android: Boolean = false, repository: String? = null): ProjectProbe {
+        val script = ProjectProbeScript.build(listOf(ProjectProbeScript.Request("id", path, android, "", repository)))
+        return listOf("bash", "dash").map { ProjectProbeScript.probe(ProjectProbeScript.reports(run(script, it)).getValue("id")) }
+            .also { assertEquals(it[0], it[1]) }.first()
+    }
+
+    private fun sync(probe: ProjectProbe) = ProjectSteps.of(probe, false, "", ApkEvidence(), InstalledApp.NoPackage).let { it.status to it.sync.text }
+
+    @Test fun aRefreshReportsTheDistanceToMainAndChangesNothing() {
+        prepare()
+        val first = git("git rev-parse HEAD")
+        assertEquals(OverviewStatus.CURRENT to "Contains origin/main ${first.take(7)}", sync(probe()))
+        assertEquals(git("git log -1 --format=%ct").toLong() * 1000, probe().upstreamAtMs)
+        publish("a"); publish("b")
+        git("echo edit >> file; echo new > untracked")
+        fun local() = git("git rev-parse HEAD; git branch --show-current; git status --porcelain; cat file; sha256sum .git/index")
+        val before = local()
+        assertEquals(OverviewStatus.SYNC to "2 commits of origin/main missing · local edits", sync(probe()))
+        assertEquals(before, local())
+        git("rm untracked; git commit -q -am own")
+        assertEquals(OverviewStatus.BLOCKED to "Diverged from origin/main: 2 commits missing, 1 own", sync(probe()))
+        git("git merge -q -m merge origin/main; git checkout -q -b feature")
+        assertEquals(OverviewStatus.CURRENT, sync(probe()).first)
+        assertEquals(" · 2 commits ahead · on feature", sync(probe()).second.substring("Contains origin/main 1234567".length))
+        git("git checkout -q --detach")
+        assertEquals("", probe().branch)
+        git("git checkout -q main; echo clash > a; git commit -q -am clash; git checkout -q -b side HEAD~1; echo other > a; git commit -q -am side; git merge main >/dev/null 2>&1; true")
+        assertEquals(OverviewStatus.BLOCKED to "A merge or rebase is not finished · on side", sync(probe()))
+    }
+
+    @Test fun anotherDefaultBranchIsUsedIfThereIsNoMain() {
+        prepare("trunk")
+        git("git remote set-head origin -a")
+        assertEquals("trunk", probe().main)
+        assertEquals(OverviewStatus.CURRENT, sync(probe()).first)
+    }
+
+    @Test fun failuresAreNeverGreen() {
+        prepare()
+        run("mkdir plain; git init -q lonely")
+        assertEquals(OverviewStatus.UNKNOWN to "The project folder does not exist on the server", sync(probe("$root/none")))
+        assertEquals(OverviewStatus.UNKNOWN to "Not a Git checkout", sync(probe("$root/plain")))
+        assertEquals(OverviewStatus.UNKNOWN to "The checkout has no remote named origin", sync(probe("$root/lonely")))
+        run("mv origin.git gone")
+        assertEquals(ProjectProbe.State.OFFLINE, probe().state)
+        assertEquals(OverviewStatus.UNKNOWN, sync(probe()).first)
+        // A connection that broke in the middle of a project.
+        assertEquals(emptyMap<String, String>(), ProjectProbeScript.reports("POCKETDEV_PROJECT:id\nstate:OK\n"))
+        assertEquals(ProjectProbe.State.OFFLINE, ProjectProbeScript.probe("state:OK\n").state)
+    }
+
+    @Test fun countsComeFromTheSignedInToolAndAreOtherwiseUnknown() {
+        prepare()
+        val gh = File(tools, "gh")
+        fun answer(script: String): Pair<Int?, Int?> {
+            gh.writeText("#!/bin/bash\n$script\n")
+            gh.setExecutable(true)
+            return probe(repository = "me/app").let { it.pullRequests to it.issues }
+        }
+        // Applies the real filter to an answer of GitHub.
+        fun json(pulls: Int, issues: Int) = "echo \"\$@\" > '$root/arguments'; echo '{\"data\":{\"repository\":{\"pullRequests\":{\"totalCount\":$pulls},\"issues\":{\"totalCount\":$issues}}}}' | jq -r \"\${@: -1}\""
+        assertEquals(3 to 0, answer(json(3, 0)))
+        assertEquals(true, File(root, "arguments").readText().startsWith("api graphql -f owner=me -f name=app -f query=query(\$owner:String!"))
+        assertEquals(0 to 12, answer(json(0, 12)))
+        assertEquals(null to null, answer("echo '{\"message\":\"Bad credentials\"}'; exit 1"))
+        assertNull(probe().pullRequests)
+    }
+
+    private val ok = ProjectProbe(ProjectProbe.State.OK, upstream = "c2".repeat(20), head = "c2".repeat(20), branch = "main", apks = mapOf("app.apk" to "new"))
+    private val old = Revision("c1".repeat(20), true)
+    private val current = Revision("c2".repeat(20), true)
+
+    private fun steps(probe: ProjectProbe, installed: InstalledApp, vararg revisions: Pair<String, Revision>) =
+        ProjectSteps.of(probe, true, "", ApkEvidence(revisions = revisions.toMap()), installed)
+
+    @Test fun buildAndInstallNeedProvenOrigins() {
+        fun assertSteps(build: StepState, install: StepState, status: OverviewStatus, steps: ProjectSteps) =
+            assertEquals(steps.toString(), listOf(build, install, status), listOf(steps.build.state, steps.install.state, steps.status))
+        val both = arrayOf("new" to current, "old" to old)
+        assertSteps(StepState.CURRENT, StepState.CURRENT, OverviewStatus.CURRENT, steps(ok, InstalledApp.Found("new"), *both))
+        assertSteps(StepState.CURRENT, StepState.PENDING, OverviewStatus.INSTALL, steps(ok, InstalledApp.Found("old"), *both))
+        assertSteps(StepState.CURRENT, StepState.PENDING, OverviewStatus.INSTALL, steps(ok, InstalledApp.Missing, *both))
+        assertSteps(StepState.PENDING, StepState.PENDING, OverviewStatus.BUILD, steps(ok.copy(apks = mapOf("app.apk" to "old")), InstalledApp.Found("old"), *both))
+        assertSteps(StepState.PENDING, StepState.CURRENT, OverviewStatus.BUILD, steps(ok.copy(apks = emptyMap()), InstalledApp.Found("new"), *both))
+        // Installed or built elsewhere, never downloaded, unreadable, built with local edits.
+        assertSteps(StepState.CURRENT, StepState.UNKNOWN, OverviewStatus.UNKNOWN, steps(ok, InstalledApp.Found("foreign"), *both))
+        assertSteps(StepState.CURRENT, StepState.UNKNOWN, OverviewStatus.UNKNOWN, steps(ok, InstalledApp.Found(null), *both))
+        assertSteps(StepState.CURRENT, StepState.UNKNOWN, OverviewStatus.UNKNOWN, steps(ok, InstalledApp.NoPackage, *both))
+        assertSteps(StepState.UNKNOWN, StepState.UNKNOWN, OverviewStatus.UNKNOWN, steps(ok, InstalledApp.Found("new")))
+        assertSteps(StepState.UNKNOWN, StepState.UNKNOWN, OverviewStatus.UNKNOWN, steps(ok, InstalledApp.Found("new"), "new" to current.copy(clean = false)))
+        assertSteps(StepState.UNKNOWN, StepState.CURRENT, OverviewStatus.UNKNOWN, steps(ok.copy(dirty = true), InstalledApp.Found("new"), *both))
+        assertSteps(StepState.UNKNOWN, StepState.CURRENT, OverviewStatus.UNKNOWN, steps(ok.copy(apks = mapOf("a.apk" to "new", "b.apk" to "old")), InstalledApp.Found("new"), *both))
+        // An installed build of the checkout is not up to date while commits of main are missing.
+        val behind = ok.copy(upstream = "c3".repeat(20), behind = 1)
+        assertSteps(StepState.PENDING, StepState.PENDING, OverviewStatus.SYNC, steps(behind, InstalledApp.Found("new"), *both))
+        assertSteps(StepState.CURRENT, StepState.CURRENT, OverviewStatus.CURRENT, steps(ok.copy(upstream = "c0".repeat(20), ahead = 1), InstalledApp.Found("new"), *both))
+        val other = ProjectSteps.of(ok, false, "", ApkEvidence(), InstalledApp.NoPackage)
+        assertSteps(StepState.NOT_APPLICABLE, StepState.NOT_APPLICABLE, OverviewStatus.CURRENT, other)
+    }
+
+    @Test fun unknownValuesAreLastInEveryOrder() {
+        val none = Step(StepState.NOT_APPLICABLE, "")
+        fun row(name: String, number: Int?, state: StepState, error: String? = null) =
+            ProjectOverview(name, name, "s", false, ProjectSteps(Step(state, ""), none, none), number?.toLong(), number, number, error = error)
+        val rows = listOf(
+            row("b", 1, StepState.CURRENT), row("a", null, StepState.UNKNOWN), row("D", 3, StepState.PENDING), row("c", 0, StepState.BLOCKED),
+        )
+        fun order(sort: OverviewSort, descending: Boolean) = rows.sorted(sort, descending).joinToString("") { it.name }
+        for (sort in listOf(OverviewSort.MAIN_DATE, OverviewSort.PULL_REQUESTS, OverviewSort.ISSUES)) {
+            assertEquals("Dbca", order(sort, true))
+            assertEquals("cbDa", order(sort, false))
+        }
+        assertEquals("cDba", order(OverviewSort.STATUS, false))
+        assertEquals("bDca", order(OverviewSort.STATUS, true))
+        assertEquals("abcD", order(OverviewSort.NAME, false))
+        assertEquals(OverviewStatus.UNKNOWN, row("x", 1, StepState.CURRENT, error = "offline").status)
+    }
+}

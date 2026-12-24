@@ -8,6 +8,9 @@ internal object ApkWorkflowScripts {
     private const val NOTE = "POCKETDEV_NOTE:"
     private const val SOURCES = "POCKETDEV_SOURCES:"
     private const val SURROUNDINGS = "POCKETDEV_SURROUNDINGS:"
+    private const val COMMIT = "POCKETDEV_COMMIT:"
+    private const val EDITED = "POCKETDEV_EDITED"
+    private const val HIDDEN = "Git is told to ignore changes in a file"
     private const val UNKNOWN = "POCKETDEV_UNKNOWN:"
 
     private fun shell(template: String) = template.trimIndent().replace("@", "$").replace("__UPSTREAM__", "@{upstream}")
@@ -92,8 +95,10 @@ internal object ApkWorkflowScripts {
           exit 0
         fi
         cd "@(git rev-parse --show-toplevel)" || exit 1
+        printf '$COMMIT%s\n' "@(git rev-parse HEAD)"
+        [ -z "@(git status --porcelain | head -n 1)" ] || echo $EDITED
         [ ! -e .gitmodules ] || echo '${UNKNOWN}Submodules are not checked'
-        [ -z "@(git ls-files -v | grep '^[a-zS]' | head -n 1)" ] || echo '${UNKNOWN}Git is told to ignore changes in a file'
+        [ -z "@(git ls-files -v | grep '^[a-zS]' | head -n 1)" ] || echo '$UNKNOWN$HIDDEN'
         if git grep -qE 'SNAPSHOT|mavenLocal|latest\.(release|integration)|[0-9.:]\+["'"'"']|includeBuild.*\.\./' -- '*.gradle' '*.gradle.kts' '*.versions.toml' 2>/dev/null; then
           echo '${UNKNOWN}Dependencies can change without a new version'
         fi
@@ -123,7 +128,9 @@ internal object ApkWorkflowScripts {
         val sources = value(SOURCES)
         val surroundings = value(SURROUNDINGS)
         return Fingerprint(sources, surroundings, value(UNKNOWN)
-            ?: if (sources == null || surroundings == null) "The project state could not be read" else null)
+            ?: if (sources == null || surroundings == null) "The project state could not be read" else null,
+            // A file hidden from Git could differ from the commit unnoticed.
+            value(COMMIT)?.takeIf { value(UNKNOWN)?.startsWith(HIDDEN) != true }?.let { Revision(it, EDITED !in lines) })
     }
 
     /** SHA-256 and project-relative path of every APK that can be chosen. */

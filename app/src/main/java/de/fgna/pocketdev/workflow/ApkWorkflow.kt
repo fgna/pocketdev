@@ -27,7 +27,10 @@ data class ApkWorkflow(val stages: List<StageState> = ApkStage.entries.map(::Sta
 }
 
 /** What a build or test run started from. [unknown] tells why an equal fingerprint would prove nothing. */
-data class Fingerprint(val sources: String?, val surroundings: String?, val unknown: String?)
+data class Fingerprint(val sources: String?, val surroundings: String?, val unknown: String?, val revision: Revision? = null)
+
+/** The commit that something was built from. [clean] means without local edits. */
+data class Revision(val commit: String, val clean: Boolean)
 
 data class StageEvidence(val command: String, val sources: String, val surroundings: String) {
     /** Null if the earlier result still counts, otherwise the reason to run again. */
@@ -45,4 +48,17 @@ data class ApkEvidence(
     val test: StageEvidence? = null,
     val build: StageEvidence? = null,
     val apks: Map<String, String> = emptyMap(),
-)
+    /** Which commit an APK was built from, by its SHA-256. Unlike a reusable result, this stays true. */
+    val revisions: Map<String, Revision> = emptyMap(),
+    /** The package name in the latest downloaded APK. */
+    val packageName: String? = null,
+) {
+    fun withRevision(apks: Collection<String>, revision: Revision): ApkEvidence {
+        val added = apks.associateWith { revision }
+        return copy(revisions = ((revisions - added.keys).entries.map { it.toPair() } + added.toList()).takeLast(MAX_REVISIONS).toMap())
+    }
+
+    private companion object {
+        const val MAX_REVISIONS = 40
+    }
+}
