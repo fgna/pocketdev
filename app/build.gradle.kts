@@ -105,6 +105,8 @@ dependencies {
         // SSHJ still asks for 1.80, which has known vulnerabilities.
         for (module in listOf("bcprov", "bcpkix", "bcutil")) implementation("org.bouncycastle:$module-jdk18on:1.87")
     }
+    // Part of SSHJ anyway; also used directly to read private keys.
+    implementation("org.bouncycastle:bcprov-jdk18on:1.87")
     implementation("com.google.code.gson:gson:2.13.2")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
