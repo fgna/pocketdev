@@ -185,6 +185,25 @@ class WorkspaceFunctionsTest {
         assertEquals(0, vm.state.value.command.exitCode)
     }
 
+    @Test fun getApkFetchesTheApkThatAScriptHasBuilt() = LocalSshd().use { sshd ->
+        val origin = publish(sshd, "me/game")
+        git(sshd.home, "clone", "-q", origin.path, "game")
+        // An embedded project in a hidden folder has built it, so there is no wrapper to find.
+        val embedded = folder(sshd, "game/.local/square/apps/mobile/app/build/outputs/apk/debug")
+        val apk = File(embedded, "app-debug.apk").apply { writeText("game"); setLastModified(1_766_000_000_000) }
+        folder(sshd, "game/.local/square/apps/mobile").resolve("gradlew").writeText("")
+        val project = File(sshd.home, "game")
+        val vm = connect(sshd, ProjectConfig("game", project.path, "(cd android && ./gradlew test)", "(cd android && ./gradlew assembleDebug)"))
+        assertEquals(vm.state.value.workflow.toString(), listOf(StageStatus.PASSED, StageStatus.SKIPPED, StageStatus.SKIPPED, StageStatus.PASSED), vm.fetch())
+        assertEquals("game", File(vm.state.value.artifact.localPath!!).readText())
+        assertTrue(vm.state.value.workflow!!.stages[2].note, vm.state.value.workflow!!.stages[2].note.contains("from 2025-12-1"))
+        assertFalse(vm.state.value.gradleMissing)
+        // Without an APK there is nothing to fetch, and the reason is shown.
+        assertTrue(apk.delete())
+        assertEquals(StageStatus.FAILED, vm.fetch().first())
+        assertTrue(vm.state.value.gradleMissing)
+    }
+
     @Test fun testAndBuildReceiveTheAndroidSdk() = LocalSshd().use { sshd ->
         val project = folder(sshd, "app/android/app").parentFile!!
         File(project, "app/build.gradle").writeText("plugins { id 'com.android.application' }")

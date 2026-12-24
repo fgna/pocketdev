@@ -52,7 +52,7 @@ class ApkWorkflowRunner(
     /** Ends normally in every state except when the user has to choose an APK first. */
     suspend fun run() {
         try {
-            val commands = check()
+            val commands = check() ?: return retrieve(existing())
             test(commands.first)
             val apks = build(commands.second)
             retrieve(apks)
@@ -99,12 +99,17 @@ class ApkWorkflowRunner(
     private suspend fun fingerprint(command: String) =
         ApkWorkflowScripts.parseFingerprint(probe(ApkWorkflowScripts.fingerprint(projectPath, command)).output)
 
-    private suspend fun check(): Pair<String?, String> {
+    /** The Test and Build commands, or null if the project cannot build here but already has an APK. */
+    private suspend fun check(): Pair<String?, String>? {
         begin(ApkStage.CHECK)
         evidence = host.loadEvidence()
         val note = ApkWorkflowScripts.note(probe(ApkWorkflowScripts.update(projectPath)).output)
         // The update may have moved the wrapper, so look for it afterwards.
         val search = if (test?.findsGradle == true || build?.findsGradle == true) probe(GradleWrapper.searchCommand(projectPath)).output else ""
+        if (build?.findsGradle == true && GradleWrapper.isMissing(search) && apks().isNotEmpty()) {
+            set(StageStatus.PASSED, note)
+            return null
+        }
         fun WorkflowAction.located(): String {
             if (!findsGradle) return command
             GradleWrapper.problem(command, search)?.let { problem ->
@@ -117,6 +122,17 @@ class ApkWorkflowRunner(
         inputs = fingerprint(buildCommand)
         set(StageStatus.PASSED, note)
         return test?.located() to buildCommand
+    }
+
+    /** For an app that a script or another project builds: Get APK then fetches what is there. */
+    private suspend fun existing(): Map<String, String> {
+        val apks = apks()
+        val builtAt = (apkPath.ifBlank { null } ?: apks.keys.singleOrNull())?.let { probe(ApkWorkflowScripts.modified(projectPath, it)).output.trim() }
+        stage = ApkStage.TEST
+        set(StageStatus.SKIPPED, "This project has no Gradle wrapper (gradlew)")
+        stage = ApkStage.BUILD
+        set(StageStatus.SKIPPED, "Not built now. Using the APK on the server" + if (builtAt.isNullOrEmpty()) "" else " from $builtAt")
+        return apks
     }
 
     /** Runs the command and returns the evidence, or null if the result cannot be reused later. */
