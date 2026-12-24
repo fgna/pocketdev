@@ -1010,8 +1010,12 @@ class PocketDevViewModel(
         return true
     }
 
-    fun prepareProjectHome(): Boolean {
-        val project = _state.value.project ?: return false
+    /** Fails without changing anything when local commits or edits stand in the way. */
+    fun preparePullMain(): Boolean = prepareProjectHome("git switch main && git pull --ff-only")
+
+    fun prepareProjectHome(command: String = "pwd"): Boolean {
+        // The displayed project carries the current directory as its path; only the saved one knows its home.
+        val project = _state.value.projects.firstOrNull { it.id == _state.value.project?.id } ?: return false
         val tabId = _state.value.activeTabId ?: return false
         val session = _state.value.sessions[tabId] ?: return false
         if (session.command.running) return false
@@ -1019,7 +1023,7 @@ class PocketDevViewModel(
         updateSession(tabId) {
             it.copy(
                 workingDirectory = project.remotePath,
-                command = it.command.copy(command = "pwd"),
+                command = it.command.copy(command = command),
             )
         }
         return true

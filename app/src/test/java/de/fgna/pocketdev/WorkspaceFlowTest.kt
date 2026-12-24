@@ -102,7 +102,9 @@ class WorkspaceFlowTest {
                 // The screen and the server log say why the terminal ended.
                 val shown = compose.onAllNodes(hasText("", substring = true)).fetchSemanticsNodes()
                     .joinToString("\n") { it.config.getOrNull(SemanticsProperties.Text).orEmpty().joinToString() }
-                throw AssertionError("Terminal is not ready. Screen:\n$shown\nServer:\n${sshd.log()}", timeout)
+                val stored = SshProfileRepository(app).loadSecret()
+                val secret = "Stored key intact: ${stored == sshd.clientKey}, ${stored?.length} of ${sshd.clientKey.length} characters"
+                throw AssertionError("Terminal is not ready. $secret. Screen:\n$shown\nServer:\n${sshd.log()}", timeout)
             }
         }
         // The wizard is offered once, not on every start.
@@ -123,6 +125,46 @@ class WorkspaceFlowTest {
         assertEquals("done", vm.state.value.command.stdout.trim())
         assertEquals("${project.path}/sub", vm.state.value.currentWorkingDirectory)
         assertEquals("main", vm.state.value.currentGitBranch)
+    }
+
+    @Test fun pullMainSwitchesBranchAndUpdatesFromTheProjectHome() = LocalSshd().use { sshd ->
+        val origin = File(sshd.home, "origin").apply { mkdirs() }
+        val project = File(sshd.home, "app")
+        fun git(directory: File, vararg arguments: String) {
+            val process = ProcessBuilder("git", "-C", directory.path, "-c", "user.name=t", "-c", "user.email=t@example.org", *arguments)
+                .redirectErrorStream(true).start()
+            val output = process.inputStream.bufferedReader().readText()
+            check(process.waitFor() == 0) { output }
+        }
+        git(origin, "init", "-q", "-b", "main")
+        git(origin, "commit", "-q", "--allow-empty", "-m", "first")
+        git(sshd.home, "clone", "-q", origin.path, project.path)
+        git(project, "switch", "-q", "-c", "feature")
+        File(origin, "new.txt").writeText("new")
+        git(origin, "add", "new.txt")
+        git(origin, "commit", "-q", "-m", "second")
+        SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+        ProjectConfigRepository(app).upsert(ProjectConfig("app", project.path, "", ""))
+        val vm = PocketDevViewModel(app, SavedStateHandle())
+        await { vm.state.value.sshStatus.state == CheckState.OK }
+        vm.setCommand("cd .git")
+        vm.runCommand()
+        await({ vm.state.value }) { vm.state.value.currentWorkingDirectory == "${project.path}/.git" && !vm.state.value.command.running }
+
+        assertTrue(vm.prepareProjectHome())
+        vm.runCommand()
+        await({ vm.state.value }) { vm.state.value.command.exitCode != null }
+        assertEquals(project.path, vm.state.value.command.stdout.trim())
+
+        vm.setCommand("cd .git")
+        vm.runCommand()
+        await({ vm.state.value }) { vm.state.value.currentWorkingDirectory == "${project.path}/.git" && !vm.state.value.command.running }
+        assertTrue(vm.preparePullMain())
+        vm.runCommand()
+        await({ vm.state.value }) { vm.state.value.command.exitCode != null && vm.state.value.currentGitBranch == "main" }
+        assertEquals(vm.state.value.command.stderr, 0, vm.state.value.command.exitCode)
+        assertEquals(project.path, vm.state.value.currentWorkingDirectory)
+        assertTrue(File(project, "new.txt").isFile)
     }
 
     @Test fun serverEntriesAreValidatedBeforeSaving() {
