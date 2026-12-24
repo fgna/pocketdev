@@ -14,7 +14,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.imePadding
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -140,11 +139,7 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel) {
         }
     }
 
-    suspend fun cancelActiveCommand(): Boolean = withContext(Dispatchers.IO) {
-        runCatching {
-            activeTabId.isNotBlank() && SshjCommandExecutor.cancelMatching(activeTabId)
-        }.getOrDefault(false)
-    }
+    suspend fun cancelActiveCommand(): Boolean = vm.stopCommand(activeTabId)
 
     BackHandler(enabled = showFiles && !showTerminal) { navigate("Workspace") }
 
@@ -174,32 +169,18 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel) {
             )
 
             if (command.running && !state.setupOpen) {
-                Row(
+                Button(
                     modifier = Modifier.align(Alignment.BottomEnd)
                         .navigationBarsPadding().padding(end = 16.dp, bottom = 104.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Button(
-                        enabled = command.startedAtMs != null && !command.awaitingSudoPassword,
-                        onClick = {
-                            val target = vm.captureCommandInput(activeTabId)
-                            if (target == null) {
-                                Toast.makeText(context, "Command input is unavailable.", Toast.LENGTH_SHORT).show()
-                            } else {
-                                promptedText = null
-                                inputTarget = target
-                            }
-                        },
-                    ) { Text("Input") }
-                    Button(onClick = {
+                    onClick = {
                         scope.launch {
                             val stopped = cancelActiveCommand()
                             if (!stopped) {
                                 Toast.makeText(context, "Active remote command was not found.", Toast.LENGTH_SHORT).show()
                             }
                         }
-                    }) { Text("Stop · Ctrl-C") }
-                }
+                    },
+                ) { Text("Stop · Ctrl-C") }
             }
         }
     }
@@ -288,7 +269,7 @@ private fun UnifiedInputDialog(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     if (sudo) "The running command requests sudo authentication."
-                    else promptText ?: "Send a reply to the running command. An empty reply sends Enter."
+                    else promptText.orEmpty()
                 )
                 OutlinedTextField(
                     value = reply,

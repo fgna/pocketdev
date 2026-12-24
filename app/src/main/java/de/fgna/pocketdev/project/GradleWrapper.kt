@@ -10,6 +10,8 @@ internal object GradleWrapper {
     private val atTop = Regex("""\./gradlew$ARGUMENTS""")
     private val inFolder = Regex("""\(cd ([A-Za-z0-9._/-]+) && (\./gradlew$ARGUMENTS)\)""")
 
+    private val anyFolder = Regex("""\(cd ([A-Za-z0-9._/-]+|'[^']+') && \./gradlew$ARGUMENTS\)""")
+
     private val defaultActions = mapOf(
         "test" to listOf("(cd android && ./gradlew test)", "./gradlew test"),
         "build" to listOf("(cd android && ./gradlew assembleDebug)", "./gradlew assembleDebug"),
@@ -19,6 +21,12 @@ internal object GradleWrapper {
     fun isDefaultAction(actionId: String, command: String): Boolean = command in defaultActions[actionId].orEmpty()
 
     fun isPlainCommand(command: String): Boolean = atTop.matches(command) || inFolder.matches(command)
+
+    /** The folder in which [command] starts the wrapper, or null if that is not certain. */
+    fun folderOf(command: String): String? {
+        if (atTop.matches(command)) return "."
+        return anyFolder.matchEntire(command)?.groupValues?.get(1)?.removeSurrounding("'")
+    }
 
     /** Prints one marked line for each wrapper near the top of the project and never fails. */
     fun searchCommand(projectPath: String): String =

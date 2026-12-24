@@ -30,6 +30,7 @@ import de.fgna.pocketdev.project.ForgejoConfig
 import de.fgna.pocketdev.project.ProjectConfig
 import de.fgna.pocketdev.project.RepositorySettings
 import de.fgna.pocketdev.ssh.LocalSshd
+import de.fgna.pocketdev.ssh.SshjCommandExecutor
 import java.io.File
 import org.junit.Assert.*
 import org.junit.Before
@@ -191,9 +192,12 @@ class WorkspaceFlowTest {
             waitFor("Pull main")
             compose.onNode(hasText("Project home")).assertDoesNotExist()
             fun bounds(text: String) = compose.onNode(hasText(text) and hasClickAction()).getUnclippedBoundsInRoot()
-            assertEquals(bounds("Git status").top, bounds("Pull main").top)
-            assertTrue(bounds("Git status").right < bounds("Pull main").left)
-            assertEquals(bounds("Test").top, bounds("Build").top)
+            // The buttons move up while the Git key row disappears, so two readings can belong to different layouts.
+            fun sideBySide(left: String, right: String) = compose.waitUntil(15_000) {
+                bounds(left).top == bounds(right).top && bounds(left).right < bounds(right).left
+            }
+            sideBySide("Git status", "Pull main")
+            sideBySide("Test", "Build")
             compose.onNode(hasSetTextAction()).performScrollTo().performTextReplacement("cd. .")
             press("Run")
             waitFor("Project home")
@@ -210,6 +214,14 @@ class WorkspaceFlowTest {
             assertEquals("gradle assembleDebug", clipboard.primaryClip!!.getItemAt(0).text.trim())
             press("Clear")
             compose.onNode(hasText("Run") and hasClickAction()).assertIsNotEnabled()
+            // A waiting command offers Stop only; recognized prompts open their dialog by themselves.
+            compose.onNode(hasSetTextAction()).performScrollTo().performTextReplacement("read -r x")
+            press("Run")
+            waitFor("Stop · Ctrl-C")
+            compose.onAllNodes(hasText("Input")).assertCountEquals(0)
+            compose.waitUntil(15_000) { SshjCommandExecutor.activeUserCommandCount() == 1 }
+            compose.onNode(hasText("Stop · Ctrl-C")).performClick()
+            gone("Stop · Ctrl-C")
             press("Pull main")
             waitFor("Failed · exit 128")
             waitFor("Git Issue")

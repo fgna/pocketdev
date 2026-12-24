@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Test
@@ -175,6 +176,24 @@ class SshdIntegrationTest {
                     assertEquals(CommandEvent.Completed(130), events.last())
                     assertEquals(0, SshjCommandExecutor.activeUserCommandCount())
                 }
+            }
+        }
+    }
+
+    @Test fun stopEndsEveryPhaseOfConnectingAtOnce() = LocalSshd().use { sshd ->
+        runBlocking {
+            for (delayMs in listOf(0L, 5, 10, 15, 20, 30, 40, 60, 80, 120, 200)) {
+                val events = CopyOnWriteArrayList<CommandEvent>()
+                val job = launch(Dispatchers.IO) {
+                    SshjCommandExecutor().execute(sshd.profile, sshd.clientKey, "read -r x", commandId = "early-$delayMs").collect(events::add)
+                }
+                withTimeout(5_000) {
+                    while (SshjCommandExecutor.activeUserCommandCount() == 0) delay(1)
+                    delay(delayMs)
+                    withContext(Dispatchers.IO) { assertTrue(SshjCommandExecutor.cancelMatching("early-$delayMs")) }
+                    job.join()
+                }
+                assertEquals(CommandEvent.Completed(130), events.last())
             }
         }
     }
