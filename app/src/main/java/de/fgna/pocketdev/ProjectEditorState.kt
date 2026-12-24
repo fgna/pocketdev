@@ -19,6 +19,7 @@ data class ProjectEditorState(
     val actions: List<ActionDefinition> = ActionProfileTemplates.android.actions,
     val error: String? = null,
     val provider: GitProvider = GitProvider.GitHub,
+    val webPage: String = "",
 ) {
     /** The dialog and save path must validate the same normalized configuration. */
     internal fun toProject(
@@ -34,7 +35,7 @@ data class ProjectEditorState(
             testCommand = if (android) actions.firstOrNull { it.id == "test" }?.command ?: testCommand else testCommand,
             buildCommand = if (android) actions.firstOrNull { it.id == "build" }?.command ?: buildCommand else buildCommand,
             githubRepository = githubRepository.trim(), apkPath = apkPath.trim(),
-            actionProfileId = actionProfileId, commandFavorites = commandFavorites,
+            actionProfileId = actionProfileId, commandFavorites = commandFavorites, webPage = webPage.trim(),
         )
         return ProjectCommandBuilder.withEditedActions(base, actions, profiles)
             .also { ProjectCommandBuilder.validate(it, profiles) }

@@ -375,6 +375,7 @@ class PocketDevViewModel(
                     githubRepository = current.githubRepository,
                     provider = current.provider,
                     apkPath = current.apkPath,
+                    webPage = current.webPage,
                     actionProfileId = current.actionProfileId,
                     actions = runCatching { ProjectCommandBuilder.configuredActions(current, it.actionProfiles) }.getOrDefault(emptyList()),
                 ),

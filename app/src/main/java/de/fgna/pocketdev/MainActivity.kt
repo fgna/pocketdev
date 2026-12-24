@@ -677,6 +677,7 @@ private fun PocketDevHome(
                                 )
                             }
 
+                            WebPageButton(project.webPage, profile.host)
                             if (actionProfile?.supportsApk == true) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 OutlinedButton(modifier = Modifier.weight(1f), onClick = onDownloadArtifact, enabled = profile.hostKeySha256.isNotBlank() && state.hasStoredSecret && !busy) { Text(if (artifact.downloading) "Downloading…" else "Get APK") }
