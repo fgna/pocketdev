@@ -712,6 +712,8 @@ private fun PocketDevHome(
                                 )
                             }
 
+                            WebPageButton(project.webPage, profile.host)
+
                             artifact.localPath?.let { localPath ->
                                 Text(
                                     "APK: ${artifact.remotePath ?: File(localPath).name}\nSHA-256: ${artifact.sha256 ?: "unknown"}" +
