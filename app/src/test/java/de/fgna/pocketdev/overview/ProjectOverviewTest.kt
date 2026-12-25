@@ -1,6 +1,7 @@
 package de.fgna.pocketdev.overview
 
 import de.fgna.pocketdev.workflow.ApkEvidence
+import de.fgna.pocketdev.workflow.ApkWorkflowScripts
 import de.fgna.pocketdev.workflow.Revision
 import java.io.File
 import java.nio.file.Files
@@ -57,7 +58,7 @@ class ProjectOverviewTest {
         git("echo edit >> file; echo new > untracked")
         fun local() = git("git rev-parse HEAD; git branch --show-current; git status --porcelain; cat file; sha256sum .git/index; git for-each-ref; ls .git")
         val before = local()
-        assertEquals(OverviewStatus.SYNC to "2 commits of origin/main missing · local edits", sync(probe()))
+        assertEquals(OverviewStatus.SYNC to "2 commits of origin/main missing · local edits in file and more", sync(probe()))
         assertEquals(before, local())
         git("rm untracked; git commit -q -am own")
         assertEquals(OverviewStatus.BLOCKED to "Diverged from origin/main: 2 commits missing, 1 own", sync(probe()))
@@ -68,6 +69,31 @@ class ProjectOverviewTest {
         assertEquals("", probe().branch)
         git("git checkout -q main; echo clash > a; git commit -q -am clash; git checkout -q -b side HEAD~1; echo other > a; git commit -q -am side; git merge main >/dev/null 2>&1; true")
         assertEquals(OverviewStatus.BLOCKED to "A merge or rebase is not finished · on side", sync(probe()))
+    }
+
+    @Test fun aBuildWithTheSameLocalEditsIsCurrent() {
+        prepare()
+        publish("a")
+        git("git pull -q; echo 'it is' > \"new file\"")
+        fun built() = listOf("bash", "dash").map { ApkWorkflowScripts.parseFingerprint(run(ApkWorkflowScripts.fingerprint(app.path, ""), it)).revision!! }
+            .also { assertEquals(it[0], it[1]) }.first()
+        val revision = built()
+        fun build() = steps(probe().copy(apks = mapOf("app.apk" to "new")), InstalledApp.Found("new"), "new" to revision)
+        val short = revision.commit.take(7)
+        assertEquals("Contains origin/main $short · local edits in \"new file\"", build().sync.text)
+        assertEquals(Step(StepState.CURRENT, "Built from $short with the local edits"), build().build)
+        assertEquals(OverviewStatus.CURRENT, build().status)
+        git("echo more >> \"new file\"")
+        assertEquals(Step(StepState.PENDING, "Built from $short, the local edits have changed since"), build().build)
+        git("rm \"new file\"; echo x >> file")
+        assertEquals(StepState.PENDING, build().build.state)
+        git("git checkout -q file")
+        assertEquals("Without the edits, the build is outdated too", StepState.PENDING, build().build.state)
+        assertEquals(null, built().edits)
+        // An APK built before the edits proves nothing about them.
+        val clean = built()
+        git("echo x >> file")
+        assertEquals(StepState.UNKNOWN, steps(probe().copy(apks = mapOf("app.apk" to "new")), InstalledApp.Found("new"), "new" to clean).build.state)
     }
 
     @Test fun manyProjectsAreCheckedAtOnceAndReportedSeparately() {

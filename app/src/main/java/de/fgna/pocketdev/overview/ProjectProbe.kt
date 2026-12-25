@@ -18,6 +18,10 @@ data class ProjectProbe(
     val ahead: Int = 0,
     val behind: Int = 0,
     val dirty: Boolean = false,
+    /** Identifies the local edits by their contents, if that is possible. */
+    val edits: String? = null,
+    /** Some of the files with local edits. */
+    val editedFiles: List<String> = emptyList(),
     val unfinished: Boolean = false,
     val apks: Map<String, String> = emptyMap(),
     /** Whether the Gradle files use the Android plugin, or null if that was not checked. */
@@ -50,7 +54,7 @@ internal object ProjectProbeScript {
         val batches = names.chunked(PARALLEL).joinToString("\n") { batch ->
             batch.joinToString("\n") { "$it >\"\$pocketdev_reports/$it\" &" } + "\nwait\ncat " + batch.joinToString(" ") { "\"\$pocketdev_reports/$it\"" }
         }
-        return (listOf(functions) + projects + listOf(
+        return (listOf(functions, ApkWorkflowScripts.edits) + projects + listOf(
             "(", "pocketdev_reports=\"\$(mktemp -d 2>/dev/null)\"", "if [ -n \"\$pocketdev_reports\" ]; then",
             "trap 'rm -rf \"\$pocketdev_reports\"' EXIT", batches, "else", names.joinToString("\n").ifEmpty { ":" }, "fi", ")", "exit 0",
         )).joinToString("\n")
@@ -104,7 +108,15 @@ internal object ProjectProbeScript {
           printf 'head:%s\n' "@(git rev-parse -q --verify HEAD)"
           printf 'branch:%s\n' "@(git symbolic-ref --short -q HEAD)"
           printf 'distance:%s\n' "@(git rev-list --left-right --count "HEAD...@upstream" 2>/dev/null)"
-          if [ -n "@(git status --porcelain 2>/dev/null | head -n 1)" ]; then echo dirty:yes; fi
+          edited="@(git status --porcelain 2>/dev/null | head -n 2)"
+          if [ -n "@edited" ]; then
+            echo dirty:yes
+            printf '%s\n' "@edited" | sed 's/^.. /edited:/'
+            (
+              cd "@(git rev-parse --show-toplevel)" || exit
+              printf 'edits:%s\n' "@(pocketdev_edits "@(git ls-files -o --exclude-standard --directory --no-empty-directory | pocketdev_files)")"
+            ) 2>/dev/null
+          fi
           for state in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply; do
             if [ -e "@(git rev-parse --git-path "@state")" ]; then echo unfinished:yes; fi
           done
@@ -130,7 +142,8 @@ internal object ProjectProbeScript {
             upstream = upstream.first(), upstreamAtMs = upstream.getOrNull(1)?.toLongOrNull()?.times(1000),
             head = values["head"].orEmpty(), branch = values["branch"].orEmpty(),
             ahead = distance?.get(0) ?: 0, behind = distance?.get(1) ?: 0,
-            dirty = "dirty" in values, unfinished = "unfinished" in values,
+            dirty = "dirty" in values, edits = values["edits"]?.ifBlank { null },
+            editedFiles = report.lines().filter { it.startsWith("edited:") }.map { it.removePrefix("edited:").trim() }, unfinished = "unfinished" in values,
             apks = ApkWorkflowScripts.parseApks(report), androidPlugin = values["android"]?.let { it == "yes" },
             pullRequests = numbers("counts")?.get(0), issues = numbers("counts")?.get(1),
         )

@@ -27,7 +27,7 @@ class ApkEvidenceStore(context: Context) {
         val json = JSONObject().put("place", place(profile, project)).put("apks", JSONObject(evidence.apks))
             .put("packages", JSONObject(evidence.packages))
             .put("revisions", JSONArray(evidence.revisions.map { (sha256, revision) ->
-                JSONObject().put("apk", sha256).put("commit", revision.commit).put("clean", revision.clean)
+                JSONObject().put("apk", sha256).put("commit", revision.commit).put("clean", revision.clean).putOpt("edits", revision.edits)
             }))
         json.put("tests", JSONObject(evidence.tests.mapValues { it.value.json() }))
         evidence.build?.let { json.put("build", it.json()) }
@@ -49,7 +49,7 @@ class ApkEvidenceStore(context: Context) {
 
     private fun JSONObject.revisions(): Map<String, Revision> {
         val list = optJSONArray("revisions") ?: return emptyMap()
-        return (0 until list.length()).map(list::getJSONObject).associate { it.getString("apk") to Revision(it.getString("commit"), it.getBoolean("clean")) }
+        return (0 until list.length()).map(list::getJSONObject).associate { it.getString("apk") to Revision(it.getString("commit"), it.getBoolean("clean"), it.optString("edits").ifEmpty { null }) }
     }
 
     private fun JSONObject.tests(): Map<String, StageEvidence> {

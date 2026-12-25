@@ -44,8 +44,8 @@ data class ApkWorkflow(val stages: List<StageState> = ApkStage.entries.map(::Sta
 /** What a build or test run started from. [unknown] tells why an equal fingerprint would prove nothing. */
 data class Fingerprint(val sources: String?, val surroundings: String?, val unknown: String?, val revision: Revision? = null)
 
-/** The commit that something was built from. [clean] means without local edits. */
-data class Revision(val commit: String, val clean: Boolean)
+/** The commit that something was built from. [clean] means without local edits, otherwise [edits] identifies them if it could be found out. */
+data class Revision(val commit: String, val clean: Boolean, val edits: String? = null)
 
 data class StageEvidence(val command: String, val sources: String, val surroundings: String) {
     /** Null if the earlier result still counts, otherwise the reason to run again. */

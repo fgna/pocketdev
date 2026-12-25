@@ -72,7 +72,11 @@ data class ProjectSteps(val sync: Step, val build: Step, val install: Step, val 
             ProjectProbe.State.OFFLINE -> Step(StepState.UNKNOWN, probe.detail.ifBlank { "The repository could not be reached" })
             ProjectProbe.State.OK -> {
                 val place = if (probe.branch == probe.main) "" else " · on ${probe.branch.ifEmpty { "no branch" }}"
-                val edits = if (probe.dirty) " · local edits" else ""
+                val edits = when {
+                    !probe.dirty -> ""
+                    probe.editedFiles.isEmpty() -> " · local edits"
+                    else -> " · local edits in ${probe.editedFiles.first()}" + if (probe.editedFiles.size > 1) " and more" else ""
+                }
                 val main = "origin/${probe.main}"
                 when {
                     probe.unfinished -> Step(StepState.BLOCKED, "A merge or rebase is not finished$place")
@@ -91,7 +95,7 @@ data class ProjectSteps(val sync: Step, val build: Step, val install: Step, val 
                 ?: return Step(StepState.UNKNOWN, "Several APKs, none is chosen")
             val sha256 = probe.apks[path] ?: return Step(StepState.PENDING, "The configured APK does not exist")
             val revision = evidence.revisions[sha256] ?: return Step(StepState.UNKNOWN, "The APK was not built with Get APK")
-            if (probe.dirty && revision.commit == probe.head) {
+            if (probe.dirty && revision.clean && revision.commit == probe.head) {
                 return Step(StepState.UNKNOWN, "Built from ${short(revision.commit)}, the checkout has local edits")
             }
             return revision.compared(probe, "Built from")
@@ -105,7 +109,12 @@ data class ProjectSteps(val sync: Step, val build: Step, val install: Step, val 
         }
 
         private fun Revision.compared(probe: ProjectProbe, prefix: String): Step = when {
-            !clean -> Step(StepState.UNKNOWN, "$prefix ${short(commit)} with local edits")
+            !clean && commit != probe.head && probe.head.isNotEmpty() -> Step(StepState.PENDING, "$prefix ${short(commit)} with local edits")
+            !clean && (edits == null || probe.dirty && probe.edits == null) -> Step(StepState.UNKNOWN, "$prefix ${short(commit)} with local edits")
+            // The same commit with the same edits is what the checkout contains now.
+            !clean && edits != probe.edits -> Step(StepState.PENDING, "$prefix ${short(commit)}, the local edits have changed since")
+            !clean && probe.behind == 0 -> Step(StepState.CURRENT, "$prefix ${short(commit)} with the local edits")
+            !clean -> Step(StepState.PENDING, "$prefix ${short(commit)} with local edits")
             // A checkout with own commits contains main as long as nothing is missing.
             commit == probe.upstream || (commit == probe.head && probe.behind == 0) -> Step(StepState.CURRENT, "$prefix ${short(commit)}")
             else -> Step(StepState.PENDING, "$prefix ${short(commit)}")

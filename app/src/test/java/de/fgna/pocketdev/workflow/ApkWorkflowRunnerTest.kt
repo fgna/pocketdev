@@ -289,13 +289,13 @@ class ApkWorkflowRunnerTest {
         assertEquals(Revision(first, true), revision())
         write("src.txt", "two")
         getApk()
-        assertEquals(Revision(first, false), revision())
+        assertEquals(first to false, revision()?.run { commit to clean })
         commit()
         write("make.sh", "true")
         commit()
         // This build does not touch the APK, so nothing says that it matches the new commit.
         getApk()
-        assertEquals(Revision(first, false), revision())
+        assertEquals(first to false, revision()?.run { commit to clean })
         getApk(build = "sh make.sh assembleDebug # gradle")
         assertEquals(Revision(head(), true), revision())
     }
