@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -226,6 +227,10 @@ internal fun ServiceStatusRow(
             status.detail?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall,
                     color = if (status.state == CheckState.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            status.publicKeyFingerprint?.let { fingerprint ->
+                Text("Client key fingerprint", style = MaterialTheme.typography.labelSmall)
+                SelectionContainer { Text(fingerprint, style = MaterialTheme.typography.bodySmall) }
             }
             if (status.vpnHint) VpnSettingsButton()
         }

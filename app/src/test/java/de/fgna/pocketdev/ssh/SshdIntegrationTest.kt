@@ -50,6 +50,20 @@ class SshdIntegrationTest {
         assertFalse(error.message, error.message.contains(body.take(10)))
     }
 
+    @Test fun unreadableOpenSshBodyIsAKeyError() = LocalSshd().use { sshd ->
+        val brokenKey = sshd.clientKey.lineSequence().filter { it.startsWith("-----") }.joinToString("\n")
+        val error = failure(sshd.profile, brokenKey)
+        assertEquals(SshFailureKind.INVALID_PRIVATE_KEY, error.kind)
+        assertNull(error.publicKeyFingerprint)
+    }
+
+    @Test fun protectedKeyExplainsThatAPassphraseIsNeeded() = LocalSshd().use { sshd ->
+        val error = failure(sshd.profile, sshd.clientKeyWithPassphrase())
+        assertEquals(SshFailureKind.PASSPHRASE_REQUIRED, error.kind)
+        assertTrue(error.message.contains("requires a passphrase"))
+        assertNull(error.publicKeyFingerprint)
+    }
+
     @Test fun brokenAlgorithmsAreRefused() {
         for (options in listOf(
             "Ciphers 3des-cbc", "Ciphers aes128-cbc", "Ciphers aes128-ctr\nMACs hmac-sha1", "Ciphers aes128-ctr\nMACs hmac-md5",
@@ -155,7 +169,10 @@ class SshdIntegrationTest {
 
     @Test fun failuresNameTheSettingThatNeedsAttention() = LocalSshd().use { sshd ->
         LocalSshd().use { other ->
-            assertEquals(SshFailureKind.AUTHENTICATION, failure(sshd.profile, other.clientKey).kind)
+            val rejected = failure(sshd.profile, other.clientKey)
+            assertEquals(SshFailureKind.AUTHENTICATION, rejected.kind)
+            assertEquals(other.clientFingerprint(), rejected.publicKeyFingerprint)
+            assertTrue(rejected.message.contains(other.clientFingerprint()))
             assertEquals(SshFailureKind.INVALID_PRIVATE_KEY, failure(sshd.profile, "not a key").kind)
             assertEquals(SshFailureKind.HOST_KEY,
                 failure(sshd.profile.copy(hostKeySha256 = other.profile.hostKeySha256), sshd.clientKey).kind)

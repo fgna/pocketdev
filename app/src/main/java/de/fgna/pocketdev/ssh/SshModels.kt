@@ -47,6 +47,7 @@ sealed interface CommandEvent {
     data class ConnectionFailed(
         val message: String,
         val kind: SshFailureKind = SshFailureKind.UNREACHABLE,
+        val publicKeyFingerprint: String? = null,
     ) : CommandEvent
 }
 

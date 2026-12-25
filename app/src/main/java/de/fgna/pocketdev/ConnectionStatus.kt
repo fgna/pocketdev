@@ -1,7 +1,10 @@
 package de.fgna.pocketdev
 
 import de.fgna.pocketdev.project.ForgejoCheck
+import de.fgna.pocketdev.ssh.AuthMode
+import de.fgna.pocketdev.ssh.PROTECTED_PRIVATE_KEY
 import de.fgna.pocketdev.ssh.SshFailureKind
+import de.fgna.pocketdev.ssh.UNREADABLE_PRIVATE_KEY
 
 enum class CheckState { NOT_CONFIGURED, UNCHECKED, CHECKING, OK, FAILED }
 
@@ -12,6 +15,7 @@ data class ServiceStatus(
     val checkedAtMs: Long? = null,
     /** Offer the VPN settings next to the detail. */
     val vpnHint: Boolean = false,
+    val publicKeyFingerprint: String? = null,
 ) {
     /** The state in words, so it never depends on color alone. */
     val label: String
@@ -24,9 +28,19 @@ data class ServiceStatus(
         }
 }
 
-internal fun sshFailureStatus(kind: SshFailureKind, vpnActive: Boolean, now: Long): ServiceStatus {
+internal fun sshFailureStatus(
+    kind: SshFailureKind,
+    vpnActive: Boolean,
+    now: Long,
+    publicKeyFingerprint: String? = null,
+    keySource: String = "the saved private key",
+): ServiceStatus {
     val vpnHint = shouldHintAtVpn(kind, vpnActive)
-    return ServiceStatus(CheckState.FAILED, sshFailureDetail(kind, vpnHint), now, vpnHint)
+    val detail = if (publicKeyFingerprint != null) {
+        "PocketDev loaded $keySource, but public-key sign-in failed. Compare the client fingerprint " +
+            "with the key that works in your SSH client, then check the username and the server's authorized keys."
+    } else sshFailureDetail(kind, vpnHint)
+    return ServiceStatus(CheckState.FAILED, detail, now, vpnHint, publicKeyFingerprint)
 }
 
 private fun sshFailureDetail(kind: SshFailureKind, vpnHint: Boolean): String = when (kind) {
@@ -35,9 +49,16 @@ private fun sshFailureDetail(kind: SshFailureKind, vpnHint: Boolean): String = w
         else "Server not reachable. Check the host, port and your network."
     SshFailureKind.INCOMPATIBLE -> "Server reached, but it supports only outdated encryption. Update its SSH server."
     SshFailureKind.AUTHENTICATION -> "Server reached, but sign-in was rejected. Check the username and the password or key."
-    SshFailureKind.INVALID_PRIVATE_KEY -> "The private key could not be read. Paste the complete key, including its BEGIN and END lines."
+    SshFailureKind.INVALID_PRIVATE_KEY -> UNREADABLE_PRIVATE_KEY
+    SshFailureKind.PASSPHRASE_REQUIRED -> PROTECTED_PRIVATE_KEY
     SshFailureKind.HOST_KEY -> "The server's host key changed. Verify the server before trusting it again."
 }
+
+internal fun missingSshSecret(mode: AuthMode): ServiceStatus = ServiceStatus(
+    CheckState.FAILED,
+    if (mode == AuthMode.PRIVATE_KEY) "PocketDev could not load a saved private key for this server. Edit the server and paste the key again."
+    else "PocketDev could not load a saved password for this server. Edit the server and enter the password again.",
+)
 
 internal fun forgejoStatus(result: ForgejoCheck, now: Long): ServiceStatus = ServiceStatus(
     state = if (result == ForgejoCheck.OK) CheckState.OK else CheckState.FAILED,

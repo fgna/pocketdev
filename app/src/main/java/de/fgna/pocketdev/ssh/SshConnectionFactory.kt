@@ -8,6 +8,10 @@ import net.schmizz.sshj.DefaultSecurityProviderConfig
 import net.schmizz.sshj.SSHClient
 import net.schmizz.sshj.common.Buffer
 import net.schmizz.sshj.common.Factory
+import net.schmizz.sshj.userauth.UserAuthException
+import net.schmizz.sshj.userauth.keyprovider.KeyPairWrapper
+import net.schmizz.sshj.userauth.password.PasswordFinder
+import net.schmizz.sshj.userauth.password.Resource
 import net.schmizz.sshj.transport.verification.HostKeyVerifier
 import java.net.Inet4Address
 import java.net.InetAddress
@@ -15,6 +19,11 @@ import java.security.MessageDigest
 import java.security.PublicKey
 import java.util.Base64
 import java.util.concurrent.TimeUnit
+
+internal sealed interface SshProbeResult {
+    data class HostKey(val fingerprint: String) : SshProbeResult
+    data class Authenticated(val publicKeyFingerprint: String?) : SshProbeResult
+}
 
 /** Shared command/tunnel trust and authentication boundary. Discovery never authenticates. */
 internal object SshConnectionFactory {
@@ -102,8 +111,8 @@ internal object SshConnectionFactory {
         }
     }
 
-    /** Return the untrusted fingerprint or null after a successful sign-in. Never execute a remote command. */
-    fun probe(profile: SshProfile, secret: String): String? {
+    /** Discover the server key or verify authentication without executing a remote command. */
+    fun probe(profile: SshProfile, secret: String): SshProbeResult {
         var fingerprint: String? = null
         val client = connect(
             profile,
@@ -111,9 +120,8 @@ internal object SshConnectionFactory {
             clientFactory = { createClient().apply { timeout = CONNECT_TIMEOUT_MS } },
         )
         try {
-            if (profile.hostKeySha256.isBlank()) return checkNotNull(fingerprint)
-            authenticate(client, profile, secret)
-            return null
+            return if (profile.hostKeySha256.isBlank()) SshProbeResult.HostKey(checkNotNull(fingerprint))
+                else SshProbeResult.Authenticated(authenticate(client, profile, secret))
         } finally {
             runCatching { client.disconnect() }
             runCatching { client.close() }
@@ -148,24 +156,45 @@ internal object SshConnectionFactory {
         }.getOrDefault(secret)
     }
 
-    fun authenticate(client: SSHClient, profile: SshProfile, secret: String) {
+    /** Returns the fingerprint of the public half of the single key used for sign-in. */
+    fun authenticate(client: SSHClient, profile: SshProfile, secret: String): String? {
         require(profile.hostKeySha256.isNotBlank()) { "Trust this SSH host in PocketDev first." }
-        when (profile.authMode) {
-            AuthMode.PASSWORD -> client.authPassword(profile.username, secret)
-            // SSHJ accepts key contents directly; no exported or temporary private-key file.
-            AuthMode.PRIVATE_KEY -> {
-                val keys = try {
-                    val key = secret.trim().replace("\r\n", "\n").replace('\r', '\n') + "\n"
-                    client.loadKeys(rsaWithoutWrapper(key), null, null)
-                } catch (error: java.io.IOException) {
-                    throw SshConnectException(
-                        "The private key could not be read. Paste the complete key, including its BEGIN and END lines.",
-                        SshFailureKind.INVALID_PRIVATE_KEY, error,
-                    )
-                }
-                client.authPublickey(profile.username, keys)
-            }
+        if (profile.authMode == AuthMode.PASSWORD) {
+            client.authPassword(profile.username, secret)
+            return null
         }
+
+        val keys: KeyPairWrapper
+        val fingerprint: String
+        try {
+            val text = secret.trim().replace("\r\n", "\n").replace('\r', '\n') + "\n"
+            val provider = client.loadKeys(rsaWithoutWrapper(text), null, noPassphrase)
+            // SSHJ loads key providers lazily. Read both halves here so a local key error cannot
+            // be mistaken for a rejection by the server.
+            keys = KeyPairWrapper(requireNotNull(provider.public), requireNotNull(provider.private))
+            fingerprint = sha256Fingerprint(keys.public)
+        } catch (error: PassphraseRequired) {
+            throw SshConnectException(PROTECTED_PRIVATE_KEY, SshFailureKind.PASSPHRASE_REQUIRED, null)
+        } catch (error: Exception) {
+            throw SshConnectException(UNREADABLE_PRIVATE_KEY, SshFailureKind.INVALID_PRIVATE_KEY, null)
+        }
+        try {
+            client.authPublickey(profile.username, keys)
+        } catch (error: UserAuthException) {
+            throw SshConnectException(
+                "Public-key sign-in failed after loading the configured key ($fingerprint). " +
+                    "Verify the username and the authorized key on the server.",
+                SshFailureKind.AUTHENTICATION, null, fingerprint,
+            )
+        }
+        return fingerprint
+    }
+
+    private class PassphraseRequired : IllegalStateException()
+
+    private val noPassphrase = object : PasswordFinder {
+        override fun reqPassword(resource: Resource<*>?): CharArray = throw PassphraseRequired()
+        override fun shouldRetry(resource: Resource<*>?) = false
     }
 
     /** The available algorithms among [names], in that order of preference. */
