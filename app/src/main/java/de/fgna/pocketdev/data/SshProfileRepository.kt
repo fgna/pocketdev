@@ -71,7 +71,7 @@ class SshProfileRepository(context: Context) {
     private fun encode(servers: List<SshProfile>) = JSONArray(servers.map {
         JSONObject().put("id", it.id).put("name", it.name).put("host", it.host).put("port", it.port)
             .put("username", it.username).put("hostKeySha256", it.hostKeySha256)
-            .put("authMode", it.authMode.name).put("loginShell", it.loginShell)
+            .put("authMode", it.authMode.name).put("loginShell", it.loginShell).put("fish", it.fish)
     }).toString()
 
     private fun decode(value: String): List<SshProfile> = runCatching {
@@ -80,7 +80,7 @@ class SshProfileRepository(context: Context) {
             SshProfile(
                 id = it.getString("id"), name = it.getString("name"), host = it.getString("host"), port = it.getInt("port"),
                 username = it.getString("username"), hostKeySha256 = it.getString("hostKeySha256"),
-                authMode = authMode(it.getString("authMode")), loginShell = it.getBoolean("loginShell"),
+                authMode = authMode(it.getString("authMode")), loginShell = it.getBoolean("loginShell"), fish = it.optBoolean("fish"),
             )
         }
     }.getOrDefault(emptyList())

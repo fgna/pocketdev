@@ -1,6 +1,7 @@
 package de.fgna.pocketdev.transfer
 
 import de.fgna.pocketdev.project.ProjectCommandBuilder
+import de.fgna.pocketdev.ssh.RemoteShellCommand
 import de.fgna.pocketdev.ssh.SshConnectionFactory
 import de.fgna.pocketdev.ssh.SshProfile
 import kotlinx.coroutines.Dispatchers
@@ -110,7 +111,7 @@ class SshFileTransferClient {
         val quoted = ProjectCommandBuilder.shellQuote(requested)
         val command = "p=$quoted; case \"\$p\" in '~') p=\"\$HOME\" ;; '~/'*) p=\"\$HOME/\${p#\\~/}\" ;; esac; mkdir -p -- \"\$p\" && cd -- \"\$p\" && pwd -P"
         ssh.startSession().use { session ->
-            val remote = session.exec(command)
+            val remote = session.exec(RemoteShellCommand.posix(command))
             val stdout = remote.inputStream.bufferedReader().readText().trim()
             val stderr = remote.errorStream.bufferedReader().readText().trim()
             remote.join()

@@ -1,0 +1,85 @@
+package de.fgna.pocketdev
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import de.fgna.pocketdev.ssh.SshProfile
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/** Where a terminal starts. [tabId] is the workspace tab it was opened from. */
+data class TerminalPlace(val tabId: String, val name: String, val profile: SshProfile, val directory: String)
+
+data class OpenTerminal(val id: Int, val title: String, val place: TerminalPlace, val controller: TerminalController)
+
+data class TerminalsState(
+    val open: List<OpenTerminal> = emptyList(),
+    val selectedId: Int? = null,
+    /** Terminals in which something happened while they were not on the screen. */
+    val news: Set<Int> = emptySet(),
+) {
+    val selected: OpenTerminal? get() = open.firstOrNull { it.id == selectedId }
+    val full: Boolean get() = open.size >= MAXIMUM
+
+    companion object {
+        /** Each terminal needs a connection of its own. */
+        const val MAXIMUM = 5
+    }
+}
+
+/** All open terminals. They go on while another page is shown, and survive Activity recreation. */
+class TerminalsViewModel(application: Application) : AndroidViewModel(application) {
+    private val _state = MutableStateFlow(TerminalsState())
+    val state = _state.asStateFlow()
+    private var lastId = 0
+    @Volatile private var onScreen: Int? = null
+
+    /** Returns to the terminal of this tab, or opens one. */
+    fun show(place: TerminalPlace) {
+        val open = _state.value.open.filter { it.place.tabId == place.tabId }
+        if (open.none { it.id == _state.value.selectedId }) open.lastOrNull()?.let { select(it.id) } ?: add(place)
+    }
+
+    /** Opens another terminal, by default where the selected one started. */
+    fun add(place: TerminalPlace? = _state.value.selected?.place) {
+        if (place == null || _state.value.full) return
+        val names = _state.value.open.map { it.title }
+        val title = generateSequence(1) { it + 1 }.map { if (it == 1) place.name else "${place.name} $it" }.first { it !in names }
+        val terminal = OpenTerminal(++lastId, title, place, TerminalController(getApplication(), viewModelScope))
+        _state.update { it.copy(open = it.open + terminal, selectedId = terminal.id) }
+        terminal.controller.start(place.profile, place.directory)
+        viewModelScope.launch {
+            terminal.controller.state.map { it.output to it.running }.distinctUntilChanged().drop(1).collect {
+                if (onScreen != terminal.id) _state.update { if (terminal in it.open) it.copy(news = it.news + terminal.id) else it }
+            }
+        }
+    }
+
+    fun select(id: Int) = _state.update { it.copy(selectedId = id) }
+
+    /** Null while no terminal is visible. */
+    fun onScreen(id: Int?) {
+        onScreen = id
+        if (id != null) _state.update { it.copy(news = it.news - id) }
+    }
+
+    fun close(id: Int) {
+        val terminal = _state.value.open.firstOrNull { it.id == id } ?: return
+        _state.update {
+            val index = it.open.indexOf(terminal)
+            val left = it.open - terminal
+            it.copy(open = left, news = it.news - id, selectedId = if (it.selectedId == id) (left.getOrNull(index) ?: left.lastOrNull())?.id else it.selectedId)
+        }
+        terminal.controller.close()
+    }
+
+    override fun onCleared() {
+        _state.value.open.forEach { it.controller.close() }
+        super.onCleared()
+    }
+}

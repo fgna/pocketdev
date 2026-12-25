@@ -23,8 +23,8 @@ internal class DetachedCommand(
 ) {
     private val job = UUID.randomUUID().toString()
 
-    fun execute(command: String, loginShell: Boolean): Flow<CommandEvent> = flow {
-        val script = RemoteShellCommand.build(command, loginShell, interactiveSudo = true)
+    fun execute(command: String, loginShell: Boolean, fish: Boolean = false): Flow<CommandEvent> = flow {
+        val script = RemoteShellCommand.build(command, loginShell, interactiveSudo = true, fish)
         val stop = SshjCommandExecutor.holdDetached(commandId)
         try {
             var started = false
@@ -107,8 +107,7 @@ internal class DetachedCommand(
     private fun stopScript() = sh(STOP, job)
 
     /** The user's shell may be anything, so only quoting is left to it. */
-    private fun sh(script: String, vararg arguments: String) =
-        "exec sh -c " + (listOf(script, "pocketdev") + arguments).joinToString(" ") { ProjectCommandBuilder.shellQuote(it) }
+    private fun sh(script: String, vararg arguments: String) = RemoteShellCommand.posix(script, "pocketdev", *arguments)
 
     private companion object {
         const val MAY_RUN = "The command may still be running on the server."
@@ -163,6 +162,7 @@ internal class DetachedCommand(
         private val FOLLOW = COMMON + "\n" + shell(
             """
             answered="@2" again="@3" command="@4" shell="@{SHELL:-/bin/sh}"
+            case "@shell" in */fish) shell=bash ;; esac
             quiet() { "__ALL__" 3<&- 4<&- </dev/null >/dev/null 2>&1; }
             if mkdir -p "@jobs" 2>/dev/null && mkdir "@dir" 2>/dev/null; then
               find "@jobs" -mindepth 2 -maxdepth 2 -name exit -mmin +60 2>/dev/null | while IFS= read -r old; do rm -rf "@{old%/exit}"; done

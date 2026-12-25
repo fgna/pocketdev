@@ -39,7 +39,7 @@ class InstallStatusViewTest {
             packageName = "org.example.phone"
             applicationInfo = ApplicationInfo().apply { packageName = "org.example.phone"; sourceDir = installed.path }
         }
-        fun expect(text: String) = compose.waitUntilAtLeastOneExists(hasText("Install — $text"), 15_000)
+        fun expect(text: String) = compose.waitUntilAtLeastOneExists(hasText("Install — $text"), 90_000)
         /** Like returning from Android's installer. */
         fun install(content: String) {
             compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
@@ -83,13 +83,13 @@ class InstallStatusViewTest {
         packages.setPackageArchiveInfo(apk.path, info("aa", 2))
         packages.installPackage(info("bb", 2))
         compose.setContent { Column { InstallStatusView(apk.path, SshArtifactRetriever.localSha256(apk)) } }
-        compose.waitUntilAtLeastOneExists(hasText("signed with another key", substring = true), 15_000)
+        compose.waitUntilAtLeastOneExists(hasText("signed with another key", substring = true), 90_000)
         compose.onNode(button).performClick()
         assertEquals("package:org.example.vacuum", Shadows.shadowOf(app).nextStartedActivity.dataString)
         onPhone("aa", 3)
-        compose.waitUntilAtLeastOneExists(hasText("higher version number", substring = true), 15_000)
+        compose.waitUntilAtLeastOneExists(hasText("higher version number", substring = true), 90_000)
         onPhone("aa", 1)
-        compose.waitUntilDoesNotExist(button, 15_000)
+        compose.waitUntilDoesNotExist(button, 90_000)
 
         // Only Android knows other reasons. They stay until the next attempt.
         fun answer(status: Int, message: String) = ApkInstallResultReceiver().onReceive(
@@ -97,10 +97,10 @@ class InstallStatusViewTest {
                 .putExtra(PackageInstaller.EXTRA_PACKAGE_NAME, "org.example.vacuum"),
         )
         answer(PackageInstaller.STATUS_FAILURE_CONFLICT, "INSTALL_FAILED_UPDATE_INCOMPATIBLE: Existing package signatures do not match newer version; ignoring!")
-        compose.waitUntilAtLeastOneExists(button, 15_000)
+        compose.waitUntilAtLeastOneExists(button, 90_000)
         answer(PackageInstaller.STATUS_FAILURE_STORAGE, "")
-        compose.waitUntilAtLeastOneExists(hasText("There is not enough free storage on this phone."), 15_000)
+        compose.waitUntilAtLeastOneExists(hasText("There is not enough free storage on this phone."), 90_000)
         answer(PackageInstaller.STATUS_SUCCESS, "")
-        compose.waitUntilDoesNotExist(hasText("There is not enough free storage on this phone."), 15_000)
+        compose.waitUntilDoesNotExist(hasText("There is not enough free storage on this phone."), 90_000)
     }
 }

@@ -59,7 +59,7 @@ internal class RemoteSteps(
         var last = initial
         DetachedCommand(commandId) { remoteScript, id ->
             observe(executor.execute(profile.copy(loginShell = false), secret, remoteScript, commandId = id, interactiveSudo = id != null))
-        }.execute(GitSshAgent.wrap(script), profile.loginShell).commandOutputUpdates(initial, commandId).collect { update ->
+        }.execute(GitSshAgent.wrap(script), profile.loginShell, profile.fish).commandOutputUpdates(initial, commandId).collect { update ->
             last = update.command
             onUpdate(update)
         }

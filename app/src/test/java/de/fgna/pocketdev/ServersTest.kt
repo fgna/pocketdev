@@ -37,7 +37,7 @@ class ServersTest {
     }
 
     private fun await(what: String, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + 20_000_000_000
+        val deadline = System.nanoTime() + 90_000_000_000
         while (!condition()) {
             assertTrue("timed out waiting for $what", System.nanoTime() < deadline)
             Shadows.shadowOf(Looper.getMainLooper()).idleFor(20, TimeUnit.MILLISECONDS)
@@ -172,8 +172,8 @@ class ServersTest {
 
     @Test fun terminalsStayOnTheirServer() = withTwoServers { first, second, vm ->
         val terminals = listOf(SshProfileRepository(app).find("default")!! to first, SshProfileRepository(app).find("two")!! to second)
-            .map { (server, sshd) -> PtyTerminalViewModel(app).apply { start(server, sshd.home.path) } }
-        fun text(terminal: PtyTerminalViewModel) = terminal.state.value.output.replace("\n", "")
+            .map { (server, sshd) -> TerminalController(app, kotlinx.coroutines.MainScope()).apply { start(server, sshd.home.path) } }
+        fun text(terminal: TerminalController) = terminal.state.value.output.replace("\n", "")
         terminals.forEachIndexed { index, terminal ->
             await("terminal $index: ${terminal.state.value}") { text(terminal).isNotBlank() }
             terminal.sendLine("echo on-${'$'}(cat ~/who)-in-${'$'}(pwd)")

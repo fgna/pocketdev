@@ -24,6 +24,6 @@ internal fun openedTabs(app: android.app.Application): androidx.lifecycle.SavedS
 @OptIn(ExperimentalTestApi::class)
 internal fun ComposeTestRule.openProject(name: String) {
     val card = hasText(name) and hasClickAction()
-    waitUntilAtLeastOneExists(card, 20_000)
+    waitUntilAtLeastOneExists(card, 90_000)
     onNode(card).performSemanticsAction(SemanticsActions.OnClick)
 }

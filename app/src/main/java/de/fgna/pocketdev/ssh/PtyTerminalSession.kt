@@ -27,7 +27,7 @@ class PtyTerminalSession {
         onOutput: (String) -> Unit,
     ): Unit = withContext(Dispatchers.IO) {
         require(profile.hostKeySha256.isNotBlank()) { "Trust this SSH host in PocketDev first." }
-        val startup = projectStartupCommand(directory)
+        val startup = projectStartupCommand(directory, profile.fish)
         check(active.compareAndSet(false, true)) { "PTY session is already running" }
         PtyActivityRegistry.begin(activityId)
         try {
@@ -107,12 +107,14 @@ class PtyTerminalSession {
     }
 
     companion object {
-        internal fun projectStartupCommand(directory: String): String {
+        /** One line that sh, Bash, zsh and fish understand, because the login shell reads it. */
+        internal fun projectStartupCommand(directory: String, fish: Boolean = false): String {
             require(directory.startsWith("/") && '\n' !in directory && '\r' !in directory) {
                 "Project directory must be a valid absolute path."
             }
-            val quoted = "'" + directory.replace("'", "'\\''") + "'"
-            return "cd $quoted || { echo 'PocketDev: project directory unavailable' >&2; exit 1; }\n"
+            val change = "cd " + RemoteShellCommand.quote(directory)
+            fun end(reason: String) = " || " + RemoteShellCommand.posix("echo \"PocketDev: $reason\" >&2; exit 1") + "\n"
+            return if (fish) "$change && exec fish -l" + end("fish or the project directory is unavailable") else change + end("project directory unavailable")
         }
     }
 }

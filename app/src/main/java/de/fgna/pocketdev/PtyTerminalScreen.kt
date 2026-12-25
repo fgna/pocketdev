@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.ui.Alignment
@@ -24,6 +25,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.ui.layout.onSizeChanged
@@ -45,7 +47,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -56,26 +61,89 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
-import de.fgna.pocketdev.ssh.SshProfile
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.awaitCancellation
 import de.fgna.pocketdev.ui.PocketDevSectionLabel
-import de.fgna.pocketdev.ui.PocketDevHairlineSurface
 import de.fgna.pocketdev.ui.QuietButton
 import de.fgna.pocketdev.ui.SuggestedButton
 
-/** Interactive PTY with a ViewModel-owned shell that survives Activity recreation. */
+/** All open terminals. Leaving the page does not end them. */
 @Composable
-fun PtyTerminalScreen(
-    tabId: String,
-    profile: SshProfile,
-    projectPath: String,
-    onNavigate: (String) -> Unit,
-    vm: PtyTerminalViewModel = viewModel(key = "pty-$tabId"),
-) {
+internal fun PtyTerminalScreen(vm: TerminalsViewModel, onNavigate: (String) -> Unit) {
     val state by vm.state.collectAsState()
-    var leaveTo by remember { mutableStateOf<String?>(null) }
-    var selectionSnapshot by remember(tabId, profile, projectPath) { mutableStateOf<String?>(null) }
+    val terminal = state.selected ?: return
+    val live by terminal.controller.state.collectAsState()
+    var closing by remember(terminal.id) { mutableStateOf(false) }
+    val close = {
+        closing = false
+        if (state.open.size == 1) onNavigate("Workspace")
+        vm.close(terminal.id)
+    }
+    BackHandler { onNavigate("Workspace") }
+    val owner = LocalLifecycleOwner.current
+    LaunchedEffect(terminal.id, owner) {
+        owner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            vm.onScreen(terminal.id)
+            try { awaitCancellation() } finally { vm.onScreen(null) }
+        }
+    }
+    if (closing) AlertDialog(
+        onDismissRequest = { closing = false },
+        title = { Text("End terminal session?") },
+        text = { Text("This closes ${terminal.title} and ends the program running in it.") },
+        confirmButton = { TextButton(onClick = close) { Text("End session") } },
+        dismissButton = { QuietButton(onClick = { closing = false }) { Text("Cancel") } },
+    )
+
+    Column(
+        modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).navigationBarsPadding(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Surface(color = MaterialTheme.colorScheme.surface) {
+            Column(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
+                Row(modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { onNavigate("Workspace") }) { Icon(painterResource(R.drawable.ic_back), contentDescription = "Back") }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Terminal", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            "${terminal.place.profile.account} · ${terminal.place.directory}", maxLines = 1, overflow = TextOverflow.StartEllipsis,
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    QuietButton(onClick = { if (live.running) closing = true else close() }) { Text("Close") }
+                }
+                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    state.open.forEach { TerminalTab(it, it.id == terminal.id, it.id in state.news) { vm.select(it.id) } }
+                    QuietButton(onClick = { vm.add() }, enabled = !state.full, modifier = Modifier.semantics { contentDescription = "New terminal" }) { Text("+") }
+                }
+                if (state.full) Text(
+                    "${state.open.size} terminals are open. Close one to open another.", modifier = Modifier.padding(start = 12.dp, bottom = 6.dp),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        // Drafts, selections and scroll positions never move to another terminal.
+        key(terminal.id) { TerminalPage(terminal, live) }
+    }
+}
+
+@Composable
+private fun TerminalTab(terminal: OpenTerminal, selected: Boolean, news: Boolean, onSelect: () -> Unit) {
+    val state by terminal.controller.state.collectAsState()
+    FilterChip(selected, onSelect, {
+        Text((if (news) "● " else "") + terminal.title + (if (state.running) "" else " · ended"), fontWeight = if (news) FontWeight.Bold else null)
+    })
+}
+
+@Composable
+private fun ColumnScope.TerminalPage(terminal: OpenTerminal, state: PtyTerminalState) {
+    val vm = terminal.controller
+    var selectionSnapshot by remember { mutableStateOf<String?>(null) }
     val scroll = rememberScrollState()
     val horizontalScroll = rememberScrollState()
     val textMeasurer = rememberTextMeasurer()
@@ -83,53 +151,10 @@ fun PtyTerminalScreen(
     val lineHeightPx = with(density) { 14.sp.roundToPx() }.coerceAtLeast(1)
     val charWidthPx = textMeasurer.measure("M", style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp)).size.width.coerceAtLeast(1)
     val horizontalPaddingPx = with(density) { 16.dp.roundToPx() }
-    LaunchedEffect(profile, projectPath, tabId) { vm.start(profile, projectPath) }
     LaunchedEffect(state.output, selectionSnapshot == null) {
         if (selectionSnapshot == null) scroll.animateScrollTo(scroll.maxValue)
     }
-
-    fun leave(destination: String) {
-        if (state.running) leaveTo = destination
-        else {
-            vm.close()
-            onNavigate(destination)
-        }
-    }
-    BackHandler { leave("Workspace") }
-    leaveTo?.let { destination ->
-        AlertDialog(
-            onDismissRequest = { leaveTo = null },
-            title = { Text("End terminal session?") },
-            text = { Text("Leaving the terminal closes the SSH session and ends the program running in it.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    leaveTo = null
-                    vm.close()
-                    onNavigate(destination)
-                }) { Text("End session") }
-            },
-            dismissButton = { QuietButton(onClick = { leaveTo = null }) { Text("Stay") } },
-        )
-    }
-
-    Column(
-        modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).navigationBarsPadding(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Surface(color = MaterialTheme.colorScheme.surface) {
-            Row(modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Terminal · ${profile.label}", style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                QuietButton(onClick = { leave("Workspace") }) { Text("Close") }
-            }
-        }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(10.dp)) {
-                Text(profile.account, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(projectPath, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
+    Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp).padding(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             PocketDevSectionLabel(if (selectionSnapshot == null) "Live output" else "Frozen · long-press to select", modifier = Modifier.weight(1f))
             if (!state.running) TextButton(onClick = vm::reconnect) { Text("Reconnect") }
@@ -160,7 +185,7 @@ fun PtyTerminalScreen(
             if (selectionSnapshot == null) DisableSelection { outputContent() } else outputContent()
             }
         }
-        key(tabId, state.session) {
+        key(state.session) {
             TerminalInput(
                 running = state.running,
                 secretPrompt = state.secretPrompt,
@@ -168,8 +193,8 @@ fun PtyTerminalScreen(
                 onSend = vm::send,
                 onArrow = vm::press,
                 onInterrupt = vm::interrupt,
+                draft = vm.draft,
             )
-        }
         }
     }
 }
@@ -186,17 +211,23 @@ internal fun TerminalInput(
     onSend: (String) -> Unit,
     onArrow: (TerminalKey) -> Unit,
     onInterrupt: () -> Unit,
+    draft: MutableState<String> = remember { mutableStateOf("") },
 ) {
     // Deliberately not saveable: a draft may be a password and must not enter Android's saved state.
-    var input by remember { mutableStateOf("") }
+    var input by draft
     var hideInput by remember { mutableStateOf(false) }
     var revealed by remember { mutableStateOf(false) }
     val sensitive = hideInput || secretPrompt
     // A draft typed while input was hidden must never reappear in plain text on its own.
+    var wasSensitive by remember { mutableStateOf(false) }
     LaunchedEffect(sensitive) {
         revealed = false
-        if (!sensitive) input = ""
+        if (wasSensitive && !sensitive) input = ""
+        wasSensitive = sensitive
     }
+    val currentlySensitive by rememberUpdatedState(sensitive)
+    // A hidden reply is gone once it leaves the screen; other drafts wait for the return to this terminal.
+    DisposableEffect(draft) { onDispose { if (currentlySensitive) draft.value = "" } }
     val submit = {
         val line = input
         if (sensitive) {

@@ -3,6 +3,7 @@ package de.fgna.pocketdev.artifact
 import de.fgna.pocketdev.project.ApkArtifactPath
 import de.fgna.pocketdev.project.ProjectCommandBuilder
 import de.fgna.pocketdev.project.ProjectConfig
+import de.fgna.pocketdev.ssh.RemoteShellCommand
 import de.fgna.pocketdev.ssh.SshConnectionFactory
 import de.fgna.pocketdev.ssh.SshFailureKind
 import de.fgna.pocketdev.ssh.SshProfile
@@ -139,7 +140,7 @@ class SshArtifactRetriever : ArtifactRetriever {
             "cd $root || exit\n${ApkWorkflowScripts.findApks}\npocketdev_apks"
         }
         val candidates = ssh.startSession().use { session ->
-            val remote = session.exec(command)
+            val remote = session.exec(RemoteShellCommand.posix(command))
             val stdout = remote.inputStream.bufferedReader().readText()
             val stderr = remote.errorStream.bufferedReader().readText().trim()
             remote.join()
@@ -157,7 +158,7 @@ class SshArtifactRetriever : ArtifactRetriever {
             printf '%s\n' "${'$'}file"
         """.trimIndent().replace("\n", " ")
         val remotePath = ssh.startSession().use { session ->
-            val remote = session.exec(verify)
+            val remote = session.exec(RemoteShellCommand.posix(verify))
             val output = remote.inputStream.bufferedReader().readText().trim()
             val errors = remote.errorStream.bufferedReader().readText().trim()
             remote.join()
@@ -174,7 +175,7 @@ class SshArtifactRetriever : ArtifactRetriever {
     private fun remoteSha256(ssh: SSHClient, remotePath: String): String {
         val quotedPath = ProjectCommandBuilder.shellQuote(remotePath)
         ssh.startSession().use { session ->
-            val remote = session.exec("sha256sum -- $quotedPath | cut -d' ' -f1")
+            val remote = session.exec(RemoteShellCommand.posix("sha256sum -- $quotedPath | cut -d' ' -f1"))
             val stdout = remote.inputStream.bufferedReader().readText().trim()
             val stderr = remote.errorStream.bufferedReader().readText().trim()
             remote.join()

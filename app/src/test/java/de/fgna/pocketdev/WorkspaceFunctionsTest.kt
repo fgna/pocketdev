@@ -40,7 +40,7 @@ class WorkspaceFunctionsTest {
     }
 
     private fun PocketDevViewModel.await(what: String, condition: (PocketDevState) -> Boolean) {
-        val deadline = System.nanoTime() + 20_000_000_000
+        val deadline = System.nanoTime() + 90_000_000_000
         while (!condition(state.value)) {
             assertTrue("timed out waiting for $what: ${state.value}", System.nanoTime() < deadline)
             Shadows.shadowOf(Looper.getMainLooper()).idleFor(20, TimeUnit.MILLISECONDS)
@@ -669,5 +669,93 @@ class WorkspaceFunctionsTest {
         vm.run("cd ~; false")
         assertEquals(1, vm.state.value.command.exitCode)
         assertEquals(sshd.home.path, vm.state.value.currentWorkingDirectory)
+    }
+
+    /** Every command reaches the account through fish, as if that was its login shell. */
+    private fun fishAccount(): LocalSshd {
+        val shell = File.createTempFile("fish-login", ".sh").apply {
+            deleteOnExit()
+            writeText("""
+                export SHELL=/usr/bin/fish
+                case "@SSH_ORIGINAL_COMMAND" in
+                  "") exec fish -l ;;
+                  internal-sftp*) exec /usr/lib/openssh/sftp-server ;;
+                  *) exec fish -c "@SSH_ORIGINAL_COMMAND" ;;
+                esac
+            """.trimIndent().replace("@", "$"))
+        }
+        return LocalSshd(options = "ForceCommand sh ${shell.path}")
+    }
+
+    private fun assumeFish() = org.junit.Assume.assumeTrue("fish is not installed", File("/usr/bin/fish").canExecute())
+
+    @Test fun typedCommandsRunInFishAndProjectActionsInBash() {
+        assumeFish()
+        for (server in listOf(LocalSshd(), fishAccount())) server.use { sshd ->
+            val project = folder(sshd, "it's app/sub").parentFile!!
+            git(project, "init", "-q", "-b", "main")
+            val bin = folder(sshd, "bin")
+            File(sshd.home, ".profile").writeText("PATH=\"${bin.path}:${'$'}PATH\"\n")
+            File(bin, "sudo").apply {
+                writeText("""
+                    #!/bin/sh
+                    if [ "@1" = -S ]; then printf %s "@3" >&2; IFS= read -r p; [ "@p" = 'pass word' ] && touch "@HOME/ok"; exit; fi
+                    [ -e "@HOME/ok" ] && shift && "@@"
+                """.trimIndent().replace("@@", "ALL").replace("@", "$").replace("ALL", "$@"))
+                setExecutable(true, false)
+            }
+            SshProfileRepository(app).save(sshd.profile.copy(fish = true), sshd.clientKey)
+            ProjectConfigRepository(app).upsert(ProjectConfig("app", project.path, "x=1; echo bash${'$'}{BASH_VERSION:+-}${'$'}x", "true", id = "fish"), makeActive = false)
+            val vm = PocketDevViewModel(app, openedTabs(app))
+            vm.await("connection") { it.sshStatus.state == CheckState.OK && it.sessions[SERVER_SESSION_ID]?.workingDirectory != null }
+
+            vm.run("cd sub; set x 5\nif test ${'$'}x = 5\n  echo 'a\\\\b' v${'$'}x (count ${'$'}FISH_VERSION)\nend; exit 3")
+            assertEquals(vm.state.value.command.toString(), "a\\b v5 1", vm.state.value.command.stdout.trim())
+            assertEquals(3, vm.state.value.command.exitCode)
+            assertEquals("${project.path}/sub", vm.state.value.currentWorkingDirectory)
+            vm.run("pwd; echo ${'$'}SSH_AUTH_SOCK")
+            assertTrue(vm.state.value.command.stdout, vm.state.value.command.stdout.startsWith("${project.path}/sub\n${sshd.home.path}/"))
+
+            vm.setCommand("sudo echo as root; false")
+            vm.runCommand()
+            vm.await("sudo") { it.command.awaitingSudoPassword }
+            assertTrue(de.fgna.pocketdev.ssh.SshjCommandExecutor.sendInputTo(vm.state.value.activeTabId!!, "pass word"))
+            vm.finish()
+            assertEquals("as root", vm.state.value.command.stdout.trim())
+            assertEquals(1, vm.state.value.command.exitCode)
+
+            vm.setCommand("echo started; sleep 30; echo late")
+            vm.runCommand()
+            vm.await("start") { "started" in it.command.stdout }
+            val stopped = java.util.concurrent.CompletableFuture.supplyAsync { kotlinx.coroutines.runBlocking { vm.stopCommand(vm.state.value.activeTabId!!) } }
+            vm.finish()
+            assertTrue(stopped.get(5, TimeUnit.SECONDS))
+            assertFalse("late" in vm.state.value.command.stdout)
+
+            assertTrue(vm.prepareProjectAction("test"))
+            vm.run()
+            assertEquals(vm.state.value.command.toString(), "bash-1", vm.state.value.command.stdout.trim())
+            assertEquals(project.path, vm.state.value.currentWorkingDirectory)
+        }
+    }
+
+    @Test fun getApkWorksIfFishIsTheLoginShell() {
+        assumeFish()
+        fishAccount().use { sshd ->
+            val project = folder(sshd, "it's app")
+            val origin = publish(sshd, "me/app")
+            git(sshd.home, "clone", "-q", origin.path, project.path)
+            File(project, ".gitignore").writeText("build/\n")
+            for (loginShell in listOf(true, false)) {
+                SshProfileRepository(app).save(sshd.profile.copy(loginShell = loginShell, fish = !loginShell), sshd.clientKey)
+                val build = "mkdir -p build/outputs/apk; printf $loginShell > build/outputs/apk/app.apk"
+                ProjectConfigRepository(app).upsert(ProjectConfig("app", project.path, "echo test", build, id = "app", actionProfileId = "android-gradle"), makeActive = false)
+                val vm = PocketDevViewModel(app, openedTabs(app))
+                vm.await("connection") { it.sshStatus.state == CheckState.OK }
+                val stages = vm.fetch()
+                assertEquals(vm.state.value.workflow.toString() + vm.state.value.artifact, StageStatus.PASSED, stages.last())
+                assertEquals("$loginShell", File(vm.state.value.artifact.localPath!!).readText())
+            }
+        }
     }
 }

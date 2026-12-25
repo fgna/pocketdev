@@ -15,6 +15,10 @@ need a different workflow. PocketDev detects a limited set of short, visible, un
 
 ## Input in the SSH terminal
 
+Up to five terminals can be open. Each workspace tab opens its own, **+** adds another one in the same folder, and the
+row at the top switches between them. They go on while another page is shown; a dot marks one with something new. An
+unsent reply stays with its terminal, a hidden one is dropped when its terminal leaves the screen.
+
 The terminal has one text field and one button. The button says what it does: **Enter ↵** sends only Enter while the
 field is empty, **Send ↵** sends the text followed by Enter. When the program asks for a password, passphrase, token or
 similar, the field switches to hidden input by itself; the eye button hides or shows a reply at any time. Hidden drafts

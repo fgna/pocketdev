@@ -146,6 +146,8 @@ private fun PocketDevInteractiveApp(
     val anyCommandRunning = state.sessions.values.any { it.command.running } || checksState.values.any { it.running != null }
     val anyArtifactDownloading = state.sessions.values.any { it.artifact.downloading }
     var showFiles by remember { mutableStateOf(false) }
+    val terminals: TerminalsViewModel = viewModel()
+    val terminalsState by terminals.state.collectAsState()
     var showTerminal by rememberSaveable { mutableStateOf(false) }
     var settingsPage by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
     // Back leads to where the page was opened.
@@ -158,6 +160,14 @@ private fun PocketDevInteractiveApp(
     var acceptanceProjectId by rememberSaveable { mutableStateOf<String?>(null) }
     var checksFromOverview by rememberSaveable { mutableStateOf(false) }
 
+    /** A tab has its own terminal. Without a tab to start from, the open ones can still be reached. */
+    fun openTerminal(): Boolean {
+        if (state.terminalAvailable) terminals.show(
+            TerminalPlace(activeTabId, state.project?.name ?: state.profile!!.label, state.profile!!, requireNotNull(state.currentWorkingDirectory)),
+        )
+        return terminals.state.value.open.isNotEmpty()
+    }
+
     fun navigate(destination: String) {
         showOverview = destination == "Overview"
         showNightshift = destination == NIGHTSHIFT_PAGE
@@ -167,8 +177,11 @@ private fun PocketDevInteractiveApp(
         settingsFromWorkspace = page != null && settingsPage == null
         settingsPage = page
         showFiles = destination == "Files"
-        showTerminal = destination == "Terminal" && state.terminalAvailable
+        showTerminal = destination == "Terminal" && openTerminal()
     }
+
+    // Android may have ended the app and with it all terminals.
+    LaunchedEffect(Unit) { if (showTerminal && terminalsState.open.isEmpty()) showTerminal = openTerminal() }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -233,16 +246,8 @@ private fun PocketDevInteractiveApp(
     BackHandler(enabled = checksProjectId == null && acceptanceProjectId == null && (state.projects.isNotEmpty() || showNightshift) && settingsPage == null && !showFiles && !showOverview && !showTerminal && !state.setupOpen) { navigate(if (state.projects.isEmpty()) "Workspace" else "Overview") }
 
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).imePadding()) {
-        if (showTerminal && state.terminalAvailable) {
-            // Key the PTY to this exact tab. Project identity alone is not sufficient.
-            key(activeTabId) {
-                PtyTerminalScreen(
-                    tabId = activeTabId,
-                    profile = state.profile!!,
-                    projectPath = requireNotNull(state.currentWorkingDirectory),
-                    onNavigate = ::navigate,
-                )
-            }
+        if (showTerminal && terminalsState.open.isNotEmpty()) {
+            PtyTerminalScreen(terminals, ::navigate)
         } else if (checksProjectId != null) {
             val projectId = checksProjectId!!
             val overviewRow = overviewState.projects.firstOrNull { it.projectId == projectId }
@@ -330,6 +335,7 @@ private fun PocketDevInteractiveApp(
                 vm = vm,
                 onNavigate = ::navigate,
                 settingsPage = settingsPage,
+                openTerminals = terminalsState.open.size,
                 nightshift = nightshiftState,
                 onNightshiftEnabled = nightshift::setEnabled,
                 onNightshiftServer = nightshift::setServer,

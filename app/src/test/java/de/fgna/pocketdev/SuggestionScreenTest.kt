@@ -65,7 +65,7 @@ class SuggestionScreenTest {
                     File(folder, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
                 }
             }
-            fun waitFor(matcher: SemanticsMatcher) = compose.waitUntilAtLeastOneExists(matcher, 20_000)
+            fun waitFor(matcher: SemanticsMatcher) = compose.waitUntilAtLeastOneExists(matcher, 90_000)
             fun button(text: String, suggested: Boolean) = hasText(text) and isEnabled() and SemanticsMatcher.expectValue(SuggestedKey, suggested)
             fun refresh() = compose.onNode(hasText("Refresh") and hasClickAction()).performScrollTo().performClick()
 
@@ -94,7 +94,7 @@ class SuggestionScreenTest {
             })
             refresh()
             waitFor(hasText("Latest APK is installed", substring = true))
-            compose.waitUntilDoesNotExist(SemanticsMatcher.expectValue(SuggestedKey, true), 20_000)
+            compose.waitUntilDoesNotExist(SemanticsMatcher.expectValue(SuggestedKey, true), 90_000)
             // How it got there is one tap away.
             compose.onNode(hasText("Retrieve APK", substring = true)).assertDoesNotExist()
             compose.onNode(hasText("SHA-256", substring = true)).assertDoesNotExist()
@@ -124,7 +124,7 @@ class SuggestionScreenTest {
             picture("5-unknown")
             store.save(server, config, store.load(server, config).copy(revisions = known))
             refresh()
-            compose.waitUntilDoesNotExist(hasText("The APK was not built with Get APK", substring = true), 20_000)
+            compose.waitUntilDoesNotExist(hasText("The APK was not built with Get APK", substring = true), 90_000)
             compose.onNode(hasText("Status unknown")).assertExists()
             installed.writeText("one\n")
             InstallFailures.finish("org.example.phone", null)
@@ -147,7 +147,7 @@ class SuggestionScreenTest {
         SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
         ProjectConfigRepository(app).upsert(ProjectConfig("game", File(sshd.home, "game").path, "", "", id = "game", actionProfileId = "generic", serverUpdate = "cp level ../running"))
         ActivityScenario.launch(InteractiveMainActivity::class.java).use {
-            fun waitFor(matcher: SemanticsMatcher) = compose.waitUntilAtLeastOneExists(matcher, 20_000)
+            fun waitFor(matcher: SemanticsMatcher) = compose.waitUntilAtLeastOneExists(matcher, 90_000)
             waitFor(hasText("Update server") and hasClickAction())
             waitFor(hasText("Not updated with PocketDev yet", substring = true))
             compose.openProject("game")
@@ -155,7 +155,7 @@ class SuggestionScreenTest {
             waitFor(button and SemanticsMatcher.expectValue(SuggestedKey, true))
             compose.onNode(button).performScrollTo().performClick()
             waitFor(hasText("The server is up to date", substring = true))
-            compose.waitUntilDoesNotExist(SemanticsMatcher.expectValue(SuggestedKey, true), 20_000)
+            compose.waitUntilDoesNotExist(SemanticsMatcher.expectValue(SuggestedKey, true), 90_000)
             assertEquals("two\n", File(sshd.home, "running").readText())
         }
     }

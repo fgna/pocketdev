@@ -96,7 +96,7 @@ class SshjCommandExecutor : SshCommandExecutor {
             send(CommandEvent.Connected)
 
             session = withContext(Dispatchers.IO) { connected.startSession() }
-            val effectiveCommand = RemoteShellCommand.build(command, profile.loginShell, interactiveSudo)
+            val effectiveCommand = RemoteShellCommand.build(command, profile.loginShell, interactiveSudo, profile.fish)
             remote = withContext(Dispatchers.IO) { session.exec(effectiveCommand) }
             writer = remote.outputStream.bufferedWriter()
             val sudoGeneration = AtomicLong(0)
@@ -334,9 +334,10 @@ class SshjCommandExecutor : SshCommandExecutor {
         }
 
         /** The login shell may be anything, so it is replaced by sh; exec keeps the parent process. */
-        private fun signalSiblingsCommand(signal: Signal) = "exec sh -c '" +
+        private fun signalSiblingsCommand(signal: Signal) = RemoteShellCommand.posix(
             "found=1; for p in \$(ps -A -o pid= -o ppid= | while read -r p q; do [ \"\$q\" = \"\$PPID\" ] && echo \"\$p\"; done); do " +
-            "[ \"\$p\" = \"\$\$\" ] || { kill -s ${signal.name} -- \"-\$p\" && found=0; }; done; exit \$found'"
+            "[ \"\$p\" = \"\$\$\" ] || { kill -s ${signal.name} -- \"-\$p\" && found=0; }; done; exit \$found",
+        )
 
         private const val SIGNAL_TIMEOUT_MS = 2_000L
 
