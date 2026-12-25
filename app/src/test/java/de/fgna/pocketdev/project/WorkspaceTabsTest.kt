@@ -15,29 +15,29 @@ class WorkspaceTabsTest {
     )
 
     @Test fun duplicateProjectTabsHaveDistinctIdentitiesAndNumberedTitles() {
-        val projects = listOf(project("android", "LightScenes", "android-gradle"))
+        val projects = listOf(project("android", "Weather", "android-gradle"))
         val first = WorkspaceTabs.open(emptyList(), "android", "tab-a")
         val both = WorkspaceTabs.open(first, "android", "tab-b")
         assertNotEquals(both[0].id, both[1].id)
-        assertEquals(listOf("LightScenes 1", "LightScenes 2"), WorkspaceTabs.labels(both, projects).map { it.title })
-        assertEquals(listOf("LightScenes"), WorkspaceTabs.labels(WorkspaceTabs.close(both, "tab-a"), projects).map { it.title })
+        assertEquals(listOf("Weather 1", "Weather 2"), WorkspaceTabs.labels(both, projects).map { it.title })
+        assertEquals(listOf("Weather"), WorkspaceTabs.labels(WorkspaceTabs.close(both, "tab-a"), projects).map { it.title })
     }
 
     @Test fun customTitleAffectsOnlyItsTabAndCanBeCleared() {
-        val projects = listOf(project("android", "LightScenes", "android-gradle"))
+        val projects = listOf(project("android", "Weather", "android-gradle"))
         val initial = WorkspaceTabSelection(emptyList(), null)
             .add("android", "tab-a")
             .add("android", "tab-b")
-        val renamed = initial.rename("tab-a", "  GoodVibes  ")
-        assertEquals(listOf("GoodVibes", "LightScenes 2"), WorkspaceTabs.labels(renamed.tabs, projects).map { it.title })
-        assertEquals(listOf("LightScenes 1", "LightScenes 2"), WorkspaceTabs.labels(initial.tabs, projects).map { it.title })
-        assertEquals(listOf("LightScenes 1", "LightScenes 2"), WorkspaceTabs.labels(renamed.rename("tab-a", " ").tabs, projects).map { it.title })
-        assertEquals("GoodVibes", renamed.tabs[0].customTitle)
+        val renamed = initial.rename("tab-a", "  Notes  ")
+        assertEquals(listOf("Notes", "Weather 2"), WorkspaceTabs.labels(renamed.tabs, projects).map { it.title })
+        assertEquals(listOf("Weather 1", "Weather 2"), WorkspaceTabs.labels(initial.tabs, projects).map { it.title })
+        assertEquals(listOf("Weather 1", "Weather 2"), WorkspaceTabs.labels(renamed.rename("tab-a", " ").tabs, projects).map { it.title })
+        assertEquals("Notes", renamed.tabs[0].customTitle)
         assertEquals(null, renamed.tabs[1].customTitle)
     }
 
     @Test fun renamingSurvivesProjectReassignmentWithoutChangingOtherTab() {
-        val projects = listOf(project("android", "LightScenes", "android-gradle"), project("compose", "Community", "docker-compose"))
+        val projects = listOf(project("android", "Weather", "android-gradle"), project("compose", "Community", "docker-compose"))
         val tabs = WorkspaceTabs.open(emptyList(), "android", "tab-a")
         val renamed = WorkspaceTabs.rename(tabs, "tab-a", "My Work")
         val reassigned = WorkspaceTabs.reassign(renamed, "tab-a", "compose")
@@ -48,14 +48,14 @@ class WorkspaceTabsTest {
 
     @Test fun distinctProfilesCanCoexistAndReassignChangesOnlyOneTab() {
         val projects = listOf(
-            project("android", "LightScenes", "android-gradle"),
+            project("android", "Weather", "android-gradle"),
             project("compose", "Community", "docker-compose"),
         )
         val first = WorkspaceTabs.open(emptyList(), "android", "tab-a")
         val both = WorkspaceTabs.open(first, "compose", "tab-b")
-        assertEquals(listOf("LightScenes", "Community"), WorkspaceTabs.labels(both, projects).map { it.title })
+        assertEquals(listOf("Weather", "Community"), WorkspaceTabs.labels(both, projects).map { it.title })
         val reassigned = WorkspaceTabs.reassign(both, "tab-b", "android")
-        assertEquals(listOf("LightScenes 1", "LightScenes 2"), WorkspaceTabs.labels(reassigned, projects).map { it.title })
+        assertEquals(listOf("Weather 1", "Weather 2"), WorkspaceTabs.labels(reassigned, projects).map { it.title })
         assertEquals("android", reassigned[0].projectId)
         assertEquals("android", reassigned[1].projectId)
         assertEquals("compose", both[1].projectId)

@@ -139,7 +139,7 @@ class OverviewViewModelTest {
             val packages = Shadows.shadowOf(app.packageManager)
             packages.installPackage(PackageInfo().apply {
                 packageName = "org.example.store"
-                applicationInfo = ApplicationInfo().apply { packageName = "org.example.store"; nonLocalizedLabel = "Freya Droid" }
+                applicationInfo = ApplicationInfo().apply { packageName = "org.example.store"; nonLocalizedLabel = "Example Store" }
             })
             fun replaced(content: String, installer: String) {
                 installed.writeText(content)
@@ -148,10 +148,10 @@ class OverviewViewModelTest {
             }
             replaced("one\n", "org.example.store")
             await("other installer") { shown().status == OverviewStatus.INSTALL }
-            assertEquals("Freya Droid", shown().steps!!.install.by?.name)
+            assertEquals("Example Store", shown().steps!!.install.by?.name)
             replaced("two\n", "org.example.store")
             await("update by the other installer") { shown().status == OverviewStatus.CURRENT }
-            assertEquals("Freya Droid", shown().steps!!.install.by?.name)
+            assertEquals("Example Store", shown().steps!!.install.by?.name)
             replaced("two\n", app.packageName)
             await("own installation") { shown().steps!!.install.by == null }
             assertEquals(checkedAt, shown().checkedAtMs)

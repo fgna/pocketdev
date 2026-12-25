@@ -11,7 +11,7 @@ enum class StepState { CURRENT, PENDING, BLOCKED, UNKNOWN, NOT_APPLICABLE }
 /** [by] is only set for an installation that PocketDev did not make. */
 data class Step(val state: StepState, val text: String, val by: OtherInstaller? = null)
 
-/** Another app on this phone that installs apps, such as Freya Droid. */
+/** Another app on this phone that installs apps, such as an app store. */
 data class OtherInstaller(val name: String, val atMs: Long)
 
 /** The package on this phone. [sha256] is read from the installed file itself, not from what was downloaded. */

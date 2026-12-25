@@ -43,14 +43,14 @@ class OverviewSummaryTest {
     private fun project(name: String, steps: ProjectSteps?, apps: List<AppSteps> = emptyList(), error: String? = null) =
         ProjectOverview(projectId = name, name = name, server = "devbox", android = true, steps = steps, apps = apps, error = error, mainAtMs = now, checkedAtMs = now)
 
-    private val build = project("turbo-mathe", steps.copy(build = open, install = open))
-    private val saugi = ApkApp("saugi", "Saugi", null)
+    private val build = project("trail-map", steps.copy(build = open, install = open))
+    private val radar = ApkApp("radar", "Radar", null)
     private val several = project(
-        "lightscenes", steps, listOf(AppSteps(ApkApp("app", "LightScenes", null), true, done, done), AppSteps(saugi, true, done, open)),
+        "weather", steps, listOf(AppSteps(ApkApp("app", "Weather", null), true, done, done), AppSteps(radar, true, done, open)),
     )
     private val blocked = project("diverged", steps.copy(sync = Step(StepState.BLOCKED, "Diverged from origin/main")))
     private val offline = project("offline", steps, error = "Server unreachable")
-    private val current = listOf("goodvibes", "pocketdev", "nightshift").map { project(it, steps) }
+    private val current = listOf("notes", "pocketdev", "nightshift").map { project(it, steps) }
 
     private fun picture(name: String) = System.getenv("POCKETDEV_SCREENSHOTS")?.let { folder ->
         compose.waitForIdle()
@@ -72,7 +72,7 @@ class OverviewSummaryTest {
 
     @Test fun aLineNamesTheReasonAndTheApp() {
         assertEquals(OverviewLine("Latest APK is not built yet", Suggestion.GET_APK), build.line)
-        assertEquals(OverviewLine("Saugi: Latest APK is not installed yet", Suggestion.INSTALL, saugi), several.line)
+        assertEquals(OverviewLine("Radar: Latest APK is not installed yet", Suggestion.INSTALL, radar), several.line)
         assertEquals(OverviewLine("Diverged from origin/main", Suggestion.NONE), blocked.line)
         assertEquals(OverviewLine("Server unreachable", Suggestion.NONE), offline.line)
         assertEquals("No idea", project("x", steps.copy(install = Step(StepState.UNKNOWN, "No idea"))).line.reason)
@@ -92,14 +92,14 @@ class OverviewSummaryTest {
         picture("overview-new")
         compose.onNode(SemanticsMatcher.expectValue(SuggestedKey, true)).performClick()
         compose.onNode(SemanticsMatcher.expectValue(SuggestedKey, false)).performClick()
-        assertEquals(listOf("turbo-mathe" to null, "lightscenes" to saugi), got)
+        assertEquals(listOf("trail-map" to null, "weather" to radar), got)
 
-        compose.onNodeWithText("goodvibes").assertDoesNotExist()
+        compose.onNodeWithText("notes").assertDoesNotExist()
         compose.onNodeWithText("3 more are up to date").performClick()
-        compose.onNodeWithText("goodvibes").performClick()
-        assertEquals(listOf("goodvibes"), opened)
+        compose.onNodeWithText("notes").performClick()
+        assertEquals(listOf("notes"), opened)
         compose.onNodeWithText("Sync · done").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Details of turbo-mathe").performClick()
+        compose.onNodeWithContentDescription("Details of trail-map").performClick()
         compose.onNodeWithText("Sync · done").assertExists()
         compose.onNodeWithText("Build · open").assertExists()
     }
