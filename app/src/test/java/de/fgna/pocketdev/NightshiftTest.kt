@@ -22,6 +22,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Rule
@@ -66,6 +67,8 @@ class NightshiftTest {
         )
         private var active = false
         private var nightly = ""
+        /** Versions before the model choice say nothing about models. */
+        var old: () -> Boolean = { false }
         private val models = JSONObject().put("claude", JSONObject().put("model", "").put("review_model", ""))
         private var roles = JSONObject().put("implementer", "auto").put("reviewer", "auto")
         private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
@@ -87,7 +90,7 @@ class NightshiftTest {
             fun agent(windows: JSONArray) = JSONObject().put("windows", windows).put("usd", 0).put("max_usd", JSONObject.NULL)
             return JSONObject().put("cards", JSONArray(cards)).put("repos", JSONArray(repositories.readLines())).put("errors", JSONArray())
                 .put("quota", JSONObject().put("claude", agent(windows)).put("codex", agent(JSONArray())))
-                .put("roles", roles).put("models", models).put("nightly", nightly).put("day", JSONObject().put("merged", 2).put("stopped", 1))
+                .put("roles", roles).put("models", if (old()) null else models).put("nightly", nightly).put("day", JSONObject().put("merged", 2).put("stopped", 1))
                 .put("run", JSONObject().put("active", active).put("status", if (active) "me/app issue #1: testing" else ""))
         }
 
@@ -195,6 +198,65 @@ class NightshiftTest {
                 click("Refresh")
                 waitFor("The Nightshift board does not answer.")
                 waitFor("The values below are older.")
+            }
+        }
+    }
+
+    @Test fun anOldVersionIsUpdatedFromTheSettings(): Unit = LocalSshd().use { sshd ->
+        FakeBoard().use { board ->
+            val installed = File(sshd.home, "it's nightshift")
+            fun shell(script: String) {
+                val process = ProcessBuilder("bash", "-c", "set -e\nexport GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.org GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.org\n$script")
+                    .directory(sshd.home).redirectErrorStream(true).start()
+                val output = process.inputStream.bufferedReader().readText()
+                check(process.waitFor() == 0) { output }
+            }
+            shell("""
+                git init -q --bare -b main origin.git; git clone -q origin.git "it's nightshift" 2>/dev/null; cd "it's nightshift"; git checkout -q -b main
+                mkdir scripts; echo 'echo old setup' > scripts/setup.sh; echo .venv > .gitignore; git add .; git commit -q -m old; git push -q -u origin main
+                mkdir -p .venv/bin ../.local/bin; printf '#!/bin/sh\necho "${board.url}"\n' > .venv/bin/nightshift; chmod +x .venv/bin/nightshift
+                ln -s "@PWD/.venv/bin/nightshift" ../.local/bin/nightshift
+                git clone -q ../origin.git ../other; cd ../other; printf 'touch .venv/new\necho "a problem of the configuration" >&2\nexit 1\n' > scripts/setup.sh; git commit -qam new; git push -q
+            """.trimIndent().replace("@", "$"))
+            board.old = { !File(installed, ".venv/new").exists() }
+            SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+            app.getSharedPreferences("pocketdev-nightshift", Context.MODE_PRIVATE).edit().putBoolean("enabled", true).commit()
+            ActivityScenario.launch(InteractiveMainActivity::class.java).use {
+                fun waitFor(text: String) = compose.waitUntilAtLeastOneExists(hasText(text, substring = true), 90_000)
+                fun click(matcher: SemanticsMatcher) {
+                    val button = matcher and hasClickAction() and isEnabled()
+                    compose.waitUntilAtLeastOneExists(button, 90_000)
+                    compose.onAllNodes(button).onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+                }
+                click(hasText("Nightshift")); click(hasText("Repositories (1)"))
+                waitFor("cannot remove a repository yet")
+                click(hasContentDescription("Back")); click(hasText("More")); click(hasText("Nightshift") and hasText("On"))
+
+                // Nothing is changed while something is in the way.
+                File(installed, "scripts/setup.sh").appendText("# mine\n")
+                click(hasText("Update Nightshift"))
+                waitFor("it's nightshift has local changes.")
+                shell("cd \"it's nightshift\"; git checkout -q .; git checkout -q -b mine")
+                click(hasText("Update Nightshift"))
+                waitFor("is on the branch mine instead of main.")
+                shell("cd \"it's nightshift\"; git checkout -q main; mkdir -p ../.local/share/nightshift")
+                val lock = File(sshd.home, ".local/share/nightshift/lock").apply { writeText("") }
+                val run = ProcessBuilder("flock", lock.path, "cat").start()
+                try {
+                    compose.waitUntil(90_000) { ProcessBuilder("flock", "-n", lock.path, "true").start().waitFor() != 0 }
+                    click(hasText("Update Nightshift"))
+                    waitFor("a run is active.")
+                } finally {
+                    run.outputStream.close()
+                    run.waitFor()
+                }
+                assertTrue(board.old())
+
+                // The setup complains about the configuration, but the new version is there.
+                click(hasText("Update Nightshift"))
+                waitFor("Name a model to let Claude review its own work")
+                waitFor("Nightshift is up to date.")
+                compose.onNode(hasText("Update Nightshift")).assertDoesNotExist()
             }
         }
     }

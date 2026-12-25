@@ -4,6 +4,7 @@ Each scenario checks what happened on the server or in Android, not only what th
 """
 import argparse
 import getpass
+import hashlib
 import os
 import re
 import shlex
@@ -283,17 +284,39 @@ PlayStore.enabled=false
         self.tap_node(node)
         if old := (node["text"] if node["text"] not in node["labels"] + [label] else ""):
             self.shell("input keyevent KEYCODE_MOVE_END " + " ".join(["KEYCODE_DEL"] * len(old)))
-        for number, line in enumerate(value.splitlines()):
-            if number:
-                self.shell("input keyevent KEYCODE_ENTER")
-            self.shell(f"input text {shlex.quote(line.replace(' ', '%s'))}")
-        if "\n" in value and (now := self.field(label)) and now["text"].strip() != value:
-            print(f"Note: {label} shows other text than was typed ({len(now['text'])} instead of {len(value)} characters)", flush=True)
+        self.write(value)
+        if "\n" in value:
+            self.check_key(label, value)
         # The keyboard covers buttons that the screen still lists. Back closes only the keyboard while it is open.
         time.sleep(0.5)
         if "mInputShown=true" in self.shell("dumpsys input_method", check=False):
             self.shell("input keyevent KEYCODE_BACK")
             time.sleep(0.5)
+
+    def write(self, value: str) -> None:
+        for number, line in enumerate(value.splitlines()):
+            if number:
+                self.shell("input keyevent KEYCODE_ENTER")
+            self.shell(f"input text {shlex.quote(line.replace(' ', '%s'))}")
+
+    def check_key(self, label: str, value: str) -> None:
+        """On a busy machine, Android sometimes gets a letter wrong in a text as long as a key."""
+        for _ in range(3):
+            for _ in range(5):  # the last letters may still be on their way
+                # A long key pushes the label of its field out of view.
+                node = self.field(label) or next((n for n in self.screen() if n["class"].endswith("EditText") and "-----" in n["text"]), None)
+                if node and node["text"].strip() == value:
+                    return
+                time.sleep(1)
+            if not node:
+                raise Failed(f"The field {label} cannot be read after typing. It shows:\n{self.texts()}")
+            print(f"Note: {label} was typed wrong and is typed again", flush=True)
+            left = len(node["text"]) + 5
+            while left > 0:
+                self.shell("input keyevent " + " ".join(["KEYCODE_DEL"] * min(left, 200)))
+                left -= 200
+            self.write(value)
+        raise Failed(f"{label} could not be typed without mistakes.")
 
     def running_note(self) -> bool:
         """Whether the app shows its notification for running work."""
@@ -302,12 +325,14 @@ PlayStore.enabled=false
     def start(self) -> None:
         self.shell(f"monkey -p {APP} -c android.intent.category.LAUNCHER 1")
 
+    def sha256(self, path: str) -> str:
+        return self.shell(f"sha256sum {shlex.quote(path)}", check=False).split(" ")[0]
+
     def installed(self, package: str) -> bool:
         return f"package:{package}\n" in self.shell("pm list packages") + "\n"
 
     def install(self, apk: Path) -> None:
         self.adb("install", "-r", "-g", apk, timeout=300)  # with the permissions a user would allow
-        self.shell(f"appops set {APP} REQUEST_INSTALL_PACKAGES allow", check=False)
 
     def evidence(self, name: str) -> None:
         """The screen and Android's log. The keys in there exist only for this run."""
@@ -365,7 +390,7 @@ class Scenarios:
             raise Failed("The update forgot the trusted server.")
 
     def setup(self) -> None:
-        """A new user reaches a working connection and a project."""
+        """A new user reaches a working connection and a project, and both survive a restart of the app."""
         phone = self.phone
         phone.adb("uninstall", APP, check=False)
         phone.install(self.new)
@@ -376,7 +401,8 @@ class Scenarios:
         phone.see("Trust this server?")
         phone.see(self.server.fingerprint)
         phone.tap("Trust and connect")
-        phone.tap("Next", 60)
+        phone.see("SSH server · Connected", 60)
+        phone.tap("Next")
         phone.tap("Skip")
         phone.tap("More")
         phone.tap("Projects")
@@ -386,6 +412,12 @@ class Scenarios:
         phone.type("Remote path", str(self.project))
         phone.tap("Save project")
         phone.see("Get APK", 60)
+        # A new process knows only what was stored.
+        phone.shell("am force-stop " + APP)
+        phone.start()
+        phone.tap("Sample", 60)
+        phone.tap("Pull main")
+        phone.see("exit 0", 60)
 
     def apk(self) -> None:
         """Get APK tests, builds, fetches and hands the app to Android's installer."""
@@ -395,10 +427,16 @@ class Scenarios:
         phone.see("Open APK", 180)
         if "test" not in self.calls() or "assembleDebug" not in self.calls():
             raise Failed(f"The server saw only these calls:\n{self.calls()}")
+        # As if the user had allowed it before. Shortly after an installation Android may still reset this.
+        phone.shell(f"appops set {APP} REQUEST_INSTALL_PACKAGES allow")
+        wait("PocketDev may install apps", lambda: "allow" in phone.shell(f"appops get {APP} REQUEST_INSTALL_PACKAGES"), 10)
         phone.tap("Open APK")
         phone.tap("Install", 60)
         wait("Android installs the app", lambda: phone.installed(SAMPLE), 60)
         phone.see("APK is installed")
+        path = phone.shell(f"pm path {SAMPLE}").strip().removeprefix("package:")
+        if phone.sha256(path) != sha256(self.server.home / "sample.apk"):
+            raise Failed("The installed app is not the file that was built on the server.")
 
     def background(self) -> None:
         """A build continues with the screen off and through a silent connection."""
@@ -432,35 +470,58 @@ class Scenarios:
             phone.tap("Get APK")
             wait("the tests start on the server", lambda: self.calls() != before and alive(), 60)
             phone.tap("Stop · Ctrl-C")
-            wait("the command ends on the server", lambda: not alive())
+            # Its loop starts a process every second, so one look between two of them proves nothing.
+            wait("the command ends on the server", lambda: not any(alive() or time.sleep(0.3) for _ in range(8)))
             phone.see("Stopped")
         finally:
             hold.unlink()
+        time.sleep(5)  # a build that is still to come needs a moment
         if "assembleDebug" in self.calls()[len(before):]:
             raise Failed("The build started although the tests were stopped.")
 
     def files(self) -> None:
-        """A file goes from the phone to the server, using Android's own folder choice."""
-        phone = self.phone
+        """Files go from the phone to the server and back, using Android's own folder choice."""
+        phone, folder = self.phone, self.server.home / "Downloads" / "PocketDevTransfer"
+        folder.mkdir(parents=True)
+        (folder / "news.bin").write_bytes(os.urandom(3_000_000))
         phone.shell("mkdir -p /sdcard/0-files && echo from-the-phone > /sdcard/0-files/hello.txt")
         # The digit puts the folder first, because Android describes only a part of a long list to other programs.
         phone.tap("More")
         phone.tap("Files")
         phone.tap("Choose folder")
-        # Android opens the phone's storage or its last used place.
-        wait("the folder choice opens", lambda: phone.find("Use this folder", enabled=False), 30)
+        # Android opens the phone's storage, its last used place or, in old versions, an empty list.
+        wait("the folder choice opens", lambda: phone.find("Use this folder", enabled=False) or phone.find("Show roots"), 30)
         time.sleep(2)
         if not phone.find("0-files") and phone.find("Show roots"):
+            if not phone.find("Use this folder", enabled=False):  # Android 8 hides the phone's storage at first
+                phone.tap("More options")
+                wait("the menu opens", lambda: phone.find("internal storage", exact=False), 10)
+                if phone.find("Show internal storage"):
+                    phone.tap("Show internal storage")
+                else:
+                    phone.shell("input keyevent KEYCODE_BACK")
             phone.tap("Show roots")
             phone.tap(phone.shell("getprop ro.product.model").strip(), exact=False)
         phone.tap("0-files")
-        phone.tap("Use this folder")
-        phone.tap("Allow")
+        time.sleep(1)
+        if phone.find("Use this folder"):
+            phone.tap("Use this folder")
+            phone.tap("Allow")
+        else:  # Android 8 calls it differently and asks nothing more
+            phone.tap("Select")
         phone.tap("[ ] hello.txt", exact=False)
         phone.tap("Phone → Server")
-        target = self.server.home / "Downloads" / "PocketDevTransfer" / "hello.txt"
+        target = folder / "hello.txt"
         wait("the file arrives on the server", target.exists, 60)
         wait("the file is complete", lambda: target.read_text() == "from-the-phone\n")
+        phone.see("Upload completed")
+        phone.tap("[ ] news.bin", exact=False)
+        phone.tap("Server → Phone")
+        wait("the file arrives complete on the phone", lambda: phone.sha256("/sdcard/0-files/news.bin") == sha256(folder / "news.bin"), 60)
+
+
+def sha256(file: Path) -> str:
+    return hashlib.sha256(file.read_bytes()).hexdigest()
 
 
 def tool(sdk: Path, name: str) -> Path:

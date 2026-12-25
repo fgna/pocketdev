@@ -8,10 +8,12 @@ Install Nightshift on the server first. Then open **More → Nightshift** and tu
 |---|---|
 | **Run** | See the current step and the log, start or stop a run, and set a time for every night. A run belongs to the server and goes on without PocketDev. |
 | **Agents** | Choose who implements and who reviews, or leave it to Nightshift. See what is left of each subscription. |
-| **Models** | Under **More → Nightshift**, choose the models of Claude and Codex. With a second model, an agent may review its own work if no other subscription is free. This needs a current Nightshift on the server. |
-| **Repositories** | Choose from the GitHub projects in PocketDev what Nightshift works on. Nightshift finds the test command of Android, Node and Python projects itself. Removing a repository leaves its issues, branches and folders alone. This needs a current Nightshift on the server. |
+| **Models** | Under **More → Nightshift**, choose the models of Claude and Codex. With a second model, an agent may review its own work if no other subscription is free. |
+| **Repositories** | Choose from the GitHub projects in PocketDev what Nightshift works on. Nightshift finds the test command of Android, Node and Python projects itself. Removing a repository leaves its issues, branches and folders alone. |
 | **Needs you** | Answer a question, give a hint and try again, or merge what is tested and approved. Merging asks for confirmation. |
 | **Queued, Open** | Queue an item, move it up or remove it. |
+
+If the installed Nightshift is too old for models or for removing a repository, PocketDev offers **Update Nightshift** there. It pulls the folder from which Nightshift was installed and runs its `scripts/setup.sh` again. Nothing is changed if that folder has local changes or another branch, or while a run is active.
 
 An answer or hint becomes a comment on GitHub, and queueing changes labels there. PocketDev sends each action once and never repeats it by itself.
 

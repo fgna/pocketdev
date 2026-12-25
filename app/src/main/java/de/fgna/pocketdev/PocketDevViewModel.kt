@@ -216,7 +216,7 @@ data class PocketDevState(
         }
 
     val terminalAvailable: Boolean
-        get() = !command.running && hasStoredSecret && profile?.hostKeySha256?.isNotBlank() == true &&
+        get() = hasStoredSecret && profile?.hostKeySha256?.isNotBlank() == true &&
             currentWorkingDirectory != null
 
     val command: CommandUiState

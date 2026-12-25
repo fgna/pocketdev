@@ -5,11 +5,11 @@ These tests use PocketDev on an Android emulator like a person would: they read 
 | Test | What must hold |
 |---|---|
 | `update` | After an update from the last release, the project, the credentials and the trusted server are still there. |
-| `setup` | A new user gets from the setup wizard to a connected server and a project. |
-| `apk` | **Get APK** tests, builds and downloads, and Android's installer installs the app. |
+| `setup` | A new user gets from the setup wizard to a connected server and a project. Both work after a restart of the app. |
+| `apk` | **Get APK** tests, builds and downloads, and Android's installer installs exactly the file from the server. |
 | `background` | A build goes on with the screen off and while the connection is silent for 20 seconds. The notification ends with the work. |
 | `stop` | **Stop** ends the command on the server and nothing is built afterwards. |
-| `files` | A file from a folder chosen in Android's own dialog arrives complete on the server. |
+| `files` | Files go from a folder chosen in Android's own dialog to the server and back, and arrive complete. |
 
 ## Run them
 
@@ -25,7 +25,9 @@ In PocketDev, choose **Android emulator** in the test list of the project. The m
 
 The script starts its own emulator and SSH server and ends both, also when it is stopped. It uses no other device and none of your keys. The first run also builds the last release for the update test and keeps it in `~/.cache/pocketdev/emulator`.
 
-On GitHub, the workflow **Emulator tests** does the same. It can be started by hand, runs when a release is published, and for pull requests that change these tests.
+Android 15 is used unless `POCKETDEV_TEST_API` names another version, for example `POCKETDEV_TEST_API=26` for Android 8, the oldest supported one. There `update` is left out, because version 1.2.0 could not connect on Android 8.
+
+On GitHub, the workflow **Emulator tests** does the same on both. It can be started by hand, runs when a release is published, and for pull requests that change these tests.
 
 After a failure, `build/emulator-tests` contains the screen, its texts and Android's log. The workflow keeps them for 7 days.
 
