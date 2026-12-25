@@ -8,6 +8,7 @@ Install Nightshift on the server first. Then open **More → Nightshift** and tu
 |---|---|
 | **Run** | See the current step and the log, start or stop a run, and set a time for every night. A run belongs to the server and goes on without PocketDev. |
 | **Agents** | Choose who implements and who reviews, or leave it to Nightshift. See what is left of each subscription. |
+| **Models** | Under **More → Nightshift**, choose the models of Claude and Codex. With a second model, an agent may review its own work if no other subscription is free. This needs a current Nightshift on the server. |
 | **Needs you** | Answer a question, give a hint and try again, or merge what is tested and approved. Merging asks for confirmation. |
 | **Queued, Open** | Queue an item, move it up or remove it. |
 

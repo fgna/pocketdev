@@ -3,15 +3,28 @@
 **Get APK** brings the current state of an Android project to the phone with one tap. It runs four stages and shows the state of each:
 
 1. **Check changes** fetches from the upstream of the current branch and fast-forwards if that is safe. It never switches branches and never overwrites local edits. If the branch has diverged, a merge is unfinished, local edits are in the way or the remote cannot be reached, the workflow stops here and says why. Without Git, an upstream or a checked-out branch, the files are used as they are.
-2. **Tests** runs the project's Test command. Without one, the stage is skipped.
+2. **Tests** run one after another and stop at the first failure. Which ones is your choice, see below.
 3. **Build** runs the project's Build command.
 4. **Retrieve APK** downloads the APK that belongs to this build and verifies its SHA-256. Only then is the APK offered for installation.
 
 Below the stages, **Install** shows whether exactly this APK is already installed on the phone. PocketDev compares the SHA-256 of the installed app, also after you return from Android's installer. If the phone has a different build, it says "Not installed yet, tap Open APK". The path, SHA-256 and size of the APK are under **APK details**.
 
+If Android would refuse the APK, PocketDev says why and what helps, for example when the installed app was signed with another key or has a higher version number.
+
 Tap **Output** next to a stage to see what it printed. **Stop** ends the running stage. The next Get APK continues with what is still valid. The single steps remain available under **Steps**, where **Download existing APK** fetches what is on the server without checking or building.
 
-Some projects build their app with a script or in an embedded project and have no Gradle wrapper of their own. Get APK then skips Tests and Build and fetches the APK that is already on the server. The Build stage says when it was written. To build it as well, enter the script as the project's own Build command.
+Some projects build their app with a script or in an embedded project and have no Gradle wrapper of their own. Get APK then skips the project tests and Build and fetches the APK that is already on the server. The Build stage says when it was written. To build it as well, enter the script as the project's own Build command.
+
+## Choose the tests
+
+The line **Tests before the build** below **Get APK** opens the list of tests this project has:
+
+- **Project tests**: the project's Test command. Only this one is on at first.
+- The checks from `.pocketdev/checks.json`, see [Checks before merge](checks-before-merge.md).
+- **Playwright**, if there is a Playwright configuration and no `.pocketdev/checks.json`.
+- **Android emulator**, if the repository has a script `scripts/emulator-test.sh`.
+
+Switch each on or off. PocketDev remembers the choice for each project. **Run now** runs the chosen tests without building an APK.
 
 ## Several apps in one project
 

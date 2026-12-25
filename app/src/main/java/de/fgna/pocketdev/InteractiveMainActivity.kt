@@ -321,6 +321,8 @@ private fun PocketDevInteractiveApp(
                 nightshift = nightshiftState,
                 onNightshiftEnabled = nightshift::setEnabled,
                 onNightshiftServer = nightshift::setServer,
+                onNightshiftRefresh = { nightshift.refresh() },
+                onNightshiftModels = nightshift::setModels,
                 onSettingsBack = { navigate(if (settingsFromWorkspace) "Workspace" else MORE_PAGE) },
                 onChecks = { id -> checksFromOverview = false; checksProjectId = id },
                 onAcceptance = { id -> acceptanceProjectId = id },

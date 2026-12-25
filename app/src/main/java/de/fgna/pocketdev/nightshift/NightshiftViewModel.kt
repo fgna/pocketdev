@@ -77,6 +77,11 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
     fun choose(implementer: String, reviewer: String) =
         act("/api/roles", JSONObject().put("implementer", implementer).put("reviewer", reviewer), "Saved. It applies from the next item.")
 
+    fun setModels(models: AgentModels) = act(
+        "/api/models", JSONObject().put("agent", models.agent.id).put("model", models.model).put("review_model", models.review),
+        "Saved. It applies from the next run.",
+    )
+
     fun queue(item: BoardItem, queued: Boolean, first: Boolean = false, answer: String = "") = act(
         "/api/queue", item.json().put("queued", queued).put("next", first).put("answer", answer),
         if (queued) "#${item.number} is queued." else "#${item.number} is no longer queued.",

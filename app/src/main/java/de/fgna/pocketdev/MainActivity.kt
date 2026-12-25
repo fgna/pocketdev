@@ -16,6 +16,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import de.fgna.pocketdev.nightshift.AgentModels
 import de.fgna.pocketdev.nightshift.NightshiftState
 import de.fgna.pocketdev.overview.OverviewStatus
 import de.fgna.pocketdev.overview.Suggestion
@@ -111,6 +112,8 @@ fun PocketDevApp(
     nightshift: NightshiftState = NightshiftState(),
     onNightshiftEnabled: (Boolean) -> Unit = {},
     onNightshiftServer: (String) -> Unit = {},
+    onNightshiftRefresh: () -> Unit = {},
+    onNightshiftModels: (AgentModels) -> Unit = {},
     tabsWithNews: List<String> = emptyList(),
     onSettingsBack: () -> Unit = {},
     onChecks: (projectId: String) -> Unit = {},
@@ -211,7 +214,7 @@ fun PocketDevApp(
                         dismiss = onSettingsBack,
                         save = vm::connectRepositories,
                     )
-                    SettingsPage.NIGHTSHIFT -> NightshiftPage(state, nightshift, onNightshiftEnabled, onNightshiftServer, onNavigate, onSettingsBack)
+                    SettingsPage.NIGHTSHIFT -> NightshiftPage(state, nightshift, onNightshiftEnabled, onNightshiftServer, onNightshiftRefresh, onNightshiftModels, onNavigate, onSettingsBack)
                     SettingsPage.TUNNEL -> LocalPortForwardPage(state.profile, state.servers, state.hasStoredSecret, tunnelState, onNavigate, onSettingsBack)
                 }
             } else PocketDevHome(

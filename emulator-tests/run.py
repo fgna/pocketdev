@@ -247,7 +247,7 @@ PlayStore.enabled=false
 
     def scroll(self, direction: int) -> None:
         start, stop = (1500, 900) if direction > 0 else (900, 1500)
-        self.shell(f"input swipe 1060 {start} 1060 {stop} 400")
+        self.shell(f"input swipe 540 {start} 540 {stop} 400")
 
     def tap(self, text: str, seconds: float = 30, exact: bool = True) -> None:
         self.tap_node(self.see(text, seconds, exact))
@@ -263,10 +263,13 @@ PlayStore.enabled=false
         return next((n for n in self.screen() if matches(n)), None)
 
     def type(self, label: str, value: str) -> None:
-        for _ in range(8):
+        for attempt in range(12):
             if node := self.field(label):
                 break
-            self.scroll(1)
+            if attempt < 4:  # the page may still be opening
+                time.sleep(1)
+            else:
+                self.scroll(1)
         else:
             raise Failed(f"No field {label} on the screen. It shows:\n{self.texts()}")
         self.tap_node(node)
@@ -288,9 +291,8 @@ PlayStore.enabled=false
         return f"package:{package}\n" in self.shell("pm list packages") + "\n"
 
     def install(self, apk: Path) -> None:
-        self.adb("install", "-r", apk, timeout=300)
+        self.adb("install", "-r", "-g", apk, timeout=300)  # with the permissions a user would allow
         self.shell(f"appops set {APP} REQUEST_INSTALL_PACKAGES allow", check=False)
-        self.shell(f"pm grant {APP} android.permission.POST_NOTIFICATIONS", check=False)
 
     def evidence(self, name: str) -> None:
         """The screen and Android's log. The keys in there exist only for this run."""

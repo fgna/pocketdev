@@ -37,6 +37,9 @@ data class Agent(val id: String, val windows: List<QuotaWindow>, val usd: Double
     val label = when (id) { "claude" -> "Claude"; "codex" -> "Codex"; "local" -> "Local model"; "openrouter" -> "OpenRouter"; else -> id }
 }
 
+/** Empty means the default of the agent. With [review], it may also review its own work. */
+data class AgentModels(val agent: Agent, val model: String, val review: String)
+
 /** What Nightshift's own board shows. */
 data class NightshiftBoard(
     val items: List<BoardItem>,
@@ -52,6 +55,8 @@ data class NightshiftBoard(
     val mergedToday: Int,
     val stoppedToday: Int,
     val log: String,
+    /** Null if this version of Nightshift cannot change them. */
+    val models: List<AgentModels>? = null,
 ) {
     fun count(column: Column) = items.count { it.column == column }
 
@@ -76,6 +81,12 @@ data class NightshiftBoard(
                 mergedToday = day.optInt("merged"),
                 stoppedToday = day.optInt("stopped"),
                 log = log,
+                models = json.optJSONObject("models")?.let { models ->
+                    models.keys().asSequence().map { id ->
+                        val chosen = models.getJSONObject(id)
+                        AgentModels(Agent(id, emptyList(), 0.0, null), chosen.optString("model"), chosen.optString("review_model"))
+                    }.toList()
+                },
             )
         }
 

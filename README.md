@@ -34,7 +34,8 @@ The project deliberately stays a control surface rather than becoming a miniatur
 - **Nightshift** (optional): follow and control coding agents that work through your issues on the server. See [Nightshift](docs/nightshift.md).
 - APK discovery, per-project artifact selection, SHA-256 verification and Android package installation.
 - Background execution protection and retry support for APK/file transfers.
-- Two-way multi-file transfer between phone and server through the Files page.
+- Two-way multi-file transfer between phone and server under **More → Files**.
+- Choice of tests that run before a build, for example project tests, Playwright or an [Android emulator](docs/emulator-tests.md). See [Get APK](docs/get-apk.md).
 - Reviewable GitHub or Forgejo issue drafts from failed commands.
 
 ## Getting started
