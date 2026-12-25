@@ -4,7 +4,6 @@ Each scenario checks what happened on the server or in Android, not only what th
 """
 import argparse
 import getpass
-import hashlib
 import os
 import re
 import shlex
@@ -492,12 +491,14 @@ esac
     run("git", "-C", project, "push", "-q", "-u", "origin", "main")
 
 
-def old_apk() -> Path:
+def signer(sdk: Path, apk: Path) -> str:
+    return re.search(r"certificate SHA-256 digest: (\w+)", run(tool(sdk, "apksigner"), "verify", "--print-certs", apk))[1]
+
+
+def old_apk(sdk: Path, new: Path) -> Path:
     """The last release, built here so that it has the same debug key as the new build. Kept for the next run."""
-    keys = Path.home() / ".android" / "debug.keystore"
-    key = hashlib.sha256(keys.read_bytes()).hexdigest()[:12]
     cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "pocketdev" / "emulator"
-    apk = cache / f"{OLD_RELEASE}-{key}.apk"
+    apk = cache / f"{OLD_RELEASE}-{signer(sdk, new)[:12]}.apk"
     if not apk.exists():
         print(f"Building {OLD_RELEASE} once for the update test", flush=True)
         cache.mkdir(parents=True, exist_ok=True)
@@ -532,7 +533,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="pocketdev-emulator-") as folder:
         work = Path(folder)
         try:
-            old = None if options.without_update else old_apk()
+            old = None if options.without_update else old_apk(options.sdk, options.apk)
             server = Server(work)
             sample_project(server, sample_apk(options.sdk, work / "sample"))
             print("Starting the emulator", flush=True)
