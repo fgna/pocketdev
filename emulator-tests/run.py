@@ -284,9 +284,12 @@ PlayStore.enabled=false
         self.tap_node(node)
         if old := (node["text"] if node["text"] not in node["labels"] + [label] else ""):
             self.shell("input keyevent KEYCODE_MOVE_END " + " ".join(["KEYCODE_DEL"] * len(old)))
-        self.write(value)
         if "\n" in value:
-            self.check_key(label, value)
+            for start in range(0, len(value), 300):  # in pieces, so that a mistake costs only a little
+                self.write(value[start:start + 300])
+                self.check_key(label, value[:start + 300])
+        else:
+            self.write(value)
         # The keyboard covers buttons that the screen still lists. Back closes only the keyboard while it is open.
         time.sleep(0.5)
         if "mInputShown=true" in self.shell("dumpsys input_method", check=False):
@@ -311,7 +314,6 @@ PlayStore.enabled=false
                 time.sleep(1)
             if not node:
                 raise Failed(f"The field {label} cannot be read after typing. It shows:\n{self.texts()}")
-            # Typing all of it again would only bring new mistakes, so everything up to the first one stays.
             typed = node["text"]
             right = len(os.path.commonprefix([typed, value]))
             print(f"Note: {label} was typed wrong after {right} of {len(value)} characters", flush=True)
