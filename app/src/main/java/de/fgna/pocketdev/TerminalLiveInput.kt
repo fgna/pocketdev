@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 /** PocketDev's own keyboard. The keys above it, such as Ctrl-C and Tab, belong to every way of typing. */
 @Composable
@@ -50,7 +51,7 @@ internal fun TerminalKeyboard(enabled: Boolean, maxHeight: Dp, onHide: () -> Uni
                     if (index == 3 && !symbols) Key("⇧", "Shift", enabled, weight = 1.4f, selected = shifted) { shifted = !shifted }
                     for (char in row) {
                         val glyph = if (shifted) char.uppercase() else char.toString()
-                        Key(glyph, glyph, enabled) { type(glyph) }
+                        Key(glyph, glyph, enabled, characterKey = true) { type(glyph) }
                     }
                     if (index == 3) Key("⌫", "Backspace", enabled, weight = 1.4f) { onSend("\u007f") }
                 }
@@ -83,6 +84,7 @@ private fun RowScope.Key(
     enabled: Boolean,
     weight: Float = 1f,
     selected: Boolean = false,
+    characterKey: Boolean = false,
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -93,6 +95,12 @@ private fun RowScope.Key(
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = if (enabled) colors.onSurface else colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+        val typography = MaterialTheme.typography.labelMedium
+        Text(
+            text = label,
+            color = if (enabled) colors.onSurface else colors.onSurfaceVariant,
+            style = if (characterKey) typography.copy(fontSize = 16.sp) else typography,
+            maxLines = 1,
+        )
     }
 }
