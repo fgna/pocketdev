@@ -67,7 +67,8 @@ class Server:
             Path("/run/sshd").mkdir(exist_ok=True)
         for name in ("host", "client"):  # the old release knows only RSA
             run("ssh-keygen", "-q", "-t", "rsa", "-b", "2048", "-m", "PEM", "-N", "", "-f", folder / name)
-        self.key = (folder / "client").read_text().strip()
+        run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", folder / "client-ed25519")
+        self.key = (folder / "client-ed25519").read_text().strip()
         # The old release cannot use an RSA key in the PEM format on Android, so it gets the same key in OpenSSH's own.
         shutil.copy(folder / "client", folder / "client-openssh")
         run("ssh-keygen", "-q", "-p", "-N", "", "-f", folder / "client-openssh")
@@ -79,7 +80,7 @@ class Server:
 Port {self.port}
 HostKey {folder}/host
 PidFile none
-AuthorizedKeysFile {folder}/client.pub
+AuthorizedKeysFile {folder}/client.pub {folder}/client-ed25519.pub
 PermitRootLogin yes
 PasswordAuthentication no
 StrictModes no

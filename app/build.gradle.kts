@@ -6,6 +6,7 @@ plugins {
 // Android itself for Robolectric. Loaded by Gradle, so it is cached and verified like every other dependency
 // instead of being downloaded from Maven Central during each test run.
 val robolectricAndroid by configurations.creating { isTransitive = false }
+val newerConscrypt by configurations.creating { isTransitive = false }
 val prepareRobolectricAndroid by tasks.registering(Sync::class) {
     from(robolectricAndroid)
     into(layout.buildDirectory.dir("robolectric-android"))
@@ -74,6 +75,7 @@ android {
             it.testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
             it.dependsOn(prepareRobolectricAndroid)
             it.systemProperty("robolectric.offline", "true")
+            it.systemProperty("pocketdev.newer.conscrypt", newerConscrypt.asPath)
             it.systemProperty("robolectric.dependency.dir", layout.buildDirectory.dir("robolectric-android").get().asFile.path)
         }
     }
@@ -112,6 +114,8 @@ dependencies {
     testImplementation("org.robolectric:robolectric:4.16.1")
     // The version that this Robolectric release needs for the sdk = [35] of the tests.
     robolectricAndroid("org.robolectric:android-all-instrumented:15-robolectric-13954326-i7")
+    // Robolectric brings an older one without Ed25519. A test uses this one in a process of its own.
+    newerConscrypt("org.conscrypt:conscrypt-openjdk-uber:2.6.3")
     testImplementation(composeBom)
     testImplementation("androidx.compose.ui:ui-test-junit4")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
