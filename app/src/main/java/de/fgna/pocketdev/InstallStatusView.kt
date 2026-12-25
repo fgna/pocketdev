@@ -1,5 +1,8 @@
 package de.fgna.pocketdev
 
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -7,8 +10,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
@@ -20,6 +25,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import de.fgna.pocketdev.artifact.InstallFailures
+import de.fgna.pocketdev.artifact.InstallProblem
 import de.fgna.pocketdev.overview.InstalledApp
 import de.fgna.pocketdev.overview.InstalledPackage
 import de.fgna.pocketdev.workflow.StageStatus
@@ -36,6 +43,11 @@ internal fun InstallStatusView(localPath: String, sha256: String?) {
     val installed by produceState<InstalledApp?>(null, localPath, sha256, checks) {
         value = withContext(Dispatchers.IO) { InstalledPackage.read(context, InstalledPackage.nameOf(context, File(localPath))) }
     }
+    val packageName by produceState<String?>(null, localPath) { value = withContext(Dispatchers.IO) { InstalledPackage.nameOf(context, File(localPath)) } }
+    val expected by produceState<InstallProblem?>(null, localPath, sha256, checks) {
+        value = withContext(Dispatchers.IO) { InstallProblem.before(context, File(localPath)) }
+    }
+    val failures by InstallFailures.byPackage.collectAsState()
     val (text, current) = when (val app = installed) {
         // The name of the package could not be read, so nothing can be said.
         null, InstalledApp.NoPackage -> return
@@ -53,4 +65,12 @@ internal fun InstallStatusView(localPath: String, sha256: String?) {
         Box(modifier = Modifier.size(18.dp), contentAlignment = Alignment.Center) { StageSymbol(if (current) StageStatus.PASSED else StageStatus.PENDING) }
         Text("Install — $text", style = MaterialTheme.typography.bodyMedium)
     }
+    val problem = (expected ?: failures[packageName]).takeUnless { current } ?: return
+    Text(problem.text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+    // Removing an app deletes its data, so the owner does that on Android's own page.
+    if (problem.removeFirst) OutlinedButton(onClick = {
+        context.startActivity(
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }) { Text("Show the app in Android's settings") }
 }
