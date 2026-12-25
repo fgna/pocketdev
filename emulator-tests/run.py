@@ -1,0 +1,568 @@
+"""Uses PocketDev like a person would: it reads the screen, taps and types. The server side is real too.
+
+Each scenario checks what happened on the server or in Android, not only what the app says.
+"""
+import argparse
+import getpass
+import hashlib
+import os
+import re
+import shlex
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+RESULTS = ROOT / "build" / "emulator-tests"
+APP = "de.fgna.pocketdev"
+SAMPLE = "de.fgna.pocketdev.sample"
+# An update from this release must keep everything. Its screens are described in update().
+OLD_RELEASE = "v1.2.0"
+HOST = "10.0.2.2"  # this machine, seen from the emulator
+
+
+class Failed(Exception):
+    pass
+
+
+def run(*command, timeout=120, check=True, **kwargs) -> str:
+    done = subprocess.run([str(c) for c in command], capture_output=True, text=True, errors="replace", timeout=timeout, **kwargs)
+    if check and done.returncode:
+        raise Failed(f"{Path(str(command[0])).name} failed: {(done.stderr or done.stdout).strip()[-800:]}")
+    return done.stdout
+
+
+def wait(what: str, condition, seconds: float = 30, pause: float = 0.5):
+    end = time.monotonic() + seconds
+    while True:
+        if result := condition():
+            return result
+        if time.monotonic() > end:
+            raise Failed(f"Did not happen within {seconds:.0f} s: {what}")
+        time.sleep(pause)
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class Server:
+    """A throwaway SSH server on the loopback address with its own keys and home directory."""
+
+    def __init__(self, folder: Path):
+        self.folder, self.home, self.port = folder, folder / "home", free_port()
+        self.home.mkdir()
+        program = next((p for p in ("/usr/sbin/sshd", "/usr/bin/sshd") if os.access(p, os.X_OK)), None)
+        if not program:
+            raise Failed("The OpenSSH server is not installed. It is only used as a program and needs no running service.")
+        if os.geteuid() == 0:
+            Path("/run/sshd").mkdir(exist_ok=True)
+        for name in ("host", "client"):  # the old release knows only RSA
+            run("ssh-keygen", "-q", "-t", "rsa", "-b", "2048", "-m", "PEM", "-N", "", "-f", folder / name)
+        self.key = (folder / "client").read_text().strip()
+        self.fingerprint = run("ssh-keygen", "-l", "-E", "sha256", "-f", folder / "host.pub").split()[1]
+        (folder / "config").write_text(f"""ListenAddress 127.0.0.1
+Port {self.port}
+HostKey {folder}/host
+PidFile none
+AuthorizedKeysFile {folder}/client.pub
+PermitRootLogin yes
+PasswordAuthentication no
+StrictModes no
+MaxStartups 50
+SetEnv HOME={self.home}
+Subsystem sftp internal-sftp
+""")
+        self.log = open(folder / "log", "w")
+        self.process = subprocess.Popen([program, "-D", "-e", "-f", folder / "config"], stdout=self.log, stderr=self.log)
+        wait("the SSH server starts", self.reachable, 10)
+
+    def reachable(self) -> bool:
+        with socket.socket() as s:
+            return s.connect_ex(("127.0.0.1", self.port)) == 0
+
+    def children(self) -> list[int]:
+        """The server and its connections, without the commands that run in them."""
+        table = [line.split(None, 2) for line in run("ps", "-eo", "pid=,ppid=,comm=").splitlines()]
+        found = {self.process.pid}
+        for _ in table:
+            more = {int(pid) for pid, parent, name in table if int(parent) in found and name.startswith("sshd")}
+            if more <= found:
+                break
+            found |= more
+        return sorted(found)
+
+    def silence(self, seconds: float) -> None:
+        """Like a dead network: the connection stays open, but nothing answers."""
+        stopped = self.children()
+        try:
+            for pid in stopped:
+                os.kill(pid, signal.SIGSTOP)
+            time.sleep(seconds)
+        finally:
+            for pid in stopped:
+                try:
+                    os.kill(pid, signal.SIGCONT)
+                except ProcessLookupError:
+                    pass
+
+    def close(self) -> None:
+        for pid in self.children():
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+        self.process.wait(10)
+        self.log.close()
+        # The app keeps an agent for Git keys alive on purpose. End the one below this home.
+        for line in run("ps", "-eo", "pid=,args=").splitlines():
+            pid, _, command = line.strip().partition(" ")
+            if command.startswith("ssh-agent") and str(self.home) in command:
+                os.kill(int(pid), signal.SIGTERM)
+
+
+class Phone:
+    def __init__(self, sdk: Path, image: str, folder: Path):
+        self.sdk, self.adb_path = sdk, sdk / "platform-tools" / "adb"
+        self.env = {**os.environ, "ANDROID_AVD_HOME": str(folder), "ANDROID_HOME": str(sdk), "ANDROID_SDK_ROOT": str(sdk)}
+        avd = folder / "pocketdev.avd"
+        avd.mkdir(parents=True)
+        # Written by hand, so avdmanager is not needed.
+        (folder / "pocketdev.ini").write_text(f"avd.ini.encoding=UTF-8\npath={avd}\ntarget={image.split(';')[1]}\n")
+        (avd / "config.ini").write_text(f"""avd.ini.encoding=UTF-8
+AvdId=pocketdev
+abi.type=x86_64
+hw.cpu.arch=x86_64
+hw.cpu.ncore=2
+hw.ramSize=3072
+hw.lcd.width=1080
+hw.lcd.height=2280
+hw.lcd.density=420
+hw.keyboard=yes
+hw.gpu.enabled=yes
+hw.gpu.mode=swiftshader_indirect
+disk.dataPartition.size=4G
+image.sysdir.1={image.replace(';', '/')}/
+tag.id={image.split(';')[2]}
+PlayStore.enabled=false
+""")
+        taken = run(self.adb_path, "devices")
+        self.port = next(p for p in range(5580, 5680, 2) if f"emulator-{p}" not in taken and not self.used(p) and not self.used(p + 1))
+        self.serial = f"emulator-{self.port}"
+        self.log = open(RESULTS / "emulator.log", "w")
+        self.process = subprocess.Popen(
+            [sdk / "emulator" / "emulator", "-avd", "pocketdev", "-port", str(self.port), "-no-window", "-no-audio", "-no-boot-anim",
+             "-gpu", "swiftshader_indirect", "-no-snapshot", "-no-metrics", "-camera-back", "none"],
+            env=self.env, stdout=self.log, stderr=self.log, start_new_session=True)
+
+    @staticmethod
+    def used(port: int) -> bool:
+        with socket.socket() as s:
+            return s.connect_ex(("127.0.0.1", port)) == 0
+
+    def boot(self) -> None:
+        def booted():
+            if self.process.poll() is not None:
+                raise Failed(f"The emulator ended by itself, see {RESULTS / 'emulator.log'}")
+            return self.shell("getprop sys.boot_completed", check=False).strip() == "1"
+        wait("the emulator starts", booted, 300, 2)
+        wait("Android is ready", lambda: "package:" in self.shell("pm path android", check=False), 60, 1)
+        for scale in ("window_animation_scale", "transition_animation_scale", "animator_duration_scale"):
+            self.shell(f"settings put global {scale} 0")
+        self.shell("settings put secure show_ime_with_hard_keyboard 0")
+        self.shell("svc power stayon true; wm dismiss-keyguard")
+
+    def adb(self, *args, **kwargs) -> str:
+        return run(self.adb_path, "-s", self.serial, *args, **kwargs)
+
+    def shell(self, command: str, **kwargs) -> str:
+        return self.adb("shell", command, **kwargs)
+
+    def close(self) -> None:
+        self.adb("emu", "kill", check=False)
+        try:
+            self.process.wait(30)
+        except subprocess.TimeoutExpired:
+            os.killpg(self.process.pid, signal.SIGKILL)
+        self.log.close()
+
+    # What is on the screen
+
+    def screen(self) -> list[dict]:
+        """Everything visible with its text, from top to bottom."""
+        self.shell("rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml", check=False)
+        xml = self.shell("cat /sdcard/ui.xml", check=False)
+        if not xml.startswith("<?xml"):
+            return []
+        found = []
+
+        def walk(node, field):
+            box = [int(n) for n in re.findall(r"-?\d+", node.get("bounds", ""))]
+            entry = {"text": node.get("text") or node.get("content-desc") or "", "class": node.get("class", ""), "box": box,
+                     "enabled": node.get("enabled") == "true", "hint": node.get("hint") or "", "labels": []}
+            if entry["class"].endswith("EditText"):
+                field = entry
+            elif field:
+                field["labels"].append(entry["text"])
+            if len(box) == 4 and box[2] > box[0] and box[3] > box[1]:
+                found.append(entry)
+            for child in node:
+                walk(child, field)
+
+        for child in ET.fromstring(xml):
+            walk(child, None)
+        return found
+
+    def texts(self) -> str:
+        return "\n".join(n["text"] for n in self.screen() if n["text"])
+
+    def find(self, text: str, exact: bool = True):
+        wanted = text.lower()
+        for node in self.screen():
+            if node["enabled"] and (node["text"].lower() == wanted if exact else wanted in node["text"].lower()):
+                return node
+        return None
+
+    def see(self, text: str, seconds: float = 30, exact: bool = False):
+        """Waits for a text and scrolls down and up again to look for it."""
+        end, direction, still, before = time.monotonic() + seconds, 1, 0, ""
+        while True:
+            if node := self.find(text, exact):
+                return node
+            if time.monotonic() > end:
+                raise Failed(f"Not on the screen within {seconds:.0f} s: {text}\nIt shows:\n{self.texts()}")
+            now = self.texts()
+            still = still + 1 if now == before else 0
+            before = now
+            if still:
+                direction, still = -direction, 0
+            self.scroll(direction)
+
+    def scroll(self, direction: int) -> None:
+        start, stop = (1500, 900) if direction > 0 else (900, 1500)
+        self.shell(f"input swipe 1060 {start} 1060 {stop} 400")
+
+    def tap(self, text: str, seconds: float = 30, exact: bool = True) -> None:
+        self.tap_node(self.see(text, seconds, exact))
+
+    def tap_node(self, node: dict) -> None:
+        left, top, right, bottom = node["box"]
+        self.shell(f"input tap {(left + right) // 2} {(top + bottom) // 2}")
+
+    def field(self, label: str):
+        def matches(node):
+            names = [node["hint"], *node["labels"], node["text"]]
+            return node["class"].endswith("EditText") and any(n == label or n.startswith(label + " (") for n in names)
+        return next((n for n in self.screen() if matches(n)), None)
+
+    def type(self, label: str, value: str) -> None:
+        for _ in range(8):
+            if node := self.field(label):
+                break
+            self.scroll(1)
+        else:
+            raise Failed(f"No field {label} on the screen. It shows:\n{self.texts()}")
+        self.tap_node(node)
+        if old := (node["text"] if node["text"] not in node["labels"] + [label] else ""):
+            self.shell("input keyevent KEYCODE_MOVE_END " + " ".join(["KEYCODE_DEL"] * len(old)))
+        for number, line in enumerate(value.splitlines()):
+            if number:
+                self.shell("input keyevent KEYCODE_ENTER")
+            self.shell(f"input text {shlex.quote(line.replace(' ', '%s'))}")
+
+    def running_note(self) -> bool:
+        """Whether the app shows its notification for running work."""
+        return bool(re.search(rf"ServiceRecord.*{re.escape(APP)}/.CommandKeepAliveService", self.shell("dumpsys activity services " + APP)))
+
+    def start(self) -> None:
+        self.shell(f"monkey -p {APP} -c android.intent.category.LAUNCHER 1")
+
+    def installed(self, package: str) -> bool:
+        return f"package:{package}\n" in self.shell("pm list packages") + "\n"
+
+    def install(self, apk: Path) -> None:
+        self.adb("install", "-r", apk, timeout=300)
+        self.shell(f"appops set {APP} REQUEST_INSTALL_PACKAGES allow", check=False)
+        self.shell(f"pm grant {APP} android.permission.POST_NOTIFICATIONS", check=False)
+
+    def evidence(self, name: str) -> None:
+        """The screen and Android's log. The keys in there exist only for this run."""
+        with open(RESULTS / f"{name}.png", "wb") as target:
+            subprocess.run([self.adb_path, "-s", self.serial, "exec-out", "screencap", "-p"], stdout=target, timeout=60)
+        (RESULTS / f"{name}.txt").write_text(self.texts())
+        (RESULTS / f"{name}.log").write_text(self.adb("logcat", "-d", "-t", "3000", check=False))
+
+
+class Scenarios:
+    def __init__(self, phone: Phone, server: Server, new: Path, old: Path | None):
+        self.phone, self.server, self.new, self.old = phone, server, new, old
+        self.project = server.home / "sample"
+
+    def sign_in(self, key_label: str) -> None:
+        phone = self.phone
+        phone.type("Host", HOST)
+        phone.type("Port", str(self.server.port))
+        phone.type("Username", getpass.getuser())
+        phone.tap("Private key")
+        phone.type(key_label, self.server.key)
+
+    def calls(self) -> str:
+        path = self.server.home / "calls"
+        return path.read_text() if path.exists() else ""
+
+    def update(self) -> None:
+        """Settings and the trusted server survive an update from the last release."""
+        phone = self.phone
+        phone.adb("uninstall", APP, check=False)
+        phone.install(self.old)
+        phone.start()
+        phone.tap("Server")
+        self.sign_in("Private key")
+        phone.tap("Save")
+        phone.tap("Add first project")
+        phone.tap("New")
+        phone.type("Name", "Kept project")
+        phone.type("Remote path", str(self.project))
+        phone.tap("Save project")
+        phone.tap("Git status")
+        if phone.find("Run Git status?"):
+            phone.tap("Run")
+        phone.see(self.server.fingerprint)
+        phone.tap("Trust and connect")
+        phone.see("exit 0", 60)
+
+        phone.install(self.new)
+        phone.start()
+        phone.tap("Kept project", 60)
+        phone.tap("Pull main")
+        phone.see("exit 0", 60)
+        if phone.find("Trust this server?"):
+            raise Failed("The update forgot the trusted server.")
+
+    def setup(self) -> None:
+        """A new user reaches a working connection and a project."""
+        phone = self.phone
+        phone.adb("uninstall", APP, check=False)
+        phone.install(self.new)
+        phone.start()
+        phone.see("Set up PocketDev", 60)
+        self.sign_in("Private key")
+        phone.tap("Save and test")
+        phone.see("Trust this server?")
+        phone.see(self.server.fingerprint)
+        phone.tap("Trust and connect")
+        phone.tap("Next", 60)
+        phone.tap("Skip")
+        phone.tap("More")
+        phone.tap("Projects")
+        phone.tap("Add project")
+        phone.type("Name", "Sample")
+        phone.type("Remote path", str(self.project))
+        phone.tap("Save project")
+        phone.see("Get APK", 60)
+
+    def apk(self) -> None:
+        """Get APK tests, builds, fetches and hands the app to Android's installer."""
+        phone = self.phone
+        phone.tap("Workspace")
+        phone.tap("Get APK", 60)
+        phone.see("Open APK", 180)
+        if "test" not in self.calls() or "assembleDebug" not in self.calls():
+            raise Failed(f"The server saw only these calls:\n{self.calls()}")
+        phone.tap("Open APK")
+        phone.tap("Install", 60)
+        wait("Android installs the app", lambda: phone.installed(SAMPLE), 60)
+        phone.tap("Done", 60)
+        phone.see("This APK is installed")
+
+    def background(self) -> None:
+        """A build continues with the screen off and through a silent connection."""
+        phone, hold = self.phone, self.server.home / "hold"
+        (self.project / "change").write_text(str(time.time()))
+        hold.touch()
+        before = self.calls()
+        try:
+            phone.tap("Get APK")
+            wait("the tests start on the server", lambda: self.calls() != before, 60)
+            wait("the notification appears", phone.running_note)
+            phone.shell("input keyevent KEYCODE_SLEEP")
+            self.server.silence(20)
+        finally:
+            hold.unlink()
+        wait("the build runs while the screen is off", lambda: "assembleDebug" in self.calls()[len(before):], 120)
+        phone.shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
+        phone.see("Open APK", 120)
+        wait("the notification disappears", lambda: not phone.running_note(), 60)
+
+    def stop(self) -> None:
+        """Stop ends the command on the server, not only its display."""
+        phone, hold = self.phone, self.server.home / "hold"
+        (self.project / "change").write_text(str(time.time()))
+        hold.touch()
+        before = self.calls()
+
+        def alive() -> bool:
+            return "emulator-test-gradle" in run("ps", "-eo", "args=")
+        try:
+            phone.tap("Get APK")
+            wait("the tests start on the server", lambda: self.calls() != before and alive(), 60)
+            phone.tap("Stop · Ctrl-C")
+            wait("the command ends on the server", lambda: not alive())
+            phone.see("Stopped")
+        finally:
+            hold.unlink()
+        if "assembleDebug" in self.calls()[len(before):]:
+            raise Failed("The build started although the tests were stopped.")
+
+    def files(self) -> None:
+        """A file goes from the phone to the server, using Android's own folder choice."""
+        phone = self.phone
+        phone.shell("mkdir -p /sdcard/PocketDevTransfer && echo from-the-phone > /sdcard/PocketDevTransfer/hello.txt")
+        phone.tap("More")
+        phone.tap("Files")
+        phone.tap("Choose folder")
+        time.sleep(3)
+        if not phone.find("PocketDevTransfer"):
+            phone.tap("Show roots")
+            phone.tap(phone.shell("getprop ro.product.model").strip(), exact=False)
+        phone.tap("PocketDevTransfer")
+        phone.tap("Use this folder")
+        phone.tap("Allow")
+        phone.tap("[ ] hello.txt", exact=False)
+        phone.tap("Phone → Server")
+        target = self.server.home / "Downloads" / "PocketDevTransfer" / "hello.txt"
+        wait("the file arrives on the server", target.exists, 60)
+        wait("the file is complete", lambda: target.read_text() == "from-the-phone\n")
+
+
+def tool(sdk: Path, name: str) -> Path:
+    found = sorted((sdk / "build-tools").glob(f"*/{name}"))
+    if not found:
+        raise Failed(f"{name} is missing in the Android SDK. Install build-tools.")
+    return found[-1]
+
+
+def sample_apk(sdk: Path, folder: Path) -> Path:
+    """An app without code, enough for Android's installer."""
+    folder.mkdir()
+    (folder / "AndroidManifest.xml").write_text(f"""<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{SAMPLE}"
+  android:versionCode="1" android:versionName="1"><uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
+  <application android:label="Sample" android:hasCode="false"/></manifest>""")
+    platform = sorted((sdk / "platforms").glob("*/android.jar"))[-1]
+    apk = folder / "sample.apk"
+    run(tool(sdk, "aapt2"), "link", "-o", apk, "-I", platform, "--manifest", folder / "AndroidManifest.xml")
+    run("keytool", "-genkeypair", "-keystore", folder / "keys", "-storepass", "android", "-alias", "sample", "-keyalg", "RSA",
+        "-validity", "10000", "-dname", "CN=Sample")
+    run(tool(sdk, "apksigner"), "sign", "--ks", folder / "keys", "--ks-pass", "pass:android", apk)
+    return apk
+
+
+def sample_project(server: Server, apk: Path) -> None:
+    """A Git project whose Gradle takes a second. `hold` in the home directory keeps it running."""
+    shutil.copy(apk, server.home / "sample.apk")
+    project, origin = server.home / "sample", server.home / "origin.git"
+    (project / "app").mkdir(parents=True)
+    (project / "settings.gradle").write_text("include ':app'\n")
+    (project / "app" / "build.gradle").write_text("plugins { id 'com.android.application' }\n")
+    (project / ".gitignore").write_text("build/\n")
+    gradle = project / "gradlew"
+    gradle.write_text("""#!/bin/sh
+echo "gradle $*"
+echo "$*" >> "$HOME/calls"
+while [ -e "$HOME/hold" ]; do sh -c 'sleep 1' emulator-test-gradle; done
+case "$*" in *assembleDebug*)
+  mkdir -p app/build/outputs/apk/debug && cp "$HOME/sample.apk" app/build/outputs/apk/debug/app-debug.apk ;;
+esac
+""")
+    gradle.chmod(0o755)
+    git = ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false"]
+    run("git", "init", "-q", "--bare", "-b", "main", origin)
+    run("git", "init", "-q", "-b", "main", project)
+    run(*git, "-C", project, "add", "-A")
+    run(*git, "-C", project, "commit", "-q", "-m", "Sample")
+    run("git", "-C", project, "remote", "add", "origin", origin)
+    run("git", "-C", project, "push", "-q", "-u", "origin", "main")
+
+
+def old_apk() -> Path:
+    """The last release, built here so that it has the same debug key as the new build. Kept for the next run."""
+    keys = Path.home() / ".android" / "debug.keystore"
+    key = hashlib.sha256(keys.read_bytes()).hexdigest()[:12]
+    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "pocketdev" / "emulator"
+    apk = cache / f"{OLD_RELEASE}-{key}.apk"
+    if not apk.exists():
+        print(f"Building {OLD_RELEASE} once for the update test", flush=True)
+        cache.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="pocketdev-old-") as folder:
+            if not run("git", "-C", ROOT, "tag", "-l", OLD_RELEASE).strip():
+                raise Failed(f"The tag {OLD_RELEASE} is missing. Fetch it with: git fetch --tags")
+            archive = Path(folder) / "source.tar"
+            run("git", "-C", ROOT, "archive", "-o", archive, OLD_RELEASE)
+            run("tar", "-xf", archive, "-C", folder)
+            run("bash", "./gradlew", "assembleDebug", "--quiet", cwd=folder, timeout=1800)
+            part = apk.with_suffix(".part")
+            shutil.copy(Path(folder) / "app/build/outputs/apk/debug/app-debug.apk", part)
+            part.replace(apk)
+    return apk
+
+
+def main() -> int:
+    names = ["update", "setup", "apk", "background", "stop", "files"]
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--sdk", type=Path, required=True)
+    parser.add_argument("--image", required=True)
+    parser.add_argument("--apk", type=Path, required=True)
+    parser.add_argument("--without-update", action="store_true", help="skip the update from the last release")
+    options = parser.parse_args()
+    if options.without_update:
+        names.remove("update")
+    shutil.rmtree(RESULTS, ignore_errors=True)
+    RESULTS.mkdir(parents=True)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # Stop in PocketDev also cleans up
+    signal.signal(signal.SIGHUP, lambda *_: sys.exit(129))
+    failed, server, phone = [], None, None
+    with tempfile.TemporaryDirectory(prefix="pocketdev-emulator-") as folder:
+        work = Path(folder)
+        try:
+            old = None if options.without_update else old_apk()
+            server = Server(work)
+            sample_project(server, sample_apk(options.sdk, work / "sample"))
+            print("Starting the emulator", flush=True)
+            phone = Phone(options.sdk, options.image, work / "avd")
+            phone.boot()
+            scenarios = Scenarios(phone, server, options.apk, old)
+            for name in names:
+                scenario, start = getattr(scenarios, name), time.monotonic()
+                try:
+                    scenario()
+                    print(f"PASSED {name} ({time.monotonic() - start:.0f} s): {scenario.__doc__}", flush=True)
+                except (Failed, subprocess.TimeoutExpired) as error:
+                    failed.append(name)
+                    print(f"FAILED {name}: {scenario.__doc__}\n{error}", flush=True)
+                    phone.evidence(name)
+                    if name == "setup":
+                        print("The other scenarios need the setup and did not run.")
+                        break
+        except Failed as error:
+            failed.append("start")
+            print(f"FAILED: {error}")
+        finally:
+            if phone:
+                phone.close()
+            if server:
+                server.close()
+    if failed:
+        print(f"Screens and logs: {RESULTS}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
