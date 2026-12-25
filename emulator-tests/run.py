@@ -56,7 +56,7 @@ def free_port() -> int:
 class Server:
     """A throwaway SSH server on the loopback address with its own keys and home directory."""
 
-    def __init__(self, folder: Path):
+    def __init__(self, folder: Path, sdk: Path):
         self.folder, self.home, self.port = folder, folder / "home", free_port()
         self.home.mkdir()
         program = next((p for p in ("/usr/sbin/sshd", "/usr/bin/sshd") if os.access(p, os.X_OK)), None)
@@ -77,7 +77,7 @@ PermitRootLogin yes
 PasswordAuthentication no
 StrictModes no
 MaxStartups 50
-SetEnv HOME={self.home}
+SetEnv HOME={self.home} ANDROID_HOME={sdk}
 Subsystem sftp internal-sftp
 """)
         self.log = open(folder / "log", "w")
@@ -224,10 +224,10 @@ PlayStore.enabled=false
         text = "\n".join(n["text"] for n in self.screen() if n["text"])
         return re.sub(r"-----BEGIN [^-]*-----.*?(-----END [^-]*-----|$)", "(private key)", text, flags=re.S)
 
-    def find(self, text: str, exact: bool = True):
+    def find(self, text: str, exact: bool = True, enabled: bool = True):
         wanted = text.lower()
         for node in self.screen():
-            if node["enabled"] and (node["text"].lower() == wanted if exact else wanted in node["text"].lower()):
+            if (node["enabled"] or not enabled) and (node["text"].lower() == wanted if exact else wanted in node["text"].lower()):
                 return node
         return None
 
@@ -336,6 +336,7 @@ class Scenarios:
         phone.tap("Save")
         phone.tap("Add first project")
         phone.tap("New")
+        phone.tap("Advanced")
         phone.type("Name", "Kept project")
         phone.type("Remote path", str(self.project))
         phone.tap("Save project")
@@ -389,7 +390,7 @@ class Scenarios:
         phone.tap("Install", 60)
         wait("Android installs the app", lambda: phone.installed(SAMPLE), 60)
         phone.tap("Done", 60)
-        phone.see("This APK is installed")
+        phone.see("APK is installed")
 
     def background(self) -> None:
         """A build continues with the screen off and through a silent connection."""
@@ -407,8 +408,8 @@ class Scenarios:
             hold.unlink()
         wait("the build runs while the screen is off", lambda: "assembleDebug" in self.calls()[len(before):], 120)
         phone.shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
-        phone.see("Open APK", 120)
-        wait("the notification disappears", lambda: not phone.running_note(), 60)
+        wait("the notification disappears", lambda: not phone.running_note(), 120)
+        phone.see("APK is installed", 60)  # the build has not changed the app
 
     def stop(self) -> None:
         """Stop ends the command on the server, not only its display."""
@@ -437,8 +438,10 @@ class Scenarios:
         phone.tap("More")
         phone.tap("Files")
         phone.tap("Choose folder")
-        time.sleep(3)
-        if not phone.find("PocketDevTransfer"):
+        # Android opens the phone's storage or its last used place.
+        wait("the folder choice opens", lambda: phone.find("Use this folder", enabled=False), 30)
+        time.sleep(2)
+        if not phone.find("PocketDevTransfer") and phone.find("Show roots"):
             phone.tap("Show roots")
             phone.tap(phone.shell("getprop ro.product.model").strip(), exact=False)
         phone.tap("PocketDevTransfer")
@@ -552,7 +555,7 @@ def main() -> int:
         work = Path(folder)
         try:
             old = None if options.without_update else old_apk(options.sdk, options.apk)
-            server = Server(work)
+            server = Server(work, options.sdk.resolve())
             sample_project(server, sample_apk(options.sdk, work / "sample"))
             print("Starting the emulator", flush=True)
             phone = Phone(options.sdk, options.image, work / "avd")
