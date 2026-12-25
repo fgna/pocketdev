@@ -87,7 +87,7 @@ internal fun SettingsMenu(state: PocketDevState, tunnel: LocalPortForwardState, 
         ) { onNavigate(SettingsPage.TUNNEL.title) }
         Entry("Nightshift", if (nightshift.enabled) "On" else "Off") { onNavigate(SettingsPage.NIGHTSHIFT.title) }
         Entry("Setup wizard", "Server and Forgejo step by step", onClick = onSetup)
-        Entry(SettingsPage.ABOUT.title, "Version and build ID") { onNavigate(SettingsPage.ABOUT.title) }
+        Entry(SettingsPage.ABOUT.title, "Version and what it was built from") { onNavigate(SettingsPage.ABOUT.title) }
     }
 }
 
@@ -172,6 +172,9 @@ internal fun AboutPage(onNavigate: (String) -> Unit, onBack: () -> Unit) {
     PocketDevPage(SettingsPage.ABOUT.title, onBack, onNavigate) {
         Text("Version ${installed.versionName}", style = MaterialTheme.typography.titleMedium)
         Text("Build ID $buildId", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (BuildConfig.COMMIT.isNotEmpty()) {
+            Text("Built from ${BuildConfig.COMMIT}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 

@@ -11,6 +11,20 @@ val prepareRobolectricAndroid by tasks.registering(Sync::class) {
     into(layout.buildDirectory.dir("robolectric-android"))
 }
 
+/** The commit and its date, for example "c0e9798 · 2026-12-25". Empty without Git. */
+fun sourceCommit(): String {
+    if (!rootDir.resolve(".git").exists()) return ""
+    fun git(vararg arguments: String) = runCatching {
+        providers.exec {
+            workingDir = rootDir
+            commandLine("git", *arguments)
+        }.standardOutput.asText.get().trim()
+    }.getOrNull()
+    val commit = git("show", "-s", "--abbrev=7", "--date=short", "--format=%h %cd", "HEAD")?.replace(" ", " · ") ?: return ""
+    val changes = git("--no-optional-locks", "status", "--porcelain", "--untracked-files=no")
+    return if (changes.isNullOrEmpty()) commit else "$commit · with local changes"
+}
+
 android {
     namespace = "de.fgna.pocketdev"
     compileSdk = 37
@@ -32,14 +46,20 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Its version stays the same for many builds.
+            buildConfigField("String", "COMMIT", "\"${sourceCommit()}\"")
+        }
         release {
             // The embedded commit would depend on how the source was checked out.
             vcsInfo.include = false
+            buildConfigField("String", "COMMIT", "\"\"")
         }
     }
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {

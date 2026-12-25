@@ -42,6 +42,7 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
     private val prefs = application.getSharedPreferences("pocketdev-nightshift", Context.MODE_PRIVATE)
     /** Answers for a server that is no longer chosen are dropped. */
     private var generation = 0
+    private var actions = 0
 
     private val _state = MutableStateFlow(NightshiftState(prefs.getBoolean(KEY_ENABLED, false), prefs.getString(KEY_SERVER, null)))
     val state = _state.asStateFlow()
@@ -65,12 +66,18 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private suspend fun load(asked: Int, fresh: Boolean) {
+        val before = actions
+        val shown = _state.value.board
         val result = attempt {
             val output = run(NightshiftScripts.load(fresh))
             NightshiftBoard.parse(NightshiftScripts.parse(output), NightshiftScripts.log(output))
         }
         if (asked == generation) _state.update {
-            it.copy(loading = false, board = result.getOrNull() ?: it.board, error = result.exceptionOrNull()?.message)
+            // An action may have started and even ended meanwhile. What it reported is newer than this answer.
+            it.copy(
+                loading = false, board = if (it.board === shown) result.getOrNull() ?: shown else it.board,
+                error = if (actions == before) result.exceptionOrNull()?.message else it.error,
+            )
         }
     }
 
@@ -134,6 +141,7 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
     private fun act(done: String, waitMs: Long = 0, work: suspend () -> Unit) {
         if (_state.value.acting) return
         val asked = generation
+        actions++
         _state.update { it.copy(acting = true, message = null, error = null) }
         viewModelScope.launch {
             val result = attempt(work)

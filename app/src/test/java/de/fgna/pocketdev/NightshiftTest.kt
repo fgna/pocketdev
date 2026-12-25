@@ -71,11 +71,15 @@ class NightshiftTest {
         var old: () -> Boolean = { false }
         private val models = JSONObject().put("claude", JSONObject().put("model", "").put("review_model", ""))
         private var roles = JSONObject().put("implementer", "auto").put("reviewer", "auto")
+        /** Holds back answers about the board, but not to actions. */
+        @Volatile var slow: java.util.concurrent.CountDownLatch? = null
+        private val threads = java.util.concurrent.Executors.newCachedThreadPool()
         private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            executor = threads
             createContext("/") { exchange ->
                 val body = exchange.requestBody.readBytes().decodeToString()
                 val (status, answer) = if (exchange.requestHeaders.getFirst("X-Nightshift-Key") != key) 403 to JSONObject().put("error", "Wrong or missing key.")
-                    else if (exchange.requestMethod == "GET") 200 to state()
+                    else if (exchange.requestMethod == "GET") 200 to state().also { slow?.await() }
                     else post(exchange.requestURI.path, JSONObject(body))
                 val bytes = answer.toString().toByteArray()
                 exchange.sendResponseHeaders(status, bytes.size.toLong())
@@ -106,7 +110,11 @@ class NightshiftTest {
             return 200 to JSONObject()
         }
 
-        override fun close() = server.stop(0)
+        override fun close() {
+            slow?.countDown()
+            server.stop(0)
+            threads.shutdown()
+        }
     }
 
     private fun install(sshd: LocalSshd, script: String) = File(sshd.home, ".local/bin/nightshift").apply {
@@ -199,6 +207,32 @@ class NightshiftTest {
                 waitFor("The Nightshift board does not answer.")
                 waitFor("The values below are older.")
             }
+        }
+    }
+
+    @Test fun aSlowRefreshDoesNotHideWhyAnActionFailed(): Unit = LocalSshd().use { sshd ->
+        FakeBoard().use { board ->
+            install(sshd, "echo '${board.url}'")
+            SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+            val nightshift = de.fgna.pocketdev.nightshift.NightshiftViewModel(app)
+            fun await(condition: (de.fgna.pocketdev.nightshift.NightshiftState) -> Boolean) {
+                val end = System.nanoTime() + 90_000_000_000
+                while (!condition(nightshift.state.value)) {
+                    assertTrue("timed out: ${nightshift.state.value}", System.nanoTime() < end)
+                    Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(20, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    Thread.sleep(5)
+                }
+            }
+            nightshift.refresh()
+            await { it.board != null && !it.loading }
+            val answers = java.util.concurrent.CountDownLatch(1)
+            board.slow = answers
+            nightshift.refresh()
+            nightshift.choose("claude", "claude")
+            await { it.error != null && !it.acting }
+            answers.countDown()
+            await { !it.loading }
+            assertEquals("To review its own work, claude needs a review_model.", nightshift.state.value.error)
         }
     }
 
