@@ -50,6 +50,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import de.fgna.pocketdev.ssh.SshjCommandExecutor
 import de.fgna.pocketdev.ssh.PtyActivityRegistry
@@ -67,6 +69,7 @@ import de.fgna.pocketdev.diagnostics.DiagnosticIssueDraft
 import de.fgna.pocketdev.transfer.FileTransferScreen
 import de.fgna.pocketdev.transfer.TransferActivityRegistry
 import de.fgna.pocketdev.ui.PocketDevTheme
+import de.fgna.pocketdev.workflow.StageStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -171,6 +174,22 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel, overview: OverviewVi
         }
     }
 
+    // A finished command, download or Get APK may have changed the status of its project.
+    val busyProjects = state.tabSelection.tabs.filter { tab ->
+        state.sessions[tab.id]?.let { session ->
+            session.command.running || session.artifact.downloading || session.workflow?.stages.orEmpty().any { it.status == StageStatus.RUNNING }
+        } == true
+    }.map { it.projectId }.toSet()
+    var knownBusy by remember { mutableStateOf(emptySet<String>()) }
+    LaunchedEffect(busyProjects) {
+        (knownBusy - busyProjects).forEach(overview::refresh)
+        knownBusy = busyProjects
+    }
+    // Changing the project also looks for new commits if the last check is some minutes old.
+    LaunchedEffect(state.project?.id) { overview.refreshIfOlder() }
+    // Android's installer was perhaps open in between.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { state.project?.id?.let(overview::rereadInstalled) }
+
     suspend fun cancelActiveCommand(): Boolean = vm.stopCommand(activeTabId)
 
     BackHandler(enabled = (showFiles || showOverview) && !showTerminal) { navigate("Workspace") }
@@ -270,7 +289,8 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel, overview: OverviewVi
                 if (!checked.refreshing && !checked.projects.map { it.projectId }.containsAll(ids)) overview.refresh()
             }
             PocketDevApp(
-                projectsWithoutApp = checked.projects.filter { !it.android }.map { it.projectId }.toSet(),
+                overview = checked.projects,
+                onRefreshStatus = overview::refresh,
                 vm = vm,
                 onFiles = { navigate("Files") },
                 onTerminal = { navigate("Interactive SSH terminal") },

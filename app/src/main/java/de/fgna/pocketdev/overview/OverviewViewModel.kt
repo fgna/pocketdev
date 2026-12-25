@@ -59,6 +59,9 @@ class OverviewViewModel(application: Application) : AndroidViewModel(application
     private val executor = SshjCommandExecutor()
     private val prefs = application.getSharedPreferences("pocketdev-overview", Context.MODE_PRIVATE)
     private val saving = Mutex()
+    /** One check at a time, so that an older one never overwrites a newer result. */
+    private val checking = Mutex()
+    private val waiting = mutableSetOf<String>()
 
     private val _state = MutableStateFlow(savedSort())
     val state = _state.asStateFlow()
@@ -88,7 +91,7 @@ class OverviewViewModel(application: Application) : AndroidViewModel(application
     fun refresh() {
         if (_state.value.refreshing) return
         _state.update { it.copy(refreshing = true) }
-        viewModelScope.launch {
+        viewModelScope.launch { checking.withLock {
             try {
                 val entries = withContext(Dispatchers.IO) { entries() }
                 val known = _state.value.projects.associateBy { it.projectId }
@@ -102,7 +105,28 @@ class OverviewViewModel(application: Application) : AndroidViewModel(application
                 finishedAtMs = SystemClock.elapsedRealtime()
                 _state.update { it.copy(refreshing = false) }
             }
-        }
+        } }
+    }
+
+    /** Checks one project again, for example after a command that may have changed it. */
+    fun refresh(projectId: String) {
+        if (!waiting.add(projectId)) return
+        viewModelScope.launch { checking.withLock {
+            waiting -= projectId
+            val entry = withContext(Dispatchers.IO) { entries().firstOrNull { it.project.id == projectId } } ?: return@withLock
+            _state.update { it.copy(projects = it.projects.map { row -> if (row.projectId == projectId) row.copy(checking = true) else row }) }
+            refresh(entry.server, listOf(entry))
+        } }
+    }
+
+    /** Compares the last check with the app that is installed now, without asking the server. */
+    fun rereadInstalled(projectId: String) {
+        if (_state.value.projects.none { it.projectId == projectId }) return
+        viewModelScope.launch { checking.withLock {
+            val known = _state.value.projects.firstOrNull { it.projectId == projectId }?.takeIf { it.steps != null } ?: return@withLock
+            val row = withContext(Dispatchers.IO) { entries().firstOrNull { it.project.id == projectId }?.let { row(it, known.error) } } ?: return@withLock
+            show(row)
+        } }
     }
 
     private fun entries(): List<Entry> {
@@ -164,9 +188,11 @@ class OverviewViewModel(application: Application) : AndroidViewModel(application
             }
             row(entry, problem)
         }
-        _state.update { state ->
-            state.copy(projects = state.projects.map { if (it.projectId == row.projectId) row else it }.sorted(state.sort, state.descending))
-        }
+        show(row)
+    }
+
+    private fun show(row: ProjectOverview) = _state.update { state ->
+        state.copy(projects = state.projects.map { if (it.projectId == row.projectId) row else it }.sorted(state.sort, state.descending))
     }
 
     private fun counts(entry: Entry, probe: ProjectProbe): Pair<Int?, Int?> {

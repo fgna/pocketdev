@@ -175,6 +175,38 @@ class WorkspaceFlowTest {
         assertTrue(File(project, "new.txt").isFile)
     }
 
+    @Test fun theProjectShowsItsStatusAndUpdatesItAfterACommand(): Unit = LocalSshd().use { sshd ->
+        fun shell(script: String) {
+            val process = ProcessBuilder("bash", "-c", script).directory(sshd.home).redirectErrorStream(true)
+                .apply { environment()["HOME"] = sshd.home.path }.start()
+            val output = process.inputStream.bufferedReader().readText()
+            check(process.waitFor() == 0) { output }
+        }
+        shell("""
+            git config --global user.name t; git config --global user.email t@example.org
+            git init -q --bare -b main app.git; git clone -q app.git app 2>/dev/null; cd app
+            echo one > source; git add .; git commit -q -m one; git push -q -u origin HEAD
+            cd ..; git clone -q app.git other; cd other; echo two > source; git commit -q -am two; git push -q
+        """.trimIndent())
+        SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+        ProjectConfigRepository(app).upsert(ProjectConfig("app", File(sshd.home, "app").path, "", "", actionProfileId = "docker-compose"))
+        ActivityScenario.launch(InteractiveMainActivity::class.java).use {
+            waitFor("1 new commit on main")
+            waitFor("Sync · 1 commit of origin/main missing")
+            waitFor("Checked just now")
+            val pull = hasText("Pull main") and hasClickAction() and isEnabled()
+            compose.waitUntilAtLeastOneExists(pull, 15_000)
+            compose.onNode(pull).performScrollTo().performClick()
+            waitFor("No new commits on main")
+            // Without anything to do, one sentence is enough.
+            compose.onNodeWithText("Sync ·", substring = true).assertDoesNotExist()
+            // Changes made elsewhere are found with Refresh.
+            shell("cd other; echo three > source; git commit -q -am three; echo four > source; git commit -q -am four; git push -q")
+            compose.onNode(hasText("Refresh") and hasClickAction()).performScrollTo().performClick()
+            waitFor("2 new commits on main")
+        }
+    }
+
     @Test fun getApkCanBeRemovedFromAProjectWithoutGradle(): Unit = LocalSshd().use { sshd ->
         val project = File(sshd.home, "tool").apply { mkdirs() }
         SshProfileRepository(app).save(sshd.profile, sshd.clientKey)

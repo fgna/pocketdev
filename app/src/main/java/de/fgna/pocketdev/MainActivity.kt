@@ -77,6 +77,8 @@ import de.fgna.pocketdev.project.WorkspaceTabs
 import de.fgna.pocketdev.ssh.SshProfile
 import de.fgna.pocketdev.ssh.LocalPortForwardState
 import de.fgna.pocketdev.ssh.AuthMode
+import de.fgna.pocketdev.overview.ProjectOverview
+import de.fgna.pocketdev.overview.ProjectStatus
 import de.fgna.pocketdev.ui.PocketDevCompactMeta
 import de.fgna.pocketdev.ui.PocketDevContextStrip
 import de.fgna.pocketdev.ui.PocketDevHairlineSurface
@@ -94,7 +96,8 @@ fun PocketDevApp(
     onOverview: (() -> Unit)? = null,
     onChecks: (projectId: String) -> Unit = {},
     onAcceptance: (projectId: String) -> Unit = {},
-    projectsWithoutApp: Set<String> = emptySet(),
+    overview: List<ProjectOverview> = emptyList(),
+    onRefreshStatus: (projectId: String) -> Unit = {},
     navigationRequest: String? = null,
     onNavigationHandled: () -> Unit = {},
 ) {
@@ -178,7 +181,8 @@ fun PocketDevApp(
                 onRenameTab = vm::renameTab,
                 onProjectAction = runProjectAction,
                 onGetApk = { withLanPermission { vm.getApk() } },
-                projectsWithoutApp = projectsWithoutApp,
+                overview = overview,
+                onRefreshStatus = onRefreshStatus,
                 onUseWithoutAndroid = vm::useWithoutAndroid,
                 onDownloadArtifact = { withLanPermission { vm.downloadLatestApk() } },
                 onOpenArtifact = { path -> scope.launch { openApk(context, path) } },
@@ -419,7 +423,8 @@ private fun PocketDevHome(
     onRenameTab: (String, String) -> Unit,
     onProjectAction: (String) -> Unit,
     onGetApk: () -> Unit,
-    projectsWithoutApp: Set<String>,
+    overview: List<ProjectOverview>,
+    onRefreshStatus: (projectId: String) -> Unit,
     onUseWithoutAndroid: () -> Unit,
     onDownloadArtifact: () -> Unit,
     onOpenArtifact: (String) -> Unit,
@@ -669,6 +674,9 @@ private fun PocketDevHome(
                                 Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                             }
 
+                            val status = overview.firstOrNull { it.projectId == project.id }
+                            status?.let { ProjectStatus(it, compact = state.workflow != null, onRefresh = { onRefreshStatus(project.id) }) }
+
                             val actionsResult = remember(project, state.actionProfiles) {
                                 runCatching { ProjectCommandBuilder.availableActions(project, state.actionProfiles) }
                             }
@@ -683,7 +691,7 @@ private fun PocketDevHome(
                             val (steps, direct) = actions.partition { android && it.id in setOf("test", "build") }
                             var confirmGetApk by remember(project.id) { mutableStateOf(false) }
                             // Imported projects may have the Android buttons without being an app. An own Build command counts at once.
-                            val noAppFound = project.id in projectsWithoutApp &&
+                            val noAppFound = status?.android == false &&
                                 steps.none { it.id == "build" && !GradleWrapper.isDefaultAction("build", it.command.trim()) }
                             val startGetApk = { if (steps.any { it.requiresConfirmation }) confirmGetApk = true else onGetApk() }
                             val canGetApk = profile.hostKeySha256.isNotBlank() && state.hasStoredSecret
