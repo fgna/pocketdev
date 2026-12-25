@@ -284,9 +284,12 @@ PlayStore.enabled=false
         self.tap_node(node)
         if old := (node["text"] if node["text"] not in node["labels"] + [label] else ""):
             self.shell("input keyevent KEYCODE_MOVE_END " + " ".join(["KEYCODE_DEL"] * len(old)))
-        self.write(value)
         if "\n" in value:
-            self.check_key(label, value)
+            for start in range(0, len(value), 300):  # in pieces, so that a mistake costs only a little
+                self.write(value[start:start + 300])
+                self.check_key(label, value[:start + 300])
+        else:
+            self.write(value)
         # The keyboard covers buttons that the screen still lists. Back closes only the keyboard while it is open.
         time.sleep(0.5)
         if "mInputShown=true" in self.shell("dumpsys input_method", check=False):
@@ -294,28 +297,29 @@ PlayStore.enabled=false
             time.sleep(0.5)
 
     def write(self, value: str) -> None:
-        for number, line in enumerate(value.splitlines()):
+        for number, line in enumerate(value.split("\n")):
             if number:
                 self.shell("input keyevent KEYCODE_ENTER")
-            self.shell(f"input text {shlex.quote(line.replace(' ', '%s'))}")
+            if line:
+                self.shell(f"input text {shlex.quote(line.replace(' ', '%s'))}")
 
     def check_key(self, label: str, value: str) -> None:
-        """On a busy machine, Android sometimes gets a letter wrong in a text as long as a key."""
-        for _ in range(3):
+        """On a busy machine, Android gets some letters wrong in a text as long as a key."""
+        for _ in range(20):
             for _ in range(5):  # the last letters may still be on their way
                 # A long key pushes the label of its field out of view.
                 node = self.field(label) or next((n for n in self.screen() if n["class"].endswith("EditText") and "-----" in n["text"]), None)
-                if node and node["text"].strip() == value:
+                if node and node["text"] == value:
                     return
                 time.sleep(1)
             if not node:
                 raise Failed(f"The field {label} cannot be read after typing. It shows:\n{self.texts()}")
-            print(f"Note: {label} was typed wrong and is typed again", flush=True)
-            left = len(node["text"]) + 5
-            while left > 0:
-                self.shell("input keyevent " + " ".join(["KEYCODE_DEL"] * min(left, 200)))
-                left -= 200
-            self.write(value)
+            typed = node["text"]
+            right = len(os.path.commonprefix([typed, value]))
+            print(f"Note: {label} was typed wrong after {right} of {len(value)} characters", flush=True)
+            for start in range(right, len(typed), 200):
+                self.shell("input keyevent " + " ".join(["KEYCODE_DEL"] * min(len(typed) - start, 200)))
+            self.write(value[right:])
         raise Failed(f"{label} could not be typed without mistakes.")
 
     def running_note(self) -> bool:
