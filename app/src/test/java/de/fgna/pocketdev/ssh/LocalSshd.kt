@@ -34,7 +34,7 @@ internal class LocalSshd(hostKeyType: String = "ed25519", clientKeyType: String 
             ListenAddress 127.0.0.1
             Port $port
             HostKey $dir/host
-            PidFile none
+            PidFile $dir/pid
             AuthorizedKeysFile $dir/authorized
             PermitRootLogin yes
             PasswordAuthentication no
@@ -59,8 +59,15 @@ internal class LocalSshd(hostKeyType: String = "ed25519", clientKeyType: String 
 
     fun log(): String = File(dir, "log").takeIf(File::isFile)?.readText().orEmpty()
 
-    /** Ends every open connection like a lost network. New ones are still accepted. */
-    fun dropConnections() = server.descendants().forEach { it.destroyForcibly() }
+    /**
+     * Ends every open connection like a lost network. New ones are still accepted.
+     * Tests compile against Android's [Process], which offers neither its pid nor its children, so the pid comes from sshd.
+     * All descendants, because sshd can hold a connection in a child of its child.
+     */
+    fun dropConnections() {
+        val pid = File(dir, "pid").readText().trim().toLong()
+        ProcessHandle.of(pid).get().descendants().forEach { it.destroyForcibly() }
+    }
 
     private fun keygen(type: String, name: String) =
         run("ssh-keygen", "-q", "-t", type, "-N", "", "-f", "$dir/$name")
