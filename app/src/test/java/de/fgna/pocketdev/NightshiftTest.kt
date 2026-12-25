@@ -81,13 +81,15 @@ class NightshiftTest {
         var roles = JSONObject().put("implementer", "auto").put("reviewer", "auto")
         /** Holds back answers about the board, but not to actions. */
         @Volatile var slow: java.util.concurrent.CountDownLatch? = null
+        /** Requests for the board whose answer is decided, even if it is still held back. */
+        val reads = java.util.concurrent.atomic.AtomicInteger()
         private val threads = java.util.concurrent.Executors.newCachedThreadPool()
         private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
             executor = threads
             createContext("/") { exchange ->
                 val body = exchange.requestBody.readBytes().decodeToString()
                 val (status, answer) = if (exchange.requestHeaders.getFirst("X-Nightshift-Key") != key) 403 to JSONObject().put("error", "Wrong or missing key.")
-                    else if (exchange.requestMethod == "GET") 200 to state().also { slow?.await() }
+                    else if (exchange.requestMethod == "GET") 200 to state().also { val gate = slow; reads.incrementAndGet(); gate?.await() }
                     else post(exchange.requestURI.path, JSONObject(body))
                 val bytes = answer.toString().toByteArray()
                 exchange.sendResponseHeaders(status, bytes.size.toLong())
@@ -315,6 +317,48 @@ class NightshiftTest {
             answers.countDown()
             await { !it.loading }
             assertEquals("To review its own work, claude needs a review_model.", nightshift.state.value.error)
+        }
+    }
+
+    @Test fun theAnswerThatWasRequestedLastCounts(): Unit = LocalSshd().use { sshd ->
+        FakeBoard().use { board ->
+            install(sshd, "echo '${board.url}'")
+            SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+            for (olderFirst in listOf(true, false)) {
+                board.roles = JSONObject().put("implementer", "auto").put("reviewer", "auto")
+                val nightshift = de.fgna.pocketdev.nightshift.NightshiftViewModel(app)
+                fun await(what: String, condition: () -> Boolean) {
+                    val end = System.nanoTime() + 90_000_000_000
+                    while (!condition()) {
+                        assertTrue("$what timed out, older first: $olderFirst, ${nightshift.state.value}", System.nanoTime() < end)
+                        Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(20, java.util.concurrent.TimeUnit.MILLISECONDS)
+                        Thread.sleep(5)
+                    }
+                }
+                val before = board.reads.get()
+                val (older, newer) = List(2) { java.util.concurrent.CountDownLatch(1) }
+                board.slow = older
+                nightshift.refresh()
+                await("the first request") { board.reads.get() == before + 1 }
+                board.slow = newer
+                nightshift.choose("claude", "codex")
+                await("the second request") { board.reads.get() == before + 2 }
+                board.slow = null
+                if (olderFirst) {
+                    older.countDown()
+                    await("the older answer") { nightshift.state.value.board?.reviewer == "auto" }
+                    newer.countDown()
+                    await("the newer answer") { !nightshift.state.value.acting }
+                } else {
+                    newer.countDown()
+                    await("the newer answer") { !nightshift.state.value.acting }
+                    older.countDown()
+                    // Nothing visible tells that an answer was dropped, so it gets the time to arrive.
+                    val end = System.nanoTime() + 1_500_000_000
+                    await("the older answer") { System.nanoTime() > end }
+                }
+                assertEquals("older first: $olderFirst", "codex", nightshift.state.value.board!!.reviewer)
+            }
         }
     }
 

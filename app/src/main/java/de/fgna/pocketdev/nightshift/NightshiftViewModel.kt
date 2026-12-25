@@ -43,6 +43,9 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
     /** Answers for a server that is no longer chosen are dropped. */
     private var generation = 0
     private var actions = 0
+    /** Requests for the board, and the latest one whose answer is shown. */
+    private var requests = 0
+    private var answered = 0
 
     private val _state = MutableStateFlow(NightshiftState(prefs.getBoolean(KEY_ENABLED, false), prefs.getString(KEY_SERVER, null)))
     val state = _state.asStateFlow()
@@ -67,16 +70,20 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
 
     private suspend fun load(asked: Int, fresh: Boolean) {
         val before = actions
-        val shown = _state.value.board
+        val request = ++requests
         val result = attempt {
             val output = run(NightshiftScripts.load(fresh))
             NightshiftBoard.parse(NightshiftScripts.parse(output), NightshiftScripts.log(output))
         }
-        if (asked == generation) _state.update {
-            // An action may have started and even ended meanwhile. What it reported is newer than this answer.
+        if (asked != generation) return
+        // Answers can overtake each other. An older one never replaces a newer one.
+        val board = result.getOrNull()?.takeIf { request > answered }?.also { answered = request }
+        // An action may have started and even ended meanwhile. What it reported is newer than this answer.
+        val newest = actions == before
+        _state.update {
             it.copy(
-                loading = false, message = it.message.takeUnless { text -> text == STARTING && result.getOrNull()?.active == false }, board = if (it.board === shown) result.getOrNull() ?: shown else it.board,
-                error = if (actions == before) result.exceptionOrNull()?.message else it.error,
+                loading = false, message = it.message.takeUnless { text -> newest && text == STARTING && board?.active == false }, board = board ?: it.board,
+                error = if (newest) result.exceptionOrNull()?.message else it.error,
             )
         }
     }
