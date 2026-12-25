@@ -2,11 +2,15 @@ package de.fgna.pocketdev
 
 import androidx.compose.foundation.clickable
 import android.os.Build
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -24,8 +28,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import de.fgna.pocketdev.nightshift.AgentModels
 import de.fgna.pocketdev.nightshift.Choice
@@ -35,7 +42,6 @@ import de.fgna.pocketdev.ssh.LocalPortForwardState
 import de.fgna.pocketdev.ui.MORE_PAGE
 import de.fgna.pocketdev.ui.PocketDevHairlineSurface
 import de.fgna.pocketdev.ui.PocketDevPage
-import de.fgna.pocketdev.ui.PocketDevSectionLabel
 import de.fgna.pocketdev.ui.QuietButton
 import de.fgna.pocketdev.ui.SuggestedButton
 
@@ -49,61 +55,83 @@ enum class SettingsPage(val title: String) {
 @Composable
 internal fun SettingsMenu(state: PocketDevState, tunnel: LocalPortForwardState, nightshift: NightshiftState, openTerminals: Int, onNavigate: (String) -> Unit, onSetup: () -> Unit) {
     PocketDevPage(SettingsPage.MENU.title, onBack = null, onNavigate = onNavigate) {
-        Entry("Files", "Move files between phone and server") { onNavigate("Files") }
-        Entry(
-            "Terminal",
-            if (openTerminals > 0) "$openTerminals open"
-            else if (state.terminalAvailable) "In ${state.currentWorkingDirectory}"
-            else "Available once the server is connected",
-            enabled = state.terminalAvailable || openTerminals > 0,
-        ) { onNavigate("Terminal") }
-        PocketDevSectionLabel("Settings", Modifier.padding(top = 8.dp))
         fun count(number: Int, name: String) = if (number == 1) "1 $name" else "$number ${name}s"
         val failed = state.servers.count { state.connection(it.id).sshStatus.state == CheckState.FAILED }
-        Entry(SettingsPage.PROJECTS.title, count(state.projects.size, "project")) { onNavigate(SettingsPage.PROJECTS.title) }
-        Entry(
-            SettingsPage.SERVERS.title,
-            when {
-                failed > 0 -> "${count(state.servers.size, "server")} · $failed not connected"
-                state.servers.size == 1 -> "${state.servers.single().label} · ${state.connection(state.servers.single().id).sshStatus.label}"
-                else -> count(state.servers.size, "server")
-            },
-            attention = failed > 0,
-        ) { onNavigate(SettingsPage.SERVERS.title) }
-        Entry(
-            SettingsPage.GIT.title,
-            if (state.repositories.forgejo == null) "GitHub" else "GitHub and Forgejo · ${state.forgejoStatus.label}",
-            attention = state.forgejoStatus.state == CheckState.FAILED,
-        ) { onNavigate(SettingsPage.GIT.title) }
-        Entry(
-            SettingsPage.TUNNEL.title,
-            when (tunnel) {
-                is LocalPortForwardState.Starting -> "Starting"
-                is LocalPortForwardState.Active -> "Active"
-                is LocalPortForwardState.Failed -> "Failed and stopped"
-                else -> "Stopped"
-            },
-            attention = tunnel is LocalPortForwardState.Failed,
-        ) { onNavigate(SettingsPage.TUNNEL.title) }
-        Entry("Nightshift", if (nightshift.enabled) "On" else "Off") { onNavigate(SettingsPage.NIGHTSHIFT.title) }
-        Entry("Setup wizard", "Server and Forgejo step by step", onClick = onSetup)
-        Entry(SettingsPage.ABOUT.title, "Version and what it was built from") { onNavigate(SettingsPage.ABOUT.title) }
+        Group("Tools") {
+            Entry("Files") { onNavigate("Files") }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Entry(
+                "Terminal",
+                when {
+                    openTerminals > 0 -> "$openTerminals open"
+                    state.terminalAvailable -> state.currentWorkingDirectory.orEmpty()
+                    else -> "Not connected"
+                },
+                enabled = state.terminalAvailable || openTerminals > 0,
+            ) { onNavigate("Terminal") }
+        }
+        Group("Connections") {
+            Entry(SettingsPage.PROJECTS.title, count(state.projects.size, "project")) { onNavigate(SettingsPage.PROJECTS.title) }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Entry(
+                SettingsPage.SERVERS.title,
+                when {
+                    state.servers.size == 1 -> "${state.servers.single().label} · ${state.connection(state.servers.single().id).sshStatus.label}"
+                    failed > 0 -> "$failed of ${state.servers.size} not connected"
+                    else -> count(state.servers.size, "server")
+                },
+                attention = failed > 0,
+            ) { onNavigate(SettingsPage.SERVERS.title) }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Entry(
+                SettingsPage.GIT.title,
+                if (state.repositories.forgejo == null) "GitHub" else "GitHub and Forgejo · ${state.forgejoStatus.label}",
+                attention = state.forgejoStatus.state == CheckState.FAILED,
+            ) { onNavigate(SettingsPage.GIT.title) }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Entry(
+                SettingsPage.TUNNEL.title,
+                when (tunnel) {
+                    is LocalPortForwardState.Starting -> "Starting"
+                    is LocalPortForwardState.Active -> "Active"
+                    is LocalPortForwardState.Failed -> "Failed and stopped"
+                    else -> "Off"
+                },
+                attention = tunnel is LocalPortForwardState.Failed,
+            ) { onNavigate(SettingsPage.TUNNEL.title) }
+        }
+        Group("App") {
+            Entry("Nightshift", if (nightshift.enabled) "On" else "Off") { onNavigate(SettingsPage.NIGHTSHIFT.title) }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Entry("Setup wizard", onClick = onSetup)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Entry(SettingsPage.ABOUT.title) { onNavigate(SettingsPage.ABOUT.title) }
+        }
     }
 }
 
 @Composable
-private fun Entry(title: String, detail: String, attention: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
-    PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth().clickable(enabled = enabled, role = Role.Button, onClick = onClick)) {
-        Row(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium, color = if (enabled) Color.Unspecified else MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(
-                    detail, style = MaterialTheme.typography.bodySmall,
-                    color = if (attention) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Text("›", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+private fun Group(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Text(
+        title, modifier = Modifier.padding(start = 4.dp, top = 4.dp).semantics { heading() },
+        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth()) { Column(content = content) }
+}
+
+@Composable
+private fun Entry(title: String, detail: String = "", attention: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        modifier = Modifier.fillMaxWidth().clickable(enabled = enabled, role = Role.Button, onClick = onClick).heightIn(min = 52.dp).padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(title, style = MaterialTheme.typography.bodyLarge, color = if (enabled) Color.Unspecified else quiet)
+        Text(
+            detail, modifier = Modifier.weight(1f), textAlign = TextAlign.End, style = MaterialTheme.typography.bodyMedium,
+            color = if (attention) MaterialTheme.colorScheme.error else quiet,
+        )
+        Text("›", style = MaterialTheme.typography.titleLarge, color = quiet, modifier = Modifier.clearAndSetSemantics { })
     }
 }
 
