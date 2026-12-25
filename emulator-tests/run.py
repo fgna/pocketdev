@@ -67,6 +67,10 @@ class Server:
         for name in ("host", "client"):  # the old release knows only RSA
             run("ssh-keygen", "-q", "-t", "rsa", "-b", "2048", "-m", "PEM", "-N", "", "-f", folder / name)
         self.key = (folder / "client").read_text().strip()
+        # The old release cannot use an RSA key in the PEM format on Android, so it gets the same key in OpenSSH's own.
+        shutil.copy(folder / "client", folder / "client-openssh")
+        run("ssh-keygen", "-q", "-p", "-N", "", "-f", folder / "client-openssh")
+        self.openssh_key = (folder / "client-openssh").read_text().strip()
         self.fingerprint = run("ssh-keygen", "-l", "-E", "sha256", "-f", folder / "host.pub").split()[1]
         # The old release still shows the older kind.
         self.old_fingerprint = run("ssh-keygen", "-l", "-E", "md5", "-f", folder / "host.pub").split()[1].removeprefix("MD5:")
@@ -79,6 +83,7 @@ PermitRootLogin yes
 PasswordAuthentication no
 StrictModes no
 MaxStartups 50
+LogLevel VERBOSE
 SetEnv HOME={self.home} ANDROID_HOME={sdk}
 Subsystem sftp internal-sftp
 """)
@@ -282,6 +287,8 @@ PlayStore.enabled=false
             if number:
                 self.shell("input keyevent KEYCODE_ENTER")
             self.shell(f"input text {shlex.quote(line.replace(' ', '%s'))}")
+        if "\n" in value and (now := self.field(label)) and now["text"].strip() != value:
+            print(f"Note: {label} shows other text than was typed ({len(now['text'])} instead of {len(value)} characters)", flush=True)
         # The keyboard covers buttons that the screen still lists. Back closes only the keyboard while it is open.
         time.sleep(0.5)
         if "mInputShown=true" in self.shell("dumpsys input_method", check=False):
@@ -315,13 +322,13 @@ class Scenarios:
         self.phone, self.server, self.new, self.old = phone, server, new, old
         self.project = server.home / "sample"
 
-    def sign_in(self, key_label: str) -> None:
+    def sign_in(self, key_label: str, key: str | None = None) -> None:
         phone = self.phone
         phone.type("Host", HOST)
         phone.type("Port", str(self.server.port))
         phone.type("Username", getpass.getuser())
         phone.tap("Private key")
-        phone.type(key_label, self.server.key)
+        phone.type(key_label, key or self.server.key)
 
     def calls(self) -> str:
         path = self.server.home / "calls"
@@ -334,7 +341,7 @@ class Scenarios:
         phone.install(self.old)
         phone.start()
         phone.tap("Server")
-        self.sign_in("Private key")
+        self.sign_in("Private key", self.server.openssh_key)
         phone.tap("Save")
         phone.tap("Add first project")
         phone.tap("New")
@@ -574,6 +581,7 @@ def main() -> int:
                     failed.append(name)
                     print(f"FAILED {name}: {scenario.__doc__}\n{error}", flush=True)
                     phone.evidence(name)
+                    shutil.copy(server.folder / "log", RESULTS / f"{name}-server.log")
                     if name == "setup":
                         print("The other scenarios need the setup and did not run.")
                         break
