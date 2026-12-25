@@ -65,9 +65,14 @@ class TerminalInputTest {
         }
         compose.onNodeWithText("g").assertDoesNotExist()
         compose.onNodeWithContentDescription("Show keyboard").performClick()
+        val arrows = listOf("Arrow left", "Arrow up", "Arrow down", "Arrow right").map {
+            compose.onNodeWithContentDescription(it).getUnclippedBoundsInRoot()
+        }
+        assertTrue(arrows.all { it.top == arrows.first().top })
+        assertTrue(arrows.zipWithNext().all { (left, right) -> left.right <= right.left })
         compose.onNodeWithText("g").performClick()
         compose.onNodeWithContentDescription("Complete with Tab").performClick()
-        compose.onNodeWithContentDescription("Accept one word or move by word").performClick()
+        compose.onNodeWithText("Alt+→").performClick()
         compose.onNodeWithContentDescription("Arrow right").performClick()
         assertEquals(listOf("g", "\t", "\u001b[1;3C", "\u001b[C"), sent)
         compose.onNodeWithContentDescription("Hide keyboard").performClick()
@@ -94,7 +99,7 @@ class TerminalInputTest {
         val space = compose.onNodeWithContentDescription("Space").getUnclippedBoundsInRoot()
         val layer = toggle.getUnclippedBoundsInRoot()
         val hide = compose.onNodeWithText("Hide").getUnclippedBoundsInRoot()
-        assertTrue(space.right <= layer.left && layer.right <= hide.left)
+        assertTrue(hide.right <= layer.left && layer.right <= space.left)
         assertEquals(space.bottom, hide.bottom)
 
         toggle.performClick()

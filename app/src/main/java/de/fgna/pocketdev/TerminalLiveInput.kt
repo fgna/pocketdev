@@ -39,9 +39,13 @@ internal fun TerminalLiveInput(
     onEnter: () -> Unit,
 ) {
     KeyRow {
-        if (!keyboardOpen) Key("Keys", "Show keyboard", 42.dp, true, onClick = onToggleKeyboard)
+        if (keyboardOpen) Key("Esc", "Escape", 42.dp, enabled) { onSend("\u001b") }
+        else Key("Keys", "Show keyboard", 42.dp, true, onClick = onToggleKeyboard)
         Key("Tab", "Complete with Tab", 42.dp, enabled) { onSend("\t") }
-        Key("→", "Arrow right", 42.dp, enabled) { onArrow(TerminalKey.RIGHT, 1) }
+        if (keyboardOpen) {
+            Key("⇧Tab", "Shift Tab", 42.dp, enabled) { onSend("\u001b[Z") }
+            Key("Alt+→", "Accept one word or move by word", 42.dp, enabled) { onArrow(TerminalKey.RIGHT, 3) }
+        } else Key("→", "Arrow right", 42.dp, enabled) { onArrow(TerminalKey.RIGHT, 1) }
         Key("Enter", "Enter", 42.dp, enabled, weight = 1.15f, onClick = onEnter)
     }
     if (!keyboardOpen) return
@@ -61,12 +65,10 @@ internal fun TerminalLiveInput(
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             KeyRow {
-                Key("Esc", "Escape", keyHeight, enabled) { onSend("\u001b") }
-                Key("⇧Tab", "Shift Tab", keyHeight, enabled) { onSend("\u001b[Z") }
                 Key("←", "Arrow left", keyHeight, enabled) { onArrow(TerminalKey.LEFT, 1) }
-                Key("↓", "Arrow down", keyHeight, enabled) { onArrow(TerminalKey.DOWN, 1) }
                 Key("↑", "Arrow up", keyHeight, enabled) { onArrow(TerminalKey.UP, 1) }
-                Key("Word →", "Accept one word or move by word", keyHeight, enabled, weight = 1.75f) { onArrow(TerminalKey.RIGHT, 3) }
+                Key("↓", "Arrow down", keyHeight, enabled) { onArrow(TerminalKey.DOWN, 1) }
+                Key("→", "Arrow right", keyHeight, enabled) { onArrow(TerminalKey.RIGHT, 1) }
             }
             val rows = if (symbols) listOf("1234567890", "!@#$%^&*()=", "[]{};:<>\"'", "äöüß+\\`?,")
                 else listOf("/-_~|.:", "qwertzuiop", "asdfghjkl", "yxcvbnm")
@@ -87,12 +89,12 @@ internal fun TerminalLiveInput(
             }
         }
         KeyRow {
-            Key("Space", "Space", keyHeight, enabled, weight = 3f) { type(" ") }
+            Key("Hide", "Hide keyboard", keyHeight, true, onClick = onToggleKeyboard)
             Key(if (symbols) "ABC" else "123", if (symbols) "Letters keyboard" else "Numbers and symbols keyboard", keyHeight, true) {
                 symbols = !symbols
                 shifted = false
             }
-            Key("Hide", "Hide keyboard", keyHeight, true, onClick = onToggleKeyboard)
+            Key("Space", "Space", keyHeight, enabled, weight = 3f) { type(" ") }
         }
     }
 }
