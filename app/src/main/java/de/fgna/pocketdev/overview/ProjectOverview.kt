@@ -174,6 +174,15 @@ data class ProjectOverview(
         }
     }
 
+    /**
+     * The same after Get APK has finished on this phone. [installed] tells whether the downloaded APK is installed, null if that is unknown.
+     * What was just built needs no other build unless the check found something new.
+     */
+    fun suggestionAfterGetApk(installed: Boolean?): Suggestion {
+        val outdated = steps?.sync?.state == StepState.PENDING || steps?.build?.state == StepState.PENDING
+        return if (installed == null || outdated) suggestion(getApk = true) else if (installed) Suggestion.NONE else Suggestion.INSTALL
+    }
+
     /** The status as a sentence, for the project itself. */
     val headline: String get() = when (status) {
         OverviewStatus.CURRENT -> if (android) "Latest APK is installed" else "No new commits on main"

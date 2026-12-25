@@ -211,6 +211,20 @@ class ProjectOverviewTest {
         assertSteps(StepState.NOT_APPLICABLE, StepState.NOT_APPLICABLE, OverviewStatus.CURRENT, other)
     }
 
+    @Test fun afterGetApkTheNextStepIsToInstall() {
+        fun suggestion(sync: StepState, build: StepState, installed: Boolean?) = ProjectOverview(
+            "p", "p", "s", true, ProjectSteps(Step(sync, ""), Step(build, ""), Step(StepState.UNKNOWN, "")),
+        ).suggestionAfterGetApk(installed)
+        val done = StepState.CURRENT
+        for (build in listOf(done, StepState.UNKNOWN)) {
+            assertEquals(Suggestion.INSTALL, suggestion(done, build, false))
+            assertEquals(Suggestion.NONE, suggestion(done, build, true))
+            for (installed in listOf(true, false, null)) assertEquals(Suggestion.GET_APK, suggestion(StepState.PENDING, build, installed))
+        }
+        assertEquals(Suggestion.GET_APK, suggestion(done, StepState.PENDING, false))
+        assertEquals(Suggestion.GET_APK, suggestion(done, StepState.UNKNOWN, null))
+    }
+
     @Test fun onlyTheNextUsefulActionIsSuggested() {
         fun suggestion(sync: StepState, build: StepState, install: StepState, android: Boolean = true, error: String? = null) =
             ProjectOverview("p", "p", "s", android, ProjectSteps(Step(sync, ""), Step(build, ""), Step(install, "")), error = error).suggestion()

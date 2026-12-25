@@ -649,7 +649,12 @@ private fun PocketDevHome(
                             val noAppFound = status?.android == false &&
                                 steps.none { it.id == "build" && !GradleWrapper.isDefaultAction("build", it.command.trim()) }
                             val startGetApk = { if (steps.any { it.requiresConfirmation }) confirmGetApk = true else onGetApk() }
-                            val suggestion = status?.suggestion(getApk = android && !noAppFound) ?: Suggestion.NONE
+                            var downloadInstalled by remember(state.activeTabId, artifact.localPath, artifact.sha256) { mutableStateOf<Boolean?>(null) }
+                            val suggestion = when {
+                                status == null -> Suggestion.NONE
+                                android && !noAppFound && artifact.localPath != null && state.workflow?.ready == true -> status.suggestionAfterGetApk(downloadInstalled)
+                                else -> status.suggestion(getApk = android && !noAppFound)
+                            }
                             // Once everything is current, how it got there is only shown on request.
                             val settled = android && status?.status == OverviewStatus.CURRENT && state.workflow?.running != true &&
                                 state.workflow?.testsOnly != true && state.workflow?.stages?.none { it.status == StageStatus.FAILED || it.status == StageStatus.CANCELLED } != false
@@ -672,7 +677,7 @@ private fun PocketDevHome(
                                     }
                                 }
                                 if (!settled || details) artifact.localPath?.let { localPath ->
-                                    InstallStatusView(localPath, artifact.sha256)
+                                    InstallStatusView(localPath, artifact.sha256) { downloadInstalled = it }
                                     SuggestedButton(suggestion == Suggestion.INSTALL, modifier = Modifier.fillMaxWidth(), onClick = { onOpenArtifact(localPath) }, enabled = !artifact.downloading) { Text("Open APK") }
                                 }
                             }

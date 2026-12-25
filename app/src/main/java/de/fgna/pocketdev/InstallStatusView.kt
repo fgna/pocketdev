@@ -13,11 +13,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,9 +36,12 @@ import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Whether the downloaded APK is the app on this phone. Checked again after returning from Android's installer. */
+/**
+ * Whether the downloaded APK is the app on this phone. Checked again after returning from Android's installer.
+ * [onInstalled] gets the answer, or null if it cannot be told.
+ */
 @Composable
-internal fun InstallStatusView(localPath: String, sha256: String?) {
+internal fun InstallStatusView(localPath: String, sha256: String?, onInstalled: (Boolean?) -> Unit = {}) {
     val context = LocalContext.current.applicationContext
     var checks by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { checks++ }
@@ -47,6 +52,13 @@ internal fun InstallStatusView(localPath: String, sha256: String?) {
     val expected by produceState<InstallProblem?>(null, localPath, sha256, checks) {
         value = withContext(Dispatchers.IO) { InstallProblem.before(context, File(localPath)) }
     }
+    val answer = when (val app = installed) {
+        null, InstalledApp.NoPackage -> null
+        InstalledApp.Missing -> false
+        is InstalledApp.Found -> if (app.sha256 == null || sha256 == null) null else app.sha256.equals(sha256, ignoreCase = true)
+    }
+    val report by rememberUpdatedState(onInstalled)
+    LaunchedEffect(localPath, sha256, answer) { report(answer) }
     val failures by InstallFailures.byPackage.collectAsState()
     val (text, current) = when (val app = installed) {
         // The name of the package could not be read, so nothing can be said.
