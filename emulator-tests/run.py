@@ -4,6 +4,7 @@ Each scenario checks what happened on the server or in Android, not only what th
 """
 import argparse
 import getpass
+import hashlib
 import os
 import re
 import shlex
@@ -302,6 +303,9 @@ PlayStore.enabled=false
     def start(self) -> None:
         self.shell(f"monkey -p {APP} -c android.intent.category.LAUNCHER 1")
 
+    def sha256(self, path: str) -> str:
+        return self.shell(f"sha256sum {shlex.quote(path)}", check=False).split(" ")[0]
+
     def installed(self, package: str) -> bool:
         return f"package:{package}\n" in self.shell("pm list packages") + "\n"
 
@@ -399,6 +403,9 @@ class Scenarios:
         phone.tap("Install", 60)
         wait("Android installs the app", lambda: phone.installed(SAMPLE), 60)
         phone.see("APK is installed")
+        path = phone.shell(f"pm path {SAMPLE}").strip().removeprefix("package:")
+        if phone.sha256(path) != sha256(self.server.home / "sample.apk"):
+            raise Failed("The installed app is not the file that was built on the server.")
 
     def background(self) -> None:
         """A build continues with the screen off and through a silent connection."""
@@ -440,8 +447,10 @@ class Scenarios:
             raise Failed("The build started although the tests were stopped.")
 
     def files(self) -> None:
-        """A file goes from the phone to the server, using Android's own folder choice."""
-        phone = self.phone
+        """Files go from the phone to the server and back, using Android's own folder choice."""
+        phone, folder = self.phone, self.server.home / "Downloads" / "PocketDevTransfer"
+        folder.mkdir(parents=True)
+        (folder / "news.bin").write_bytes(os.urandom(3_000_000))
         phone.shell("mkdir -p /sdcard/0-files && echo from-the-phone > /sdcard/0-files/hello.txt")
         # The digit puts the folder first, because Android describes only a part of a long list to other programs.
         phone.tap("More")
@@ -458,9 +467,17 @@ class Scenarios:
         phone.tap("Allow")
         phone.tap("[ ] hello.txt", exact=False)
         phone.tap("Phone → Server")
-        target = self.server.home / "Downloads" / "PocketDevTransfer" / "hello.txt"
+        target = folder / "hello.txt"
         wait("the file arrives on the server", target.exists, 60)
         wait("the file is complete", lambda: target.read_text() == "from-the-phone\n")
+        phone.see("Upload completed")
+        phone.tap("[ ] news.bin", exact=False)
+        phone.tap("Server → Phone")
+        wait("the file arrives complete on the phone", lambda: phone.sha256("/sdcard/0-files/news.bin") == sha256(folder / "news.bin"), 60)
+
+
+def sha256(file: Path) -> str:
+    return hashlib.sha256(file.read_bytes()).hexdigest()
 
 
 def tool(sdk: Path, name: str) -> Path:
