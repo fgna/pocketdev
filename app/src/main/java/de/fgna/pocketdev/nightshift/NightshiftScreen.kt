@@ -81,7 +81,7 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, p
     var repository by rememberSaveable { mutableStateOf<String?>(null) }
     var choosing by rememberSaveable { mutableStateOf(false) }
     if (choosing && state.board != null) {
-        NightshiftRepositories(state.board.repositories, projects, state, vm::addRepository, vm::removeRepository) { choosing = false }
+        NightshiftRepositories(state.board.repositories, projects, state, vm::addRepository, vm::removeRepository, vm::update) { choosing = false }
         return
     }
     Column(modifier = Modifier.fillMaxSize()) {

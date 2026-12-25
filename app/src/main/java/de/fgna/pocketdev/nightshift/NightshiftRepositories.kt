@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
@@ -29,6 +30,7 @@ import de.fgna.pocketdev.ui.PocketDevHairlineSurface
 import de.fgna.pocketdev.ui.PocketDevPage
 import de.fgna.pocketdev.ui.PocketDevSectionLabel
 import de.fgna.pocketdev.ui.QuietButton
+import de.fgna.pocketdev.ui.SuggestedButton
 
 private const val SEARCH_FROM = 8
 
@@ -36,7 +38,7 @@ private const val SEARCH_FROM = 8
 @Composable
 internal fun NightshiftRepositories(
     selected: List<String>, projects: List<String>, state: NightshiftState,
-    onAdd: (String) -> Unit, onRemove: (String) -> Unit, onBack: () -> Unit,
+    onAdd: (String) -> Unit, onRemove: (String) -> Unit, onUpdate: () -> Unit, onBack: () -> Unit,
 ) {
     var search by rememberSaveable { mutableStateOf("") }
     var removing by remember { mutableStateOf<String?>(null) }
@@ -47,6 +49,8 @@ internal fun NightshiftRepositories(
         if (state.acting) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         state.message?.let { Quiet(it) }
+        // Versions that cannot change their models cannot remove a repository either.
+        if (state.board?.models == null) UpdateNightshift("The installed version cannot remove a repository yet.", state, onUpdate)
         if (selected.size + others.size >= SEARCH_FROM) OutlinedTextField(
             value = search, onValueChange = { search = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Search") },
         )
@@ -65,6 +69,16 @@ internal fun NightshiftRepositories(
             dismissButton = { QuietButton(onClick = { removing = null }) { Text("Cancel") } },
         )
     }
+}
+
+/** Offered only if the installed version lacks something that PocketDev needs. */
+@Composable
+internal fun UpdateNightshift(reason: String, state: NightshiftState, onUpdate: () -> Unit) {
+    val active = state.board?.active == true
+    Quiet(if (active) "$reason It can be updated when the run has ended." else reason)
+    SuggestedButton(!active, enabled = !active && !state.acting, onClick = onUpdate) { Text(if (state.updating) "Updating…" else "Update Nightshift") }
+    if (state.updating) Quiet("This can take a minute.")
+    state.updateLog?.let { SelectionContainer { Quiet(it) } }
 }
 
 @Composable

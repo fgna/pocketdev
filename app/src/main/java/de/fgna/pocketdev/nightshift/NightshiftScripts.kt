@@ -13,6 +13,12 @@ internal object NightshiftScripts {
     private const val STATUS = "POCKETDEV_NIGHTSHIFT_STATUS:"
     private const val FIND = "PATH=\"@HOME/.local/bin:@PATH\"; export PATH; " +
         "command -v nightshift >/dev/null 2>&1 || { echo 'Nightshift is not installed on this server.' >&2; exit 3; }"
+    private const val WAIT_FOR_BOARD = """url="@(nightshift board --url </dev/null)" || exit 4
+            for attempt in 1 2 3 4 5 6 7 8 9 10; do
+              curl --noproxy '*' -s --max-time 2 -o /dev/null "@{url%%/#*}/" && exit 0
+              sleep 1
+            done
+            exit 0"""
     private const val LOG = "POCKETDEV_NIGHTSHIFT_LOG:"
 
     fun load(fresh: Boolean): String = request("/api/board" + if (fresh) "?fresh" else "", null) + "\n" +
@@ -26,14 +32,33 @@ internal object NightshiftScripts {
         return """
             $FIND
             nightshift ${if (add) "add" else "remove"} -- ${ProjectCommandBuilder.shellQuote(name)} </dev/null || exit 4
-            url="@(nightshift board --url </dev/null)" || exit 4
-            for attempt in 1 2 3 4 5 6 7 8 9 10; do
-              curl --noproxy '*' -s --max-time 2 -o /dev/null "@{url%%/#*}/" && exit 0
-              sleep 1
-            done
-            exit 0
+            $WAIT_FOR_BOARD
         """.trimIndent().replace("@", "$")
     }
+
+    /**
+     * Pulls the folder from which Nightshift was installed and repeats its setup, which also restarts the board.
+     * Refuses before changing anything if the folder is not exactly what setup.sh once installed.
+     */
+    fun update(): String = """
+        $FIND
+        tool="@(readlink -f "@(command -v nightshift)")"
+        dir="@{tool%/.venv/bin/nightshift}"
+        if [ "@dir" = "@tool" ] || [ ! -f "@dir/scripts/setup.sh" ] || ! cd "@dir"; then
+          echo 'PocketDev can only update a Nightshift that was installed with its scripts/setup.sh.' >&2; exit 4
+        fi
+        export GIT_TERMINAL_PROMPT=0
+        branch="@(git symbolic-ref --quiet --short HEAD)"
+        [ "@branch" = main ] || { echo "Not updated: @dir is on the branch @{branch:-(none)} instead of main." >&2; exit 4; }
+        changes="@(git status --porcelain --untracked-files=no)" || exit 4
+        [ -z "@changes" ] || { echo "Not updated: @dir has local changes." >&2; exit 4; }
+        # A run holds this lock, whoever started it.
+        lock="@{XDG_DATA_HOME:-@HOME/.local/share}/nightshift/lock"
+        if [ -e "@lock" ] && ! flock -n "@lock" true; then echo 'Not updated: a run is active.' >&2; exit 4; fi
+        git pull --ff-only --quiet </dev/null || exit 4
+        bash scripts/setup.sh </dev/null 2>&1
+        $WAIT_FOR_BOARD
+    """.trimIndent().replace("@", "$")
 
     private fun request(path: String, body: String?): String {
         // Quoted for the configuration format of curl, then for the shell.

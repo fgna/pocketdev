@@ -94,12 +94,15 @@ class PocketDevTabStateTest {
         assertFalse(state.terminalAvailable)
         val trusted = state.copy(servers = listOf(profile.copy(hostKeySha256 = "pinned")))
         assertTrue(trusted.terminalAvailable)
+        val running = session.copy(command = session.command.copy(running = true))
+        assertTrue("a terminal has its own connection", trusted.copy(sessions = sessions + (SERVER_SESSION_ID to running)).terminalAvailable)
         assertFalse(trusted.copy(connections = emptyMap()).terminalAvailable)
         assertFalse(trusted.copy(sessions = emptyMap()).terminalAvailable)
         val selected = trusted.copy(project = project, tabSelection = WorkspaceTabSelection(tabs, "tab-first"))
         assertEquals("tab-first", selected.commandSessionId)
         assertEquals("first output", selected.command.stdout)
-        assertFalse(selected.terminalAvailable)
+        assertTrue(selected.command.running)
+        assertTrue(selected.terminalAvailable)
     }
 
     @Test fun firstServerCommandStartsAtHomeAndTracksDirectoryAndExitCode() {

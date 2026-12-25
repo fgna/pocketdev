@@ -106,5 +106,28 @@ class TerminalsTest {
         }
     }
 
+    @Test fun aTerminalWorksNextToARunningCommand() = LocalSshd().use { sshd ->
+        Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.NEARBY_WIFI_DEVICES, android.Manifest.permission.POST_NOTIFICATIONS)
+        SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+        val workspace = PocketDevViewModel(app, androidx.lifecycle.SavedStateHandle())
+        await({ workspace.state.value }) { workspace.state.value.terminalAvailable }
+        workspace.setCommand("echo started; sleep 60; echo late")
+        workspace.runCommand()
+        await({ workspace.state.value }) { "started" in workspace.state.value.command.stdout }
+        assertTrue(workspace.state.value.terminalAvailable)
+        val terminals = TerminalsViewModel(app)
+        terminals.show(TerminalPlace(SERVER_SESSION_ID, "server", sshd.profile, workspace.state.value.currentWorkingDirectory!!))
+        val terminal = terminals.state.value.selected!!
+        terminal.type("echo next to it")
+        terminal.shows("next to it")
+        assertTrue(workspace.state.value.command.running)
+        val stopped = java.util.concurrent.CompletableFuture.supplyAsync { kotlinx.coroutines.runBlocking { workspace.stopCommand(SERVER_SESSION_ID) } }
+        await({ workspace.state.value }) { !workspace.state.value.command.running }
+        assertTrue(stopped.get(5, TimeUnit.SECONDS))
+        terminal.type("echo still here")
+        terminal.shows("still here")
+        terminals.close(terminal.id)
+    }
+
     private fun folder(sshd: LocalSshd, name: String) = File(sshd.home, name).apply { mkdirs() }.path
 }

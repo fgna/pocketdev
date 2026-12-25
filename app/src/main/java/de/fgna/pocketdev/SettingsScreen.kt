@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import de.fgna.pocketdev.nightshift.AgentModels
 import de.fgna.pocketdev.nightshift.Choice
 import de.fgna.pocketdev.nightshift.NightshiftState
+import de.fgna.pocketdev.nightshift.UpdateNightshift
 import de.fgna.pocketdev.ssh.LocalPortForwardState
 import de.fgna.pocketdev.ui.MORE_PAGE
 import de.fgna.pocketdev.ui.PocketDevHairlineSurface
@@ -50,7 +51,7 @@ internal fun SettingsMenu(state: PocketDevState, tunnel: LocalPortForwardState, 
             "Terminal",
             if (openTerminals > 0) "$openTerminals open"
             else if (state.terminalAvailable) "In ${state.currentWorkingDirectory}"
-            else if (state.command.running) "Available when the running command has ended" else "Available once the server is connected",
+            else "Available once the server is connected",
             enabled = state.terminalAvailable || openTerminals > 0,
         ) { onNavigate("Terminal") }
         PocketDevSectionLabel("Settings", Modifier.padding(top = 8.dp))
@@ -153,6 +154,7 @@ internal fun NightshiftPage(
     onServer: (String) -> Unit,
     onRefresh: () -> Unit,
     onModels: (AgentModels) -> Unit,
+    onUpdate: () -> Unit,
     onNavigate: (String) -> Unit,
     onBack: () -> Unit,
 ) {
@@ -173,7 +175,7 @@ internal fun NightshiftPage(
             Text("Server", style = MaterialTheme.typography.titleMedium)
             ServerPicker(state.servers, nightshift.serverId.takeIf { id -> state.servers.any { it.id == id } } ?: state.servers.first().id, select = onServer)
         }
-        if (nightshift.enabled && state.servers.isNotEmpty()) NightshiftModels(nightshift, onModels)
+        if (nightshift.enabled && state.servers.isNotEmpty()) NightshiftModels(nightshift, onModels, onUpdate)
     }
 }
 
@@ -181,7 +183,7 @@ internal fun NightshiftPage(
 private val CLAUDE_MODELS = listOf("opus" to "Opus", "sonnet" to "Sonnet", "haiku" to "Haiku")
 
 @Composable
-private fun NightshiftModels(nightshift: NightshiftState, onModels: (AgentModels) -> Unit) {
+private fun NightshiftModels(nightshift: NightshiftState, onModels: (AgentModels) -> Unit, onUpdate: () -> Unit) {
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     val models = nightshift.board?.models
     var typing by remember { mutableStateOf<Pair<AgentModels, Boolean>?>(null) }
@@ -190,7 +192,7 @@ private fun NightshiftModels(nightshift: NightshiftState, onModels: (AgentModels
     nightshift.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = quiet) }
     when {
         nightshift.board == null -> if (nightshift.error == null) Text("Asking the server…", color = quiet)
-        models == null -> Text("Update Nightshift on the server to choose the models here.", color = quiet)
+        models == null -> UpdateNightshift("The installed version cannot change its models from here yet.", nightshift, onUpdate)
         else -> models.forEach { chosen ->
             val names = if (chosen.agent.id == "claude") CLAUDE_MODELS else emptyList()
             fun label(model: String, empty: String) = if (model.isEmpty()) empty else names.toMap()[model] ?: model

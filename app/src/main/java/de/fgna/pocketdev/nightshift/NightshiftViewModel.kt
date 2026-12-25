@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import de.fgna.pocketdev.data.SshProfileRepository
 import de.fgna.pocketdev.ssh.CommandEvent
+import de.fgna.pocketdev.ssh.GitSshAgent
 import de.fgna.pocketdev.ssh.OutputStreamKind
 import de.fgna.pocketdev.ssh.SshjCommandExecutor
 import kotlinx.coroutines.CancellationException
@@ -27,6 +28,9 @@ data class NightshiftState(
     val loading: Boolean = false,
     /** An action was sent and is not answered yet. */
     val acting: Boolean = false,
+    val updating: Boolean = false,
+    /** What the last update printed, if it did not lead to a current version. */
+    val updateLog: String? = null,
     val message: String? = null,
     val error: String? = null,
 )
@@ -93,12 +97,31 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
 
     fun removeRepository(name: String) = act("$name is removed.") { changeRepository(name, add = false) }
 
+    /** Brings the installed version up to date. Afterwards the board shows what it can do. */
+    fun update() {
+        if (_state.value.acting) return
+        _state.update { it.copy(updating = true, updateLog = null) }
+        act("Nightshift is up to date.") {
+            try {
+                val output = run(GitSshAgent.wrap(NightshiftScripts.update()))
+                // The setup also reports problems of the configuration. Whether the update worked is up to the board.
+                val board = NightshiftBoard.parse(NightshiftScripts.parse(run(NightshiftScripts.load(false))), "")
+                if (board.models == null) {
+                    _state.update { it.copy(updateLog = output.trim().lines().takeLast(LOG_LINES).joinToString("\n")) }
+                    error("The update did not lead to a current version.")
+                }
+            } finally {
+                _state.update { it.copy(updating = false) }
+            }
+        }
+    }
+
     private suspend fun changeRepository(name: String, add: Boolean) {
         try {
             run(NightshiftScripts.repository(name, add))
         } catch (error: IllegalStateException) {
             val reason = error.message.orEmpty().removePrefix("nightshift: ")
-            throw IllegalStateException(if ("invalid choice" in reason) "Update Nightshift on the server first: run its scripts/setup.sh again." else reason)
+            throw IllegalStateException(if ("invalid choice" in reason) "This needs a newer Nightshift." else reason)
         }
     }
 
@@ -157,6 +180,7 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private companion object {
+        const val LOG_LINES = 20
         const val KEY_ENABLED = "enabled"
         const val KEY_SERVER = "server"
     }
