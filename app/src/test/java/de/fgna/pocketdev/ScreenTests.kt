@@ -3,8 +3,10 @@ package de.fgna.pocketdev
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.ComposeTestRule
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.waitUntilAtLeastOneExists
 import androidx.lifecycle.ViewModelProvider
@@ -24,6 +26,14 @@ internal fun openedTabs(app: android.app.Application): androidx.lifecycle.SavedS
 @OptIn(ExperimentalTestApi::class)
 internal fun ComposeTestRule.openProject(name: String) {
     val card = hasText(name) and hasClickAction()
-    waitUntilAtLeastOneExists(card, 90_000)
+    waitUntil(90_000) {
+        onAllNodes(card).fetchSemanticsNodes().isNotEmpty().also { shown ->
+            // Projects that are up to date may be folded.
+            if (!shown) onAllNodes(hasText("up to date", substring = true) and hasClickAction()).run { if (fetchSemanticsNodes().isNotEmpty()) onFirst().performSemanticsAction(SemanticsActions.OnClick) }
+        }
+    }
     onNode(card).performSemanticsAction(SemanticsActions.OnClick)
 }
+
+@OptIn(ExperimentalTestApi::class)
+internal fun ComposeTestRule.waitForOverview() = waitUntilAtLeastOneExists(hasContentDescription("Sort projects"), 90_000)

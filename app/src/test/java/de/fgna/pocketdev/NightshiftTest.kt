@@ -81,13 +81,15 @@ class NightshiftTest {
         var roles = JSONObject().put("implementer", "auto").put("reviewer", "auto")
         /** Holds back answers about the board, but not to actions. */
         @Volatile var slow: java.util.concurrent.CountDownLatch? = null
+        /** Requests for the board whose answer is decided, even if it is still held back. */
+        val reads = java.util.concurrent.atomic.AtomicInteger()
         private val threads = java.util.concurrent.Executors.newCachedThreadPool()
         private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
             executor = threads
             createContext("/") { exchange ->
                 val body = exchange.requestBody.readBytes().decodeToString()
                 val (status, answer) = if (exchange.requestHeaders.getFirst("X-Nightshift-Key") != key) 403 to JSONObject().put("error", "Wrong or missing key.")
-                    else if (exchange.requestMethod == "GET") 200 to state().also { slow?.await() }
+                    else if (exchange.requestMethod == "GET") 200 to state().also { val gate = slow; reads.incrementAndGet(); gate?.await() }
                     else post(exchange.requestURI.path, JSONObject(body))
                 val bytes = answer.toString().toByteArray()
                 exchange.sendResponseHeaders(status, bytes.size.toLong())
@@ -160,13 +162,18 @@ class NightshiftTest {
                 // What needs the owner comes first.
                 waitFor("Which \"name\" should it have?")
                 waitFor("Last 24 h: 2 merged, 1 stopped")
+                click("Limits: enough left")
                 waitFor("Claude, 5 h · 60 % left")
+                click("Limits: enough left")
                 compose.onNode(hasText("Answer") and hasClickAction()).assertIsNotEnabled()
                 compose.onNode(hasText("Merge") and hasClickAction()).assert(SemanticsMatcher.expectValue(SuggestedKey, true))
                 compose.onNode(hasText("Start now")).assert(SemanticsMatcher.expectValue(SuggestedKey, false))
                 picture("n1")
                 val answer = "It's \"Save\" \\ 100 %s @me\n\$(touch pwned)"
                 compose.onNode(hasSetTextAction() and hasText("Your answer")).performTextReplacement(answer)
+                // The reply that is being written is the next step now.
+                waitFor(hasText("Answer") and SemanticsMatcher.expectValue(SuggestedKey, true))
+                compose.onAllNodes(SemanticsMatcher.expectValue(SuggestedKey, true)).assertCountEquals(1)
                 click("Answer"); sent(1)
                 assertEquals("/api/queue", board.requests[0].first)
                 assertEquals(answer, board.requests[0].second.getString("answer"))
@@ -178,14 +185,23 @@ class NightshiftTest {
                 click("Merge"); sent(2)
                 waitFor("#3 is merged.")
 
+                click("Agents are chosen automatically")
                 click("Automatic ▾"); click("Codex"); sent(3)
                 assertEquals("codex", board.requests[2].second.getString("reviewer"))
                 waitFor("Codex ▾")
+                waitFor("Any free agent implements, Codex reviews")
+                // Queued work waits for a start.
+                waitFor(hasText("Start now") and isEnabled() and SemanticsMatcher.expectValue(SuggestedKey, true))
                 click("Automatic ▾"); click("Codex"); sent(4)
                 waitFor("To review its own work, claude needs a review_model.")
 
-                // Queued work waits for a start.
-                waitFor(hasText("Start now") and isEnabled() and SemanticsMatcher.expectValue(SuggestedKey, true))
+                // What does not need the owner is one line with a menu.
+                picture("n4")
+                compose.onNodeWithContentDescription("Options for #2").performScrollTo().performClick()
+                waitFor("Remove from the queue"); waitFor("Do next"); click("Open on GitHub")
+
+                // The models are the next step while they are in the way.
+                waitFor(hasText("Start now") and isEnabled() and SemanticsMatcher.expectValue(SuggestedKey, false))
                 click("Start now"); sent(5)
                 waitFor("me/app issue #1: testing")
                 assertEquals("Following a run is no command of the user", 0, SshjCommandExecutor.activeUserCommandCount())
@@ -292,6 +308,16 @@ class NightshiftTest {
         assertEquals("claude", board("claude", "claude", agent("claude"), full, log = claudeOut).loggedOut?.id)
     }
 
+    @Test fun oneLineNamesTheAgentsAndOnlyLowLimits() {
+        fun agent(id: String, vararg used: Float) = Agent(id, used.map { QuotaWindow("5 h", it, null) }, 0.0, null)
+        fun board(implementer: String, reviewer: String, vararg agents: Agent) = NightshiftBoard(
+            emptyList(), emptyList(), emptyList(), agents.toList(), implementer, reviewer, "", false, "", 0, 0, "")
+        assertEquals("Claude implements, any free agent reviews", board("claude", "auto", agent("claude")).rolesInWords)
+        assertEquals("Limits are not known yet", board("auto", "auto", agent("claude")).limitsInWords)
+        assertEquals("Limits: enough left", board("auto", "auto", agent("claude", 80f)).limitsInWords)
+        assertEquals("Limits: Claude, 5 h 14 %, Codex, 5 h 0 % left", board("auto", "auto", agent("claude", 86f), agent("codex", 100f, 3f)).limitsInWords)
+    }
+
     @Test fun aSlowRefreshDoesNotHideWhyAnActionFailed(): Unit = LocalSshd().use { sshd ->
         FakeBoard().use { board ->
             install(sshd, "echo '${board.url}'")
@@ -315,6 +341,48 @@ class NightshiftTest {
             answers.countDown()
             await { !it.loading }
             assertEquals("To review its own work, claude needs a review_model.", nightshift.state.value.error)
+        }
+    }
+
+    @Test fun theAnswerThatWasRequestedLastCounts(): Unit = LocalSshd().use { sshd ->
+        FakeBoard().use { board ->
+            install(sshd, "echo '${board.url}'")
+            SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+            for (olderFirst in listOf(true, false)) {
+                board.roles = JSONObject().put("implementer", "auto").put("reviewer", "auto")
+                val nightshift = de.fgna.pocketdev.nightshift.NightshiftViewModel(app)
+                fun await(what: String, condition: () -> Boolean) {
+                    val end = System.nanoTime() + 90_000_000_000
+                    while (!condition()) {
+                        assertTrue("$what timed out, older first: $olderFirst, ${nightshift.state.value}", System.nanoTime() < end)
+                        Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(20, java.util.concurrent.TimeUnit.MILLISECONDS)
+                        Thread.sleep(5)
+                    }
+                }
+                val before = board.reads.get()
+                val (older, newer) = List(2) { java.util.concurrent.CountDownLatch(1) }
+                board.slow = older
+                nightshift.refresh()
+                await("the first request") { board.reads.get() == before + 1 }
+                board.slow = newer
+                nightshift.choose("claude", "codex")
+                await("the second request") { board.reads.get() == before + 2 }
+                board.slow = null
+                if (olderFirst) {
+                    older.countDown()
+                    await("the older answer") { nightshift.state.value.board?.reviewer == "auto" }
+                    newer.countDown()
+                    await("the newer answer") { !nightshift.state.value.acting }
+                } else {
+                    newer.countDown()
+                    await("the newer answer") { !nightshift.state.value.acting }
+                    older.countDown()
+                    // Nothing visible tells that an answer was dropped, so it gets the time to arrive.
+                    val end = System.nanoTime() + 1_500_000_000
+                    await("the older answer") { System.nanoTime() > end }
+                }
+                assertEquals("older first: $olderFirst", "codex", nightshift.state.value.board!!.reviewer)
+            }
         }
     }
 

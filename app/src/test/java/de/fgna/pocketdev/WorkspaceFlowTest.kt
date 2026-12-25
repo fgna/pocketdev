@@ -192,7 +192,7 @@ class WorkspaceFlowTest {
         ProjectConfigRepository(app).upsert(ProjectConfig("app", File(sshd.home, "app").path, "", "", actionProfileId = "docker-compose"))
         ActivityScenario.launch(InteractiveMainActivity::class.java).use {
             // The app starts with all projects and without open tabs.
-            waitFor("Sort: Date of main ↓")
+            compose.waitForOverview()
             compose.openProject("app")
             waitFor("1 new commit on main")
             waitFor("Sync · 1 commit of origin/main missing")
@@ -218,7 +218,7 @@ class WorkspaceFlowTest {
         SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
         ProjectConfigRepository(app).upsert(ProjectConfig("tool", project.path, "(cd android && ./gradlew test)", "(cd android && ./gradlew assembleDebug)"))
         ActivityScenario.launch(InteractiveMainActivity::class.java).use {
-            waitFor("Sort: Date of main ↓")
+            compose.waitForOverview()
             compose.openProject("tool")
             val test = hasText("Test") and hasClickAction()
             // The check at the start finds no app, so the button disappears by itself and stays in the menu.
@@ -261,7 +261,7 @@ class WorkspaceFlowTest {
         }
         fun gone(text: String) = compose.waitUntilDoesNotExist(hasText(text), 90_000)
         ActivityScenario.launch(InteractiveMainActivity::class.java).use {
-            waitFor("Sort: Date of main ↓")
+            compose.waitForOverview()
             click("Workspace")
             waitFor("No project is open. Choose one in the overview.")
             click("Open a project")
@@ -371,12 +371,12 @@ class WorkspaceFlowTest {
             waitFor("Pull main")
             click("Overview")
             waitFor("Checked just now")
-            waitFor("Sort: Date of main ↓")
+            compose.waitForOverview()
             compose.waitUntilDoesNotExist(hasText("Not checked yet"), 90_000)
             compose.openProject("other")
             waitFor(sshd.home.path)
             back()
-            waitFor("Sort: Date of main ↓")
+            compose.waitForOverview()
             compose.openProject("app")
             waitFor(project.path)
             click("More")

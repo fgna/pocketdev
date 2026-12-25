@@ -96,8 +96,9 @@ class SeveralAppsTest {
 
             // An app that was never used is offered, but does not count as outdated.
             click(hasText("Overview") and hasClickAction())
+            waitFor(hasText("Everything is up to date"))
+            click(hasContentDescription("Details of LightScenes"))
             waitFor(hasText("Not on this phone yet"))
-            waitFor(hasText("Up to date"))
             picture("a3-overview")
             click(hasText("Get APK") and hasClickAction())
             waitFor(hasText("Retrieve APK — APK ready"))
@@ -113,7 +114,8 @@ class SeveralAppsTest {
             waitFor(hasText("Latest APK is installed", substring = true))
             compose.onNode(hasText("Open APK")).assertDoesNotExist()
             click(hasText("Overview") and hasClickAction())
-            waitFor(hasText("Unknown"))
+            waitFor(hasText("1 project is unclear"))
+            waitFor(hasText("Saugi: The installed version has an unknown origin"))
             picture("a4-overview")
         }
     }

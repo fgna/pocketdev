@@ -2,6 +2,10 @@
 
 PocketDev starts with the **Overview**, and one tap at the top returns to it. It shows which projects have changes on main that are not yet on the server, built or installed. The check already runs when you open PocketDev, or return to it after more than five minutes, and again when you open the page or tap **Refresh**. Each project appears as soon as it is done. Nothing is checked while PocketDev is closed.
 
+One sentence at the top sums up all projects, for example **2 projects have something new**. These come first, each with its reason. Only the action of the first one stands out. Projects whose state is unclear follow. Those that are up to date share one line; tap it to see them.
+
+The arrow next to a project shows everything that is known about it: server, stages, several apps, pull requests and issues.
+
 Tap a project to open its tab, and use Back to return. Tabs stay open until PocketDev is restarted. A bold name means that something finished there since you last looked. **Get APK** opens the project and starts the [Get APK](get-apk.md) workflow. Installing always needs your confirmation. If a Test or Build command asks for confirmation, start it in the project.
 
 The project tab always says the same in one sentence, for example **Latest APK is installed** or **2 new commits on main**. Only the next useful action stands out: **Get APK**, **Open APK**, **Update server** or **Pull main**. If everything is current, none does, and the stages of the last Get APK are under **APK details**. The stages follow below the sentence if something is to be done; while those of [Get APK](get-apk.md) are visible, only if the project is blocked or its status is unknown. The status is checked again after each command, download or Get APK in that project, when you tap **Refresh** there, and when you change the project after more than five minutes.
@@ -18,7 +22,7 @@ A check downloads new commits of main without changing `origin/main`. It never p
 
 Projects without an Android app show this under **APK** and have only the Sync stage. **Get APK** appears once a check has found an Android app: its Gradle files use the Android plugin, an APK exists, or the project has its own Build command. An app that was never built shows **No APK built yet**. The project itself also hides its **Get APK** button then; it stays available under **More**.
 
-If a project has [several apps](get-apk.md#several-apps-in-one-project), each is listed with its own state and its own **Get APK**. An app that you never downloaded with PocketDev says **Not on this phone yet** and does not affect the status of the project.
+If a project has [several apps](get-apk.md#several-apps-in-one-project), the overview names the one that matters most. The arrow lists each with its own state and its own **Get APK**. An app that you never downloaded with PocketDev says **Not on this phone yet** and does not affect the status of the project.
 
 ## Projects with a part on the server
 
@@ -35,7 +39,7 @@ PocketDev recognizes an APK by its SHA-256 and remembers the commit when **Get A
 
 If another app on the phone installed the current version, for example an automatic update by Freya Droid, the project says so: **Installed by Freya Droid · 5 minutes ago**. PocketDev notices such an installation at once while it is open, otherwise when you return. Android names the installing app, but not whether you confirmed the update yourself.
 
-The state stays **Unknown** if the APK was built or installed in another way, or was never downloaded with PocketDev. Local edits in the checkout are fine as long as the APK was built with exactly the same ones; the Sync line names an edited file. Results from before this function are unknown as well. Run Get APK once and install the result.
+The state stays unclear if the APK was built or installed in another way, or was never downloaded with PocketDev. Local edits in the checkout are fine as long as the APK was built with exactly the same ones; the Sync line names an edited file. Results from before this function are unknown as well. Run Get APK once and install the result.
 
 If a check fails, the last known values stay visible and are marked as such, but the project counts as unknown. An app without a launcher icon is reported as not found on the phone, because Android hides it from other apps.
 
@@ -48,4 +52,4 @@ Drafts are counted, and pull requests are not counted as issues. Tap a number to
 
 ## Order
 
-The project with the newest commit on main comes first. **Sort** also offers status, name, pull requests and issues. Choose the same entry again to reverse the order. Unknown values are always last.
+The project with the newest commit on main comes first. The menu at the top right also sorts by status, name, pull requests and issues. Choose the same entry again to reverse the order. What has something new always comes before the rest. Unknown values are always last.

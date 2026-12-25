@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.text.format.DateUtils
 import android.widget.Toast
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +27,9 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -44,6 +48,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -51,6 +60,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import de.fgna.pocketdev.checks.Card
 import de.fgna.pocketdev.checks.Quiet
+import de.fgna.pocketdev.R
 import de.fgna.pocketdev.SettingsPage
 import de.fgna.pocketdev.ui.HEADER_HEIGHT
 import de.fgna.pocketdev.ui.NIGHTSHIFT_PAGE
@@ -80,6 +90,7 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, p
     var column by rememberSaveable { mutableStateOf<Column?>(null) }
     var repository by rememberSaveable { mutableStateOf<String?>(null) }
     var choosing by rememberSaveable { mutableStateOf(false) }
+    var answering by rememberSaveable { mutableStateOf<String?>(null) }
     if (choosing && state.board != null) {
         NightshiftRepositories(state.board.repositories, projects, state, vm::addRepository, vm::removeRepository, vm::update) { choosing = false }
         return
@@ -101,8 +112,12 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, p
         if (state.acting || state.loading && state.board == null) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         val board = state.board
         val shown = board?.items.orEmpty().filter { repository == null || it.repository == repository }
-        // What needs the owner comes first, then what is going on.
-        val selected = column ?: Column.entries.firstOrNull { it != Column.MERGED && shown.any { item -> item.column == it } } ?: Column.OPEN
+        val waiting = shown.filter { it.column == Column.STOPPED }
+        val lists = Column.entries.filter { it != Column.STOPPED && (it != Column.RUNNING || shown.any { item -> item.column == it }) }
+        val selected = column?.takeIf { it in lists } ?: lists.firstOrNull { it != Column.MERGED && shown.any { item -> item.column == it } } ?: Column.OPEN
+        // At most one action stands out: a reply that is being written, then what can be merged, then the run.
+        val next = (waiting.firstOrNull { it.question && it.key == answering } ?: waiting.firstOrNull { it.ready })?.key
+        val needsModel = state.error?.let { "review_model" in it || "second model" in it } == true
         LazyColumn(
             modifier = Modifier.fillMaxSize().navigationBarsPadding().padding(horizontal = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -111,19 +126,24 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, p
                 Column(modifier = Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     // An agent needs a second model to review its own work.
-                    if (state.error?.let { "review_model" in it || "second model" in it } == true) TextButton(onClick = { onNavigate(SettingsPage.NIGHTSHIFT.title) }) { Text("Choose models") }
+                    if (needsModel) TextButton(onClick = { onNavigate(SettingsPage.NIGHTSHIFT.title) }) { Text("Choose models") }
                     if (state.error != null && board != null) Quiet("The values below are older.")
                     state.message?.let { Quiet(it) }
                     board?.problems?.forEach { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                    if (board != null) {
-                        RunCard(board, state.acting, vm, onNavigate)
-                        AgentsCard(board, state.acting, vm::choose)
+                    if (waiting.isNotEmpty()) Section(Column.STOPPED.label)
+                }
+            }
+            items(waiting, key = { it.key }) { item ->
+                WaitingCard(item, state.acting, suggested = next == item.key, vm) { typed -> if (typed) answering = item.key else if (answering == item.key) answering = null }
+            }
+            if (board != null) {
+                item(key = "run") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Section("Run")
+                        RunCard(board, state.acting, mayStandOut = next == null && !needsModel, vm, onNavigate) { choosing = true }
                         Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column.entries.forEach { entry ->
-                                FilterChip(entry == selected, { column = entry }, { Text("${entry.label} ${shown.count { it.column == entry }}") })
-                            }
+                            lists.forEach { entry -> FilterChip(entry == selected, { column = entry }, { Text("${entry.label} ${shown.count { it.column == entry }}") }) }
                         }
-                        QuietButton(onClick = { choosing = true }) { Text("Repositories (${board.repositories.size})") }
                         if (board.repositories.size > 1) Choice(
                             repository?.substringAfter('/') ?: "All repositories",
                             listOf(null to "All repositories") + board.repositories.map { it to it.substringAfter('/') },
@@ -131,26 +151,60 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, p
                         if (shown.none { it.column == selected }) Quiet(selected.empty)
                     }
                 }
+                items(shown.filter { it.column == selected }, key = { it.key }) { ItemRow(it, state.acting, vm) }
             }
-            items(shown.filter { it.column == selected }, key = { "${it.repository}#${it.number}" }) { ItemCard(it, state.acting, vm) }
         }
+    }
+}
+
+private val BoardItem.key get() = "$repository#$number"
+
+@Composable
+private fun Section(title: String) = Text(
+    title, modifier = Modifier.padding(start = 4.dp, top = 4.dp).semantics { heading() },
+    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+)
+
+/** One line that opens something: a page or dialog, or with [expanded] what follows below it. */
+@Composable
+private fun Line(text: String, expanded: Boolean? = null, enabled: Boolean = true, onClick: () -> Unit) {
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    Row(
+        modifier = Modifier.fillMaxWidth().clickable(enabled = enabled, role = Role.Button, onClick = onClick).heightIn(min = 48.dp).padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(text, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Text(when (expanded) { null -> "›"; true -> "▴"; false -> "▾" }, style = MaterialTheme.typography.titleLarge, color = quiet, modifier = Modifier.clearAndSetSemantics { })
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RunCard(board: NightshiftBoard, acting: Boolean, vm: NightshiftViewModel, onNavigate: (String) -> Unit) = Card {
+private fun RunCard(board: NightshiftBoard, acting: Boolean, mayStandOut: Boolean, vm: NightshiftViewModel, onNavigate: (String) -> Unit, onRepositories: () -> Unit) = Card {
     var choosingTime by remember { mutableStateOf(false) }
     var showLog by rememberSaveable { mutableStateOf(false) }
-    Text(if (board.active) "A run is active" else "No run is active", style = MaterialTheme.typography.titleMedium)
-    if (board.active) Text(board.status.ifBlank { "Starting…" }, style = MaterialTheme.typography.bodyMedium)
-    else Quiet(if (board.nightly.isEmpty()) "Queued: ${board.count(Column.QUEUED)}" else "Queued: ${board.count(Column.QUEUED)} · next run at ${board.nightly}")
-    val shortage = if (board.active || board.count(Column.QUEUED) == 0) null else board.shortage(System.currentTimeMillis())
+    var showAgents by rememberSaveable { mutableStateOf(false) }
+    var showLimits by rememberSaveable { mutableStateOf(false) }
+    val queued = board.count(Column.QUEUED)
+    val shortage = if (board.active || queued == 0) null else board.shortage(System.currentTimeMillis())
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(if (board.active) "A run is active" else if (board.nightly.isEmpty()) "No run is active" else "Next run at ${board.nightly}", style = MaterialTheme.typography.titleMedium)
+            if (board.active) Text(board.status.ifBlank { "Starting…" }, style = MaterialTheme.typography.bodyMedium)
+            else Quiet(if (queued == 0) "Nothing is queued" else "$queued queued")
+        }
+        // Queued work without a planned start waits for the owner.
+        SuggestedButton(
+            mayStandOut && shortage == null && !board.active && board.nightly.isEmpty() && queued > 0,
+            enabled = !acting, onClick = { vm.start(!board.active) },
+        ) { Text(if (board.active) "Stop run" else "Start now") }
+    }
     if (shortage != null) {
         val until = shortage.untilMs?.let { " until ${weekdayAndTime(it)}" }.orEmpty()
         Text("${shortage.agent.label} has no capacity left$until. A run needs it to ${if (shortage.reviews) "review" else "implement"} and would end at once.", style = MaterialTheme.typography.bodyMedium)
         shortage.substitute?.let { (free, needsModel) ->
-            SuggestedButton(true, modifier = Modifier.fillMaxWidth(), enabled = !acting, onClick = {
+            SuggestedButton(mayStandOut, modifier = Modifier.fillMaxWidth(), enabled = !acting, onClick = {
                 when {
                     needsModel -> onNavigate(SettingsPage.NIGHTSHIFT.title)
                     shortage.reviews -> vm.choose(board.implementer, free.id)
@@ -169,17 +223,17 @@ private fun RunCard(board: NightshiftBoard, acting: Boolean, vm: NightshiftViewM
         Text("In the last run, the login of ${loggedOut.label} on the server was missing or expired.$login", style = MaterialTheme.typography.bodyMedium)
         QuietButton(onClick = { onNavigate("Terminal") }) { Text("Open terminal") }
     } else if (shortage == null) board.notAvailable?.let { Quiet("Last run: $it") }
-    // Queued work without a planned start waits for the owner.
-    SuggestedButton(
-        shortage == null && !board.active && board.nightly.isEmpty() && board.count(Column.QUEUED) > 0, modifier = Modifier.fillMaxWidth(),
-        enabled = !acting, onClick = { vm.start(!board.active) },
-    ) { Text(if (board.active) "Stop run" else "Start now") }
-    FlowRow {
-        QuietButton(onClick = { choosingTime = true }, enabled = !acting) { Text(if (board.nightly.isEmpty()) "Start every night…" else "Every night at ${board.nightly}") }
-        if (board.log.isNotBlank()) QuietButton(onClick = { showLog = !showLog }) { Text(if (showLog) "Hide log" else "Log") }
+    Line(board.rolesInWords, showAgents, onClick = { showAgents = !showAgents })
+    if (showAgents) Roles(board, acting, vm::choose)
+    if (board.agents.isNotEmpty()) {
+        Line(board.limitsInWords, showLimits, onClick = { showLimits = !showLimits })
+        if (showLimits) Limits(board)
     }
-    if (showLog && board.log.isNotBlank()) SelectionContainer {
-        Text(board.log, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+    Line(if (board.nightly.isEmpty()) "Start every night…" else "Every night at ${board.nightly}", enabled = !acting, onClick = { choosingTime = true })
+    Line("Repositories (${board.repositories.size})", onClick = onRepositories)
+    if (board.log.isNotBlank()) {
+        Line(if (board.active) "Log" else "Log of the last runs", showLog, onClick = { showLog = !showLog })
+        if (showLog) SelectionContainer { Text(board.log, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
     }
     if (choosingTime) {
         val time = board.nightly.split(':').mapNotNull(String::toIntOrNull)
@@ -209,8 +263,7 @@ private fun weekdayAndTime(at: Long): String =
     DateUtils.formatDateTime(LocalContext.current, at, DateUtils.FORMAT_SHOW_WEEKDAY or DateUtils.FORMAT_ABBREV_WEEKDAY or DateUtils.FORMAT_SHOW_TIME)
 
 @Composable
-private fun AgentsCard(board: NightshiftBoard, acting: Boolean, onChoose: (String, String) -> Unit) = Card {
-    Text("Agents", style = MaterialTheme.typography.titleMedium)
+private fun Roles(board: NightshiftBoard, acting: Boolean, onChoose: (String, String) -> Unit) {
     val options = listOf(NightshiftBoard.AUTOMATIC to "Automatic") + board.agents.map { it.id to it.label }
     fun label(id: String) = options.firstOrNull { it.first == id }?.second ?: id
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -221,6 +274,10 @@ private fun AgentsCard(board: NightshiftBoard, acting: Boolean, onChoose: (Strin
         Text("Reviews", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
         Choice(label(board.reviewer), options, !acting) { onChoose(board.implementer, it) }
     }
+}
+
+@Composable
+private fun Limits(board: NightshiftBoard) {
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     board.agents.forEach { agent ->
         agent.maxUsd?.let { Quiet(String.format(Locale.ROOT, "%s · $%.2f of $%.2f in the last run", agent.label, agent.usd, it)) }
@@ -246,31 +303,22 @@ internal fun <T> Choice(selected: String, options: List<Pair<T, String>>, enable
 }
 
 @Composable
-private fun ItemCard(item: BoardItem, acting: Boolean, vm: NightshiftViewModel) = Card {
+private fun WaitingCard(item: BoardItem, acting: Boolean, suggested: Boolean, vm: NightshiftViewModel, onTyping: (Boolean) -> Unit) = Card {
     val context = LocalContext.current
     var answer by rememberSaveable { mutableStateOf("") }
     var confirmMerge by remember { mutableStateOf(false) }
-    Quiet(listOfNotNull(
-        item.repository.substringAfter('/'), "${item.kind} #${item.number}", "next".takeIf { item.next }, item.minutes?.let { "$it min" },
-        *item.labels.toTypedArray(),
-    ).joinToString(" · "))
+    Quiet(item.origin)
     Text(item.title, style = MaterialTheme.typography.titleMedium)
     if (item.note.isNotBlank()) Text(item.note, style = MaterialTheme.typography.bodyMedium)
-    val stopped = item.column == Column.STOPPED
-    if (stopped && !item.ready) OutlinedTextField(
-        value = answer, onValueChange = { answer = it }, modifier = Modifier.fillMaxWidth(), minLines = 2, enabled = !acting,
+    if (!item.ready) OutlinedTextField(
+        value = answer, onValueChange = { answer = it; onTyping(it.isNotBlank()) }, modifier = Modifier.fillMaxWidth(), minLines = 2, enabled = !acting,
         label = { Text(if (item.question) "Your answer" else "Hint for the next attempt (optional)") },
         supportingText = { Text("Becomes a comment on GitHub.") },
     )
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-        if (item.ready) SuggestedButton(true, enabled = !acting, onClick = { confirmMerge = true }) { Text("Merge") }
-        if (stopped) SuggestedButton(item.question && answer.isNotBlank(), enabled = !acting && (!item.question || answer.isNotBlank()), onClick = { vm.queue(item, true, answer = answer) }) {
+        if (item.ready) SuggestedButton(suggested, enabled = !acting, onClick = { confirmMerge = true }) { Text("Merge") }
+        SuggestedButton(suggested && item.question && answer.isNotBlank(), enabled = !acting && (!item.question || answer.isNotBlank()), onClick = { vm.queue(item, true, answer = answer) }) {
             Text(if (item.question) "Answer" else "Try again")
-        }
-        if (item.column == Column.OPEN && item.canQueue) SuggestedButton(false, enabled = !acting, onClick = { vm.queue(item, true) }) { Text("Queue") }
-        if (item.column == Column.QUEUED) {
-            if (!item.next) SuggestedButton(false, enabled = !acting, onClick = { vm.queue(item, true, first = true) }) { Text("Do next") }
-            QuietButton(enabled = !acting, onClick = { vm.queue(item, false) }) { Text("Remove") }
         }
         QuietButton(onClick = { open(context, item.url) }) { Text("Open on GitHub") }
         if (item.pullUrl.isNotEmpty()) QuietButton(onClick = { open(context, item.pullUrl) }) { Text("Pull request") }
@@ -282,6 +330,37 @@ private fun ItemCard(item: BoardItem, acting: Boolean, vm: NightshiftViewModel) 
         confirmButton = { TextButton(onClick = { confirmMerge = false; vm.merge(item) }) { Text("Merge") } },
         dismissButton = { QuietButton(onClick = { confirmMerge = false }) { Text("Cancel") } },
     )
+}
+
+private val BoardItem.origin get() = listOfNotNull(
+    repository.substringAfter('/'), "$kind #$number", "next".takeIf { next }, minutes?.let { "$it min" }, *labels.toTypedArray(),
+).joinToString(" · ")
+
+/** An item that does not need the owner. */
+@Composable
+private fun ItemRow(item: BoardItem, acting: Boolean, vm: NightshiftViewModel) = Card {
+    val context = LocalContext.current
+    var menu by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(modifier = Modifier.weight(1f)) {
+            Quiet(item.origin)
+            Text(item.title, style = MaterialTheme.typography.bodyLarge)
+            if (item.note.isNotBlank()) Quiet(item.note)
+        }
+        if (item.column == Column.OPEN && item.canQueue) SuggestedButton(false, enabled = !acting, onClick = { vm.queue(item, true) }) { Text("Queue") }
+        Box {
+            IconButton(onClick = { menu = true }) { Icon(painterResource(R.drawable.ic_more), contentDescription = "Options for #${item.number}") }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                @Composable fun entry(text: String, enabled: Boolean = true, action: () -> Unit) = DropdownMenuItem(text = { Text(text) }, enabled = enabled, onClick = { menu = false; action() })
+                if (item.column == Column.QUEUED) {
+                    if (!item.next) entry("Do next", !acting) { vm.queue(item, true, first = true) }
+                    entry("Remove from the queue", !acting) { vm.queue(item, false) }
+                }
+                entry("Open on GitHub") { open(context, item.url) }
+                if (item.pullUrl.isNotEmpty()) entry("Pull request") { open(context, item.pullUrl) }
+            }
+        }
+    }
 }
 
 private fun open(context: Context, url: String) {
