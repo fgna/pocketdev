@@ -1,0 +1,209 @@
+package de.fgna.pocketdev
+
+import android.Manifest
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.test.core.app.ActivityScenario
+import com.sun.net.httpserver.HttpServer
+import de.fgna.pocketdev.data.SshProfileRepository
+import de.fgna.pocketdev.nightshift.NightshiftScripts
+import de.fgna.pocketdev.ssh.LocalSshd
+import de.fgna.pocketdev.ssh.SshjCommandExecutor
+import de.fgna.pocketdev.ui.SuggestedKey
+import java.io.File
+import java.net.InetSocketAddress
+import java.util.concurrent.CopyOnWriteArrayList
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.ConscryptMode
+import org.robolectric.annotation.GraphicsMode
+
+/** Real SSH and curl; the board behind them is made up. */
+@OptIn(ExperimentalTestApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w411dp-h914dp-night-420dpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@ConscryptMode(ConscryptMode.Mode.OFF)
+class NightshiftTest {
+    @get:Rule val compose = createEmptyComposeRule()
+    private val app get() = RuntimeEnvironment.getApplication()
+    private val key = "key-that-stays-on-the-server"
+
+    @Before fun prepare() {
+        forgetEarlierApplication()
+        FakeAndroidKeyStore.install()
+        Shadows.shadowOf(app).grantPermissions(Manifest.permission.NEARBY_WIFI_DEVICES, Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    private fun card(number: Int, column: String, title: String) = JSONObject().put("repo", "me/app").put("number", number).put("title", title)
+        .put("column", column).put("kind", "Issue").put("url", "https://github.com/me/app/issues/$number").put("labels", JSONArray())
+        .put("can_queue", column == "open").put("note", "").put("minutes", JSONObject.NULL)
+
+    /** Keeps what a board keeps: columns, roles and whether a run is active. */
+    private inner class FakeBoard : AutoCloseable {
+        val requests = CopyOnWriteArrayList<Pair<String, JSONObject>>()
+        val cards = mutableListOf(
+            card(1, "open", "Add a dark theme"),
+            card(2, "stopped", "Rename the button").put("question", true).put("note", "Which \"name\" should it have?"),
+            card(3, "stopped", "Update the parser").put("ready", true).put("note", "Merging is left to you.").put("pull_url", "https://github.com/me/app/pull/4").put("minutes", 12.4),
+        )
+        private var active = false
+        private var nightly = ""
+        private var roles = JSONObject().put("implementer", "auto").put("reviewer", "auto")
+        private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { exchange ->
+                val body = exchange.requestBody.readBytes().decodeToString()
+                val (status, answer) = if (exchange.requestHeaders.getFirst("X-Nightshift-Key") != key) 403 to JSONObject().put("error", "Wrong or missing key.")
+                    else if (exchange.requestMethod == "GET") 200 to state()
+                    else post(exchange.requestURI.path, JSONObject(body))
+                val bytes = answer.toString().toByteArray()
+                exchange.sendResponseHeaders(status, bytes.size.toLong())
+                exchange.responseBody.use { it.write(bytes) }
+            }
+            start()
+        }
+        val url = "http://127.0.0.1:${server.address.port}/#$key"
+
+        @Synchronized fun state(): JSONObject {
+            val windows = JSONArray().put(JSONObject().put("name", "5 h").put("used", 40.0).put("resets", 1_800_000_000)).put(JSONObject().put("name", "week").put("used", 71.0).put("resets", JSONObject.NULL))
+            fun agent(windows: JSONArray) = JSONObject().put("windows", windows).put("usd", 0).put("max_usd", JSONObject.NULL)
+            return JSONObject().put("cards", JSONArray(cards)).put("repos", JSONArray().put("me/app")).put("errors", JSONArray())
+                .put("quota", JSONObject().put("claude", agent(windows)).put("codex", agent(JSONArray())))
+                .put("roles", roles).put("nightly", nightly).put("day", JSONObject().put("merged", 2).put("stopped", 1))
+                .put("run", JSONObject().put("active", active).put("status", if (active) "me/app issue #1: testing" else ""))
+        }
+
+        @Synchronized private fun post(path: String, body: JSONObject): Pair<Int, JSONObject> {
+            requests += path to body
+            when (path) {
+                "/api/run" -> active = body.getBoolean("start")
+                "/api/roles" -> if (body.getString("implementer") == body.getString("reviewer")) return 400 to JSONObject().put("error", "To review its own work, claude needs a review_model.") else roles = body
+                "/api/queue" -> cards.first { it.getInt("number") == body.getInt("number") }.put("column", if (body.getBoolean("queued")) "queued" else "open").put("question", false)
+                "/api/merge" -> cards.first { it.getInt("number") == body.getInt("number") }.put("column", "merged").put("ready", false)
+            }
+            return 200 to JSONObject()
+        }
+
+        override fun close() = server.stop(0)
+    }
+
+    private fun install(sshd: LocalSshd, script: String) = File(sshd.home, ".local/bin/nightshift").apply {
+        parentFile!!.mkdirs(); writeText("#!/bin/sh\n$script\n"); setExecutable(true, false)
+    }
+
+    @Test fun nightshiftIsShownOnRequestAndControlled(): Unit = LocalSshd().use { sshd ->
+        FakeBoard().use { board ->
+            install(sshd, "echo '${board.url}'")
+            SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+            ActivityScenario.launch(InteractiveMainActivity::class.java).use { scenario ->
+                fun picture(name: String) = System.getenv("POCKETDEV_SCREENSHOTS")?.let { folder ->
+                    compose.waitForIdle()
+                    scenario.onActivity { activity ->
+                        val view = activity.window.decorView
+                        val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { view.draw(Canvas(it)) }
+                        File(folder, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                    }
+                }
+                fun waitFor(matcher: SemanticsMatcher) = compose.waitUntilAtLeastOneExists(matcher, 20_000)
+                fun waitFor(text: String) = waitFor(hasText(text, substring = true))
+                fun click(text: String) {
+                    val button = hasText(text) and hasClickAction() and isEnabled()
+                    waitFor(button)
+                    compose.onAllNodes(button).onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+                }
+                fun sent(count: Int) = runCatching { compose.waitUntil(20_000) { compose.onAllNodes(isRoot()).fetchSemanticsNodes(); board.requests.size == count } }.onFailure { picture("n-failed") }.getOrThrow()
+
+                waitFor("Workspace")
+                compose.onNode(hasText("Nightshift")).assertDoesNotExist()
+                click("Settings"); click("Nightshift")
+                compose.onNode(hasText("Show Nightshift at the top")).performClick()
+                click("Nightshift")
+
+                // What needs the owner comes first.
+                waitFor("Which \"name\" should it have?")
+                waitFor("Last 24 h: 2 merged, 1 stopped")
+                waitFor("Claude, 5 h · 60 % left")
+                compose.onNode(hasText("Answer") and hasClickAction()).assertIsNotEnabled()
+                compose.onNode(hasText("Merge") and hasClickAction()).assert(SemanticsMatcher.expectValue(SuggestedKey, true))
+                compose.onNode(hasText("Start now")).assert(SemanticsMatcher.expectValue(SuggestedKey, false))
+                picture("n1")
+                val answer = "It's \"Save\" \\ 100 %s @me\n\$(touch pwned)"
+                compose.onNode(hasSetTextAction() and hasText("Your answer")).performTextReplacement(answer)
+                click("Answer"); sent(1)
+                assertEquals("/api/queue", board.requests[0].first)
+                assertEquals(answer, board.requests[0].second.getString("answer"))
+                waitFor("#2 is queued.")
+
+                click("Merge")
+                waitFor("Merge #3?")
+                assertEquals("Merging needs a confirmation", 1, board.requests.size)
+                click("Merge"); sent(2)
+                waitFor("#3 is merged.")
+
+                click("Automatic ▾"); click("Codex"); sent(3)
+                assertEquals("codex", board.requests[2].second.getString("reviewer"))
+                waitFor("Codex ▾")
+                click("Automatic ▾"); click("Codex"); sent(4)
+                waitFor("To review its own work, claude needs a review_model.")
+
+                // Queued work waits for a start.
+                waitFor(hasText("Start now") and isEnabled() and SemanticsMatcher.expectValue(SuggestedKey, true))
+                click("Start now"); sent(5)
+                waitFor("me/app issue #1: testing")
+                assertEquals("Following a run is no command of the user", 0, SshjCommandExecutor.activeUserCommandCount())
+                picture("n2")
+                click("Stop run"); sent(6)
+                assertFalse(board.requests[5].second.getBoolean("start"))
+                waitFor("No run is active")
+
+                board.close()
+                click("Refresh")
+                waitFor("The Nightshift board does not answer.")
+                waitFor("The values below are older.")
+            }
+        }
+    }
+
+    @Test fun theKeyIsNoArgumentAndProblemsAreNamed() {
+        for (shell in listOf("bash", "dash")) {
+            val home = java.nio.file.Files.createTempDirectory("pocketdev-nightshift").toFile()
+            fun run(script: String): String {
+                val process = ProcessBuilder(shell, "-c", script).redirectErrorStream(true).apply { environment()["HOME"] = home.path }.start()
+                return process.inputStream.bufferedReader().readText().also { process.waitFor() }
+            }
+            try {
+                val bin = File(home, ".local/bin").apply { mkdirs() }
+                val load = NightshiftScripts.load(fresh = true)
+                assertEquals("Nightshift is not installed on this server.", run(load).trim())
+                fun tool(name: String, text: String) = File(bin, name).apply { writeText("#!/bin/sh\n$text\n"); setExecutable(true) }
+                tool("nightshift", "echo 'http://10.0.0.1:8790/#$key'")
+                tool("curl", "echo \"\$@\" > '$home/arguments'; cat > '$home/config'; printf '{\"error\": \"no\"}\\n%s' 'POCKETDEV_NIGHTSHIFT_STATUS:403'")
+                val refused = assertThrows(IllegalStateException::class.java) { NightshiftScripts.parse(run(load)) }
+                assertEquals("no", refused.message)
+                val arguments = File(home, "arguments").readText()
+                assertFalse(key in arguments)
+                assertEquals("http://10.0.0.1:8790/api/board?fresh", arguments.trim().substringAfterLast(' '))
+                assertEquals("header = \"X-Nightshift-Key: $key\"", File(home, "config").readLines().first())
+                tool("curl", "exit 7")
+                assertEquals("The Nightshift board does not answer. Run on the server: systemctl --user restart nightshift-board", run(load).trim())
+                tool("nightshift", "echo 'nightshift: no configuration' >&2; exit 2")
+                assertEquals("nightshift: no configuration", run(load).trim())
+            } finally {
+                home.deleteRecursively()
+            }
+        }
+    }
+}

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.material3.AlertDialog
@@ -52,6 +53,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
+import de.fgna.pocketdev.nightshift.NightshiftScreen
+import de.fgna.pocketdev.nightshift.NightshiftState
+import de.fgna.pocketdev.nightshift.NightshiftViewModel
 import de.fgna.pocketdev.ssh.SshjCommandExecutor
 import de.fgna.pocketdev.ssh.PtyActivityRegistry
 import de.fgna.pocketdev.ssh.InputPromptDetector
@@ -67,6 +71,8 @@ import de.fgna.pocketdev.checks.ProjectChecks
 import de.fgna.pocketdev.diagnostics.DiagnosticIssueDraft
 import de.fgna.pocketdev.transfer.FileTransferScreen
 import de.fgna.pocketdev.transfer.TransferActivityRegistry
+import de.fgna.pocketdev.ui.LocalNightshiftShown
+import de.fgna.pocketdev.ui.NIGHTSHIFT_PAGE
 import de.fgna.pocketdev.ui.PocketDevTheme
 import de.fgna.pocketdev.workflow.StageStatus
 import kotlinx.coroutines.Dispatchers
@@ -77,6 +83,7 @@ class InteractiveMainActivity : ComponentActivity() {
     private val overview: OverviewViewModel by viewModels()
     private val checks: ChecksViewModel by viewModels()
     private val acceptance: AcceptanceViewModel by viewModels()
+    private val nightshift: NightshiftViewModel by viewModels()
 
     override fun onStart() {
         super.onStart()
@@ -92,7 +99,10 @@ class InteractiveMainActivity : ComponentActivity() {
         setContent {
             val vm: PocketDevViewModel = viewModel()
             PocketDevTheme {
-                PocketDevInteractiveApp(vm, overview, checks, acceptance)
+                val nightshiftState by nightshift.state.collectAsState()
+                CompositionLocalProvider(LocalNightshiftShown provides nightshiftState.enabled) {
+                    PocketDevInteractiveApp(vm, overview, checks, acceptance, nightshift, nightshiftState)
+                }
             }
         }
     }
@@ -111,7 +121,14 @@ class InteractiveMainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun PocketDevInteractiveApp(vm: PocketDevViewModel, overview: OverviewViewModel, checks: ChecksViewModel, acceptance: AcceptanceViewModel) {
+private fun PocketDevInteractiveApp(
+    vm: PocketDevViewModel,
+    overview: OverviewViewModel,
+    checks: ChecksViewModel,
+    acceptance: AcceptanceViewModel,
+    nightshift: NightshiftViewModel,
+    nightshiftState: NightshiftState,
+) {
     val state by vm.state.collectAsState()
     val checksState by checks.state.collectAsState()
     val acceptanceState by acceptance.state.collectAsState()
@@ -132,12 +149,14 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel, overview: OverviewVi
 
     // The app starts with all projects. Opening one there adds its tab to the workspace.
     var showOverview by rememberSaveable { mutableStateOf(state.projects.isNotEmpty() && state.activeTabId == null && !state.setupOpen) }
+    var showNightshift by rememberSaveable { mutableStateOf(false) }
     var checksProjectId by rememberSaveable { mutableStateOf<String?>(null) }
     var acceptanceProjectId by rememberSaveable { mutableStateOf<String?>(null) }
     var checksFromOverview by rememberSaveable { mutableStateOf(false) }
 
     fun navigate(destination: String) {
         showOverview = destination == "Overview"
+        showNightshift = destination == NIGHTSHIFT_PAGE
         checksProjectId = null
         acceptanceProjectId = null
         val page = SettingsPage.entries.firstOrNull { it.title == destination }
@@ -183,7 +202,7 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel, overview: OverviewVi
     var knownBusyTabs by remember { mutableStateOf(emptySet<String>()) }
     val busyTabIds = busyTabs.map { it.id }.toSet()
     val tabOnScreen = state.activeTabId.takeUnless {
-        showOverview || showFiles || showTerminal || settingsPage != null || checksProjectId != null || acceptanceProjectId != null
+        showOverview || showNightshift || showFiles || showTerminal || settingsPage != null || checksProjectId != null || acceptanceProjectId != null
     }
     LaunchedEffect(busyTabIds, tabOnScreen) {
         news = (news + (knownBusyTabs - busyTabIds)).distinct() - setOfNotNull(tabOnScreen)
@@ -205,7 +224,7 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel, overview: OverviewVi
         val project = acceptanceProjectId!!
         if (acceptanceState[project]?.let { it.current != null || it.review != null } == true) acceptance.close(project) else navigate("Workspace")
     }
-    BackHandler(enabled = checksProjectId == null && acceptanceProjectId == null && state.projects.isNotEmpty() && settingsPage == null && !showFiles && !showOverview && !showTerminal && !state.setupOpen) { navigate("Overview") }
+    BackHandler(enabled = checksProjectId == null && acceptanceProjectId == null && (state.projects.isNotEmpty() || showNightshift) && settingsPage == null && !showFiles && !showOverview && !showTerminal && !state.setupOpen) { navigate(if (state.projects.isEmpty()) "Workspace" else "Overview") }
 
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).imePadding()) {
         if (showTerminal && state.terminalAvailable) {
@@ -270,6 +289,8 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel, overview: OverviewVi
             FileTransferScreen(
                 onNavigate = ::navigate,
             )
+        } else if (showNightshift) {
+            NightshiftScreen(nightshift, nightshiftState, ::navigate)
         } else if (showOverview) {
             fun leaveFor(open: () -> Unit) {
                 open()
@@ -295,6 +316,9 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel, overview: OverviewVi
                 vm = vm,
                 onNavigate = ::navigate,
                 settingsPage = settingsPage,
+                nightshift = nightshiftState,
+                onNightshiftEnabled = nightshift::setEnabled,
+                onNightshiftServer = nightshift::setServer,
                 onSettingsBack = { navigate(if (settingsFromWorkspace) "Workspace" else "Settings") },
                 onChecks = { id -> checksFromOverview = false; checksProjectId = id },
                 onAcceptance = { id -> acceptanceProjectId = id },

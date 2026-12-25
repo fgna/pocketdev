@@ -24,7 +24,8 @@ Current accepted capabilities include:
 - foreground protection for long-running commands and transfers;
 - APK retrieval retry after transient SSH/SFTP failures;
 - project-independent two-way Files transfer page;
-- reviewable `Git Issue` diagnostic flow for failed commands.
+- reviewable `Git Issue` diagnostic flow for failed commands;
+- optional Nightshift page that shows and controls the board of a Nightshift installation on the server. PocketDev itself runs no agents.
 
 ## Architecture
 

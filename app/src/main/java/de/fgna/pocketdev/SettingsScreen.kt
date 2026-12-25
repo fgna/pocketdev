@@ -5,9 +5,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -15,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import de.fgna.pocketdev.nightshift.NightshiftState
 import de.fgna.pocketdev.ssh.LocalPortForwardState
 import de.fgna.pocketdev.ui.PocketDevHairlineSurface
 import de.fgna.pocketdev.ui.PocketDevPage
@@ -24,10 +27,12 @@ import de.fgna.pocketdev.ui.SuggestedButton
 /** The pages of the settings. The titles are also the destinations used for navigation. */
 enum class SettingsPage(val title: String) {
     MENU("Settings"), PROJECTS("Projects"), SERVERS("Servers"), GIT("Git hosting"), TUNNEL("SSH tunnel"),
+    /** Not only "Nightshift", which is the main page. */
+    NIGHTSHIFT("Nightshift settings"),
 }
 
 @Composable
-internal fun SettingsMenu(state: PocketDevState, tunnel: LocalPortForwardState, onNavigate: (String) -> Unit, onSetup: () -> Unit) {
+internal fun SettingsMenu(state: PocketDevState, tunnel: LocalPortForwardState, nightshift: NightshiftState, onNavigate: (String) -> Unit, onSetup: () -> Unit) {
     PocketDevPage(SettingsPage.MENU.title, onBack = null, onNavigate = onNavigate) {
         fun count(number: Int, name: String) = if (number == 1) "1 $name" else "$number ${name}s"
         val failed = state.servers.count { state.connection(it.id).sshStatus.state == CheckState.FAILED }
@@ -56,6 +61,7 @@ internal fun SettingsMenu(state: PocketDevState, tunnel: LocalPortForwardState, 
             },
             attention = tunnel is LocalPortForwardState.Failed,
         ) { onNavigate(SettingsPage.TUNNEL.title) }
+        Entry("Nightshift", if (nightshift.enabled) "On" else "Off") { onNavigate(SettingsPage.NIGHTSHIFT.title) }
         Entry("Setup wizard", "Server and Forgejo step by step", onClick = onSetup)
     }
 }
@@ -117,4 +123,32 @@ internal fun ServerEditorPage(
             Button(onClick = onSave) { Text("Save") }
         },
     ) { SshProfileFields(state.editor, state.keepsStoredSecret, onChange) }
+}
+
+@Composable
+internal fun NightshiftPage(
+    state: PocketDevState,
+    nightshift: NightshiftState,
+    onEnabled: (Boolean) -> Unit,
+    onServer: (String) -> Unit,
+    onNavigate: (String) -> Unit,
+    onBack: () -> Unit,
+) {
+    PocketDevPage("Nightshift", onBack, onNavigate) {
+        PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth().toggleable(nightshift.enabled, role = Role.Switch, onValueChange = onEnabled)) {
+            Row(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Show Nightshift at the top", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                Switch(checked = nightshift.enabled, onCheckedChange = null)
+            }
+        }
+        Text(
+            "Nightshift lets coding agents work through your queued issues and pull requests on the server. PocketDev shows its board and controls it.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (state.servers.isEmpty()) Text("Add the server on which it is installed under Servers.", color = MaterialTheme.colorScheme.error)
+        if (nightshift.enabled && state.servers.size > 1) {
+            Text("Server", style = MaterialTheme.typography.titleMedium)
+            ServerPicker(state.servers, nightshift.serverId.takeIf { id -> state.servers.any { it.id == id } } ?: state.servers.first().id, select = onServer)
+        }
+    }
 }
