@@ -45,11 +45,12 @@ internal fun InstallStatusView(localPath: String, sha256: String?, onInstalled: 
     val context = LocalContext.current.applicationContext
     var checks by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { checks++ }
-    val installed by produceState<InstalledApp?>(null, localPath, sha256, checks) {
+    val finished by InstallFailures.finished.collectAsState()
+    val installed by produceState<InstalledApp?>(null, localPath, sha256, checks, finished) {
         value = withContext(Dispatchers.IO) { InstalledPackage.read(context, InstalledPackage.nameOf(context, File(localPath))) }
     }
     val packageName by produceState<String?>(null, localPath) { value = withContext(Dispatchers.IO) { InstalledPackage.nameOf(context, File(localPath)) } }
-    val expected by produceState<InstallProblem?>(null, localPath, sha256, checks) {
+    val expected by produceState<InstallProblem?>(null, localPath, sha256, checks, finished) {
         value = withContext(Dispatchers.IO) { InstallProblem.before(context, File(localPath)) }
     }
     val answer = when (val app = installed) {

@@ -100,13 +100,13 @@ class ApkInstallResultReceiver : BroadcastReceiver() {
             }
 
             PackageInstaller.STATUS_SUCCESS -> {
-                packageName?.let { InstallFailures.set(it, null) }
+                InstallFailures.finish(packageName, null)
                 Toast.makeText(context, "APK installed successfully.", Toast.LENGTH_LONG).show()
             }
 
             else -> {
                 val problem = InstallProblem.after(status, message)
-                packageName?.let { InstallFailures.set(it, problem) }
+                InstallFailures.finish(packageName, problem)
                 Toast.makeText(context, "Not installed. ${problem.text}", Toast.LENGTH_LONG).show()
             }
         }

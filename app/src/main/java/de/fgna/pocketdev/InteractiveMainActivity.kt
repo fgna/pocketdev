@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
+import de.fgna.pocketdev.artifact.InstallFailures
 import de.fgna.pocketdev.nightshift.NightshiftScreen
 import de.fgna.pocketdev.nightshift.NightshiftState
 import de.fgna.pocketdev.nightshift.NightshiftViewModel
@@ -213,6 +214,8 @@ private fun PocketDevInteractiveApp(
     LaunchedEffect(state.project?.id) { overview.refreshIfOlder() }
     // Android's installer was perhaps open in between.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { state.project?.id?.let(overview::rereadInstalled) }
+    val installations by InstallFailures.finished.collectAsState()
+    LaunchedEffect(installations) { if (installations > 0) state.project?.id?.let(overview::rereadInstalled) }
 
     suspend fun cancelActiveCommand(): Boolean = vm.stopCommand(activeTabId)
 

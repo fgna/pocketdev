@@ -68,6 +68,8 @@ class Server:
             run("ssh-keygen", "-q", "-t", "rsa", "-b", "2048", "-m", "PEM", "-N", "", "-f", folder / name)
         self.key = (folder / "client").read_text().strip()
         self.fingerprint = run("ssh-keygen", "-l", "-E", "sha256", "-f", folder / "host.pub").split()[1]
+        # The old release still shows the older kind.
+        self.old_fingerprint = run("ssh-keygen", "-l", "-E", "md5", "-f", folder / "host.pub").split()[1].removeprefix("MD5:")
         (folder / "config").write_text(f"""ListenAddress 127.0.0.1
 Port {self.port}
 HostKey {folder}/host
@@ -343,7 +345,7 @@ class Scenarios:
         phone.tap("Git status")
         if phone.find("Run Git status?"):
             phone.tap("Run")
-        phone.see(self.server.fingerprint)
+        phone.see(self.server.old_fingerprint)
         phone.tap("Trust and connect")
         phone.see("exit 0", 60)
 
@@ -389,7 +391,6 @@ class Scenarios:
         phone.tap("Open APK")
         phone.tap("Install", 60)
         wait("Android installs the app", lambda: phone.installed(SAMPLE), 60)
-        phone.tap("Done", 60)
         phone.see("APK is installed")
 
     def background(self) -> None:
@@ -434,17 +435,18 @@ class Scenarios:
     def files(self) -> None:
         """A file goes from the phone to the server, using Android's own folder choice."""
         phone = self.phone
-        phone.shell("mkdir -p /sdcard/PocketDevTransfer && echo from-the-phone > /sdcard/PocketDevTransfer/hello.txt")
+        phone.shell("mkdir -p /sdcard/0-files && echo from-the-phone > /sdcard/0-files/hello.txt")
+        # The digit puts the folder first, because Android describes only a part of a long list to other programs.
         phone.tap("More")
         phone.tap("Files")
         phone.tap("Choose folder")
         # Android opens the phone's storage or its last used place.
         wait("the folder choice opens", lambda: phone.find("Use this folder", enabled=False), 30)
         time.sleep(2)
-        if not phone.find("PocketDevTransfer") and phone.find("Show roots"):
+        if not phone.find("0-files") and phone.find("Show roots"):
             phone.tap("Show roots")
             phone.tap(phone.shell("getprop ro.product.model").strip(), exact=False)
-        phone.tap("PocketDevTransfer")
+        phone.tap("0-files")
         phone.tap("Use this folder")
         phone.tap("Allow")
         phone.tap("[ ] hello.txt", exact=False)
@@ -466,7 +468,9 @@ def sample_apk(sdk: Path, folder: Path) -> Path:
     folder.mkdir()
     (folder / "AndroidManifest.xml").write_text(f"""<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{SAMPLE}"
   android:versionCode="1" android:versionName="1"><uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
-  <application android:label="Sample" android:hasCode="false"/></manifest>""")
+  <application android:label="Sample" android:hasCode="false"><activity android:name="android.app.Activity" android:exported="true">
+  <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+  </activity></application></manifest>""")
     platform = sorted((sdk / "platforms").glob("*/android.jar"))[-1]
     apk = folder / "sample.apk"
     run(tool(sdk, "aapt2"), "link", "-o", apk, "-I", platform, "--manifest", folder / "AndroidManifest.xml")

@@ -56,7 +56,9 @@ class InstallStatusViewTest {
         expect("Not installed yet")
         install("old")
         expect("Not installed yet, tap Open APK")
-        install("new")
+        // Android's dialog closes first, and the installation finishes a moment later.
+        installed.writeText("new")
+        ApkInstallResultReceiver().onReceive(app, Intent().putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_SUCCESS))
         expect("This APK is installed")
     }
 
