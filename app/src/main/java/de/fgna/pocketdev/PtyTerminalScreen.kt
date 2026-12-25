@@ -36,7 +36,9 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -65,6 +67,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
@@ -161,16 +164,12 @@ private fun ColumnScope.TerminalPage(terminal: OpenTerminal, state: PtyTerminalS
     val focusRequester = remember { FocusRequester() }
     val hardware = remember(state.session, focused) { TerminalHardwareKeys(vm::sendLive, vm::pressLive) }
     val secretDraft = remember(state.session) { mutableStateOf("") }
-    val scroll = rememberScrollState()
-    val horizontalScroll = rememberScrollState()
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val lineHeightPx = with(density) { 14.sp.roundToPx() }.coerceAtLeast(1)
-    val charWidthPx = textMeasurer.measure("M", style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp)).size.width.coerceAtLeast(1)
-    val horizontalPaddingPx = with(density) { 16.dp.roundToPx() }
-    LaunchedEffect(state.output, selectionSnapshot == null) {
-        if (selectionSnapshot == null) scroll.scrollTo(scroll.maxValue)
-    }
+    val cell = textMeasurer.measure("M\nM", style = TERMINAL_TEXT_STYLE)
+    val lineHeightPx = (cell.getLineTop(1) - cell.getLineTop(0)).coerceAtLeast(1f)
+    val charWidthPx = cell.size.width.coerceAtLeast(1)
+    val viewportPaddingPx = with(density) { (TERMINAL_PADDING * 2).roundToPx() }
     LaunchedEffect(focused) { if (focused) focusRequester.requestFocus() }
     LaunchedEffect(state.secretPrompt) {
         if (state.secretPrompt) {
@@ -180,7 +179,7 @@ private fun ColumnScope.TerminalPage(terminal: OpenTerminal, state: PtyTerminalS
     }
     BackHandler(enabled = live && keyboardOpen) { keyboardOpen = false }
     BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 6.dp)) {
-        val keyboardHeight = (maxHeight - 164.dp).coerceIn(56.dp, 270.dp)
+        val keyboardHeight = (maxHeight - 164.dp).coerceIn(0.dp, 270.dp)
         Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 PocketDevSectionLabel(
@@ -203,32 +202,28 @@ private fun ColumnScope.TerminalPage(terminal: OpenTerminal, state: PtyTerminalS
                 .focusable()
                 .pointerInput(focusRequester) { detectTapGestures { focusRequester.requestFocus() } }
             else Modifier
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()
-                .background(TERMINAL_BACKGROUND, MaterialTheme.shapes.medium)
-                .border(1.dp, MaterialTheme.colorScheme.outline, MaterialTheme.shapes.medium)
-                .then(liveFocus)
-                .onSizeChanged { size ->
-                    val columns = ((size.width - horizontalPaddingPx).coerceAtLeast(charWidthPx) / charWidthPx).coerceIn(20, 160)
-                    vm.resizeToViewport(columns, (size.height - horizontalPaddingPx) / lineHeightPx)
-                }) {
-                SelectionContainer(modifier = Modifier.fillMaxSize().verticalScroll(scroll).horizontalScroll(horizontalScroll).padding(8.dp)) {
-                    val display = state.display
-                    val snapshot = selectionSnapshot
-                    val text = remember(display, snapshot, state.output, state.running, focused) {
-                        if (display != null && snapshot == null && display.text.isNotEmpty()) styledTerminalText(display, focused)
-                        else buildAnnotatedString {
-                            append((snapshot ?: state.output).ifEmpty { if (state.running) "Connecting to terminal..." else "Terminal closed" })
-                        }
-                    }
-                    val outputContent: @Composable () -> Unit = {
-                        Text(
-                            text = text, modifier = Modifier.fillMaxSize(), color = TERMINAL_FOREGROUND,
-                            fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 14.sp, softWrap = false,
-                        )
-                    }
-                    if (snapshot == null) DisableSelection { outputContent() } else outputContent()
+            val display = state.display
+            val snapshot = selectionSnapshot
+            val text = remember(display, snapshot, state.output, state.running, focused) {
+                if (display != null && snapshot == null && display.text.isNotEmpty()) styledTerminalText(display, focused)
+                else buildAnnotatedString {
+                    append((snapshot ?: state.output).ifEmpty { if (state.running) "Connecting to terminal..." else "Terminal closed" })
                 }
             }
+            TerminalOutput(
+                text = text,
+                cursorOffset = display?.cursor?.first,
+                follow = snapshot == null,
+                modifier = Modifier.weight(1f).fillMaxWidth()
+                    .background(TERMINAL_BACKGROUND, MaterialTheme.shapes.medium)
+                    .border(1.dp, MaterialTheme.colorScheme.outline, MaterialTheme.shapes.medium)
+                    .then(liveFocus)
+                    .onSizeChanged { size ->
+                        val columns = (size.width - viewportPaddingPx) / charWidthPx
+                        val rows = ((size.height - viewportPaddingPx) / lineHeightPx).toInt()
+                        vm.resizeToViewport(columns, rows)
+                    },
+            )
             key(state.session) {
                 if (live) {
                     TerminalLiveInput(
@@ -255,6 +250,44 @@ private fun ColumnScope.TerminalPage(terminal: OpenTerminal, state: PtyTerminalS
         }
     }
 }
+
+@Composable
+internal fun TerminalOutput(text: AnnotatedString, cursorOffset: Int?, follow: Boolean, modifier: Modifier = Modifier) {
+    val scroll = rememberScrollState()
+    val horizontalScroll = rememberScrollState()
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val currentText by rememberUpdatedState(text.text)
+    val currentCursor by rememberUpdatedState(cursorOffset)
+    LaunchedEffect(follow) {
+        if (follow) snapshotFlow {
+            val cursorTop = layout?.takeIf { it.layoutInput.text.text == currentText }?.let { measured ->
+                currentCursor?.takeIf { it in currentText.indices }?.let { offset ->
+                    measured.getLineTop(measured.getLineForOffset(offset)).toInt()
+                }
+            }
+            // Keyboard toggles change the available height even when the shell prints nothing.
+            Triple(scroll.maxValue, cursorTop, currentText)
+        }.collect { (bottom, cursorTop) ->
+            if (bottom != Int.MAX_VALUE) scroll.scrollTo(minOf(bottom, cursorTop ?: bottom))
+        }
+    }
+    Box(modifier) {
+        SelectionContainer(
+            modifier = Modifier.fillMaxSize().verticalScroll(scroll).horizontalScroll(horizontalScroll).padding(TERMINAL_PADDING),
+        ) {
+            val output: @Composable () -> Unit = {
+                Text(
+                    text = text, modifier = Modifier.fillMaxSize(), color = TERMINAL_FOREGROUND,
+                    style = TERMINAL_TEXT_STYLE, softWrap = false, onTextLayout = { layout = it },
+                )
+            }
+            if (follow) DisableSelection { output() } else output()
+        }
+    }
+}
+
+private val TERMINAL_PADDING = 8.dp
+private val TERMINAL_TEXT_STYLE = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 14.sp)
 
 private val TERMINAL_BACKGROUND = Color(0xFF171A1B)
 private val TERMINAL_FOREGROUND = Color(0xFFF0F2F2)

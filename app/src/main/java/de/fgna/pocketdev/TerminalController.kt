@@ -167,8 +167,8 @@ class TerminalController(private val application: Application, private val scope
             withContext(writes) {
                 val (width, height) = viewport
                 // Still connecting: the PTY is allocated with the latest viewport.
-                current.resize(width, height)
                 currentScreen.resize(width, height)
+                current.resize(width, height)
             }
             if (token == generation && _state.value.running) {
                 val display = currentScreen.display()

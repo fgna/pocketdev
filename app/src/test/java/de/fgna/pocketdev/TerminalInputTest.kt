@@ -1,7 +1,14 @@
 package de.fgna.pocketdev
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.key
@@ -67,6 +74,76 @@ class TerminalInputTest {
         compose.onNodeWithText("g").assertDoesNotExist()
         compose.onNodeWithContentDescription("Enter").performClick()
         assertEquals("\r", sent.last())
+    }
+
+    @Test fun expandedKeyboardPinsSpaceLayerAndHideBelowTheSpecialKeys() {
+        compose.setContent {
+            var expanded by androidx.compose.runtime.remember { mutableStateOf(true) }
+            Column {
+                TerminalLiveInput(
+                    enabled = true, keyboardOpen = expanded, maxKeyboardHeight = 270.dp,
+                    onToggleKeyboard = { expanded = !expanded },
+                    onSend = { sent += it }, onArrow = { _, _ -> }, onEnter = {},
+                )
+            }
+        }
+        val accents = listOf("ä", "ö", "ü", "ß")
+        val controls = listOf("CTRL-D", "CTRL-C", "CTRL-X")
+        (accents + controls).forEach { compose.onNodeWithText(it).assertDoesNotExist() }
+        val toggle = compose.onNodeWithText("123")
+        val space = compose.onNodeWithContentDescription("Space").getUnclippedBoundsInRoot()
+        val layer = toggle.getUnclippedBoundsInRoot()
+        val hide = compose.onNodeWithText("Hide").getUnclippedBoundsInRoot()
+        assertTrue(space.right <= layer.left && layer.right <= hide.left)
+        assertEquals(space.bottom, hide.bottom)
+
+        toggle.performClick()
+        (accents + controls).forEach { compose.onNodeWithText(it).performClick() }
+        assertEquals(accents + listOf("\u0004", "\u0003", "\u0018"), sent)
+        compose.onNodeWithText("ABC").performClick()
+        (accents + controls).forEach { compose.onNodeWithText(it).assertDoesNotExist() }
+        compose.onNodeWithText("Hide").performClick()
+        compose.onNodeWithText("Keys").assertExists()
+    }
+
+    @Test fun resizingForKeyboardKeepsThePromptInTheViewportWithoutNewOutput() {
+        val history = (1..45).joinToString("\n") { "History line $it" } + "\n"
+        val transcript = history + "fish> git sw" + (1..22).joinToString("") { "\nSuggestion $it" }
+        compose.setContent {
+            var expanded by androidx.compose.runtime.remember { mutableStateOf(false) }
+            Column(Modifier.height(440.dp)) {
+                TerminalOutput(
+                    text = AnnotatedString(transcript), cursorOffset = history.length + 10, follow = true,
+                    modifier = Modifier.weight(1f).testTag("terminal-viewport"),
+                )
+                TerminalLiveInput(
+                    enabled = true, keyboardOpen = expanded, maxKeyboardHeight = 240.dp,
+                    onToggleKeyboard = { expanded = !expanded },
+                    onSend = {}, onArrow = { _, _ -> }, onEnter = {},
+                )
+            }
+        }
+        fun promptViewportHeight(): Dp {
+            val viewport = compose.onNodeWithTag("terminal-viewport").getUnclippedBoundsInRoot()
+            val output = compose.onNodeWithText(transcript)
+            val layout = mutableListOf<TextLayoutResult>()
+            output.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layout) }
+            val top = output.getUnclippedBoundsInRoot().top
+            val line = layout.single().getLineForOffset(history.length)
+            with(compose.density) {
+                val promptTop = top + layout.single().getLineTop(line).toDp()
+                val promptBottom = top + layout.single().getLineBottom(line).toDp()
+                assertTrue("Prompt is above the visible area", promptTop >= viewport.top)
+                assertTrue("Prompt is below the visible area", promptBottom <= viewport.bottom)
+            }
+            return viewport.bottom - viewport.top
+        }
+
+        val initialHeight = promptViewportHeight()
+        compose.onNodeWithText("Keys").performClick()
+        assertTrue(promptViewportHeight() < initialHeight)
+        compose.onNodeWithText("Hide").performClick()
+        assertEquals(initialHeight, promptViewportHeight())
     }
 
     @Test fun hardwareKeysUseTerminalSequences() {

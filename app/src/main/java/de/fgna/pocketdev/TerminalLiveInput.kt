@@ -39,10 +39,9 @@ internal fun TerminalLiveInput(
     onEnter: () -> Unit,
 ) {
     KeyRow {
-        Key(if (keyboardOpen) "Hide" else "Keys", if (keyboardOpen) "Hide keyboard" else "Show keyboard", 42.dp, true, onClick = onToggleKeyboard)
+        if (!keyboardOpen) Key("Keys", "Show keyboard", 42.dp, true, onClick = onToggleKeyboard)
         Key("Tab", "Complete with Tab", 42.dp, enabled) { onSend("\t") }
         Key("→", "Arrow right", 42.dp, enabled) { onArrow(TerminalKey.RIGHT, 1) }
-        Key("Ctrl-C", "Interrupt", 42.dp, enabled) { onSend("\u0003") }
         Key("Enter", "Enter", 42.dp, enabled, weight = 1.15f, onClick = onEnter)
     }
     if (!keyboardOpen) return
@@ -54,38 +53,46 @@ internal fun TerminalLiveInput(
         shifted = false
     }
 
-    val keyHeight = (maxKeyboardHeight / 6).coerceIn(26.dp, 40.dp)
-    Column(
-        modifier = Modifier.heightIn(max = maxKeyboardHeight).verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
-    ) {
-        KeyRow {
-            Key("Esc", "Escape", keyHeight, enabled) { onSend("\u001b") }
-            Key("⇧Tab", "Shift Tab", keyHeight, enabled) { onSend("\u001b[Z") }
-            Key("←", "Arrow left", keyHeight, enabled) { onArrow(TerminalKey.LEFT, 1) }
-            Key("↓", "Arrow down", keyHeight, enabled) { onArrow(TerminalKey.DOWN, 1) }
-            Key("↑", "Arrow up", keyHeight, enabled) { onArrow(TerminalKey.UP, 1) }
-            Key("Word →", "Accept one word or move by word", keyHeight, enabled, weight = 1.75f) { onArrow(TerminalKey.RIGHT, 3) }
-        }
-        val rows = if (symbols) listOf("1234567890", "!@#$%^&*()=", "[]{};:<>\"'", "+\\`?,")
-            else listOf("/-_~|.:", "qwertzuiopü", "asdfghjklöä", "yxcvbnmß")
-        rows.forEachIndexed { index, row ->
+    val keyHeight = ((maxKeyboardHeight - 21.dp) / 7).coerceIn(26.dp, 40.dp)
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(
+            modifier = Modifier.heightIn(max = (maxKeyboardHeight - keyHeight - 3.dp).coerceAtLeast(0.dp))
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
             KeyRow {
-                if (index == 3 && !symbols) Key("⇧", "Shift", keyHeight, enabled, weight = 1.4f, selected = shifted) { shifted = !shifted }
-                for (char in row) {
-                    val glyph = if (shifted && !symbols) char.uppercase() else char.toString()
-                    Key(glyph, glyph, keyHeight, enabled) { type(glyph) }
+                Key("Esc", "Escape", keyHeight, enabled) { onSend("\u001b") }
+                Key("⇧Tab", "Shift Tab", keyHeight, enabled) { onSend("\u001b[Z") }
+                Key("←", "Arrow left", keyHeight, enabled) { onArrow(TerminalKey.LEFT, 1) }
+                Key("↓", "Arrow down", keyHeight, enabled) { onArrow(TerminalKey.DOWN, 1) }
+                Key("↑", "Arrow up", keyHeight, enabled) { onArrow(TerminalKey.UP, 1) }
+                Key("Word →", "Accept one word or move by word", keyHeight, enabled, weight = 1.75f) { onArrow(TerminalKey.RIGHT, 3) }
+            }
+            val rows = if (symbols) listOf("1234567890", "!@#$%^&*()=", "[]{};:<>\"'", "äöüß+\\`?,")
+                else listOf("/-_~|.:", "qwertzuiop", "asdfghjkl", "yxcvbnm")
+            rows.forEachIndexed { index, row ->
+                KeyRow {
+                    if (index == 3 && !symbols) Key("⇧", "Shift", keyHeight, enabled, weight = 1.4f, selected = shifted) { shifted = !shifted }
+                    for (char in row) {
+                        val glyph = if (shifted) char.uppercase() else char.toString()
+                        Key(glyph, glyph, keyHeight, enabled) { type(glyph) }
+                    }
+                    if (index == 3) Key("⌫", "Backspace", keyHeight, enabled, weight = 1.4f) { onSend("\u007f") }
                 }
-                if (index == 3) Key("⌫", "Backspace", keyHeight, enabled, weight = 1.4f) { onSend("\u007f") }
+            }
+            if (symbols) KeyRow {
+                Key("CTRL-D", "Control D", keyHeight, enabled) { onSend("\u0004") }
+                Key("CTRL-C", "Control C", keyHeight, enabled) { onSend("\u0003") }
+                Key("CTRL-X", "Control X", keyHeight, enabled) { onSend("\u0018") }
             }
         }
         KeyRow {
-            Key(if (symbols) "ABC" else "123", if (symbols) "Letters keyboard" else "Numbers and symbols keyboard", keyHeight, enabled, weight = 1.5f) {
+            Key("Space", "Space", keyHeight, enabled, weight = 3f) { type(" ") }
+            Key(if (symbols) "ABC" else "123", if (symbols) "Letters keyboard" else "Numbers and symbols keyboard", keyHeight, true) {
                 symbols = !symbols
                 shifted = false
             }
-            Key("Space", "Space", keyHeight, enabled, weight = 4f) { type(" ") }
-            Key("Ctrl-D", "Control D", keyHeight, enabled, weight = 1.5f) { onSend("\u0004") }
+            Key("Hide", "Hide keyboard", keyHeight, true, onClick = onToggleKeyboard)
         }
     }
 }
