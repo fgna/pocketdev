@@ -14,25 +14,30 @@ object GitSshAgent {
         POCKETDEV_AGENT_STATUS=@?
         if [ "@POCKETDEV_AGENT_STATUS" -eq 2 ]; then
           # Tabs start in parallel. Only the lock holder may replace the socket, and only after checking again.
-          # Everyone else is done as soon as an agent answers.
-          POCKETDEV_AGENT_LOCK="@POCKETDEV_AGENT_SOCK.lock"
+          # Everyone else is done as soon as an agent answers. The lock is a link that names the process of its holder.
+          POCKETDEV_AGENT_LOCK="@POCKETDEV_AGENT_SOCK.holder"
           POCKETDEV_AGENT_WAIT=0
-          while [ "@POCKETDEV_AGENT_WAIT" -lt 15 ]; do
-            if mkdir "@POCKETDEV_AGENT_LOCK" 2>/dev/null; then
+          while [ "@POCKETDEV_AGENT_WAIT" -lt 40 ]; do
+            if ln -s "@@" "@POCKETDEV_AGENT_LOCK" 2>/dev/null; then
               SSH_AUTH_SOCK="@POCKETDEV_AGENT_SOCK" ssh-add -l >/dev/null 2>&1
               if [ "@?" -eq 2 ]; then
                 rm -f "@POCKETDEV_AGENT_SOCK"
                 ssh-agent -a "@POCKETDEV_AGENT_SOCK" >/dev/null
               fi
-              rmdir "@POCKETDEV_AGENT_LOCK" 2>/dev/null
+              rm -f "@POCKETDEV_AGENT_LOCK"
               break
             fi
             sleep 1
             SSH_AUTH_SOCK="@POCKETDEV_AGENT_SOCK" ssh-add -l >/dev/null 2>&1
             if [ "@?" -ne 2 ]; then break; fi
             POCKETDEV_AGENT_WAIT=@((POCKETDEV_AGENT_WAIT + 1))
-            # Left behind by an interrupted start. The pause keeps tabs from removing each other's new lock.
-            if [ "@POCKETDEV_AGENT_WAIT" -eq 10 ]; then rmdir "@POCKETDEV_AGENT_LOCK" 2>/dev/null; sleep 1; fi
+            # Left behind by an interrupted start; its number may belong to another process by now, hence the limit.
+            # The pause keeps tabs from removing each other's new lock.
+            POCKETDEV_AGENT_HOLDER="@(readlink "@POCKETDEV_AGENT_LOCK" 2>/dev/null)"
+            if [ -n "@POCKETDEV_AGENT_HOLDER" ] &&
+              { ! kill -0 "@POCKETDEV_AGENT_HOLDER" 2>/dev/null || [ "@POCKETDEV_AGENT_WAIT" -eq 30 ]; }; then
+              rm -f "@POCKETDEV_AGENT_LOCK"; sleep 1
+            fi
           done
         fi
         export SSH_AUTH_SOCK="@POCKETDEV_AGENT_SOCK"

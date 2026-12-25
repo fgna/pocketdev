@@ -236,7 +236,7 @@ class SshdIntegrationTest {
     @Test fun slowAgentStartIsNotOvertakenByWaitingTabs() = LocalSshd().use { sshd ->
         val bin = File(sshd.home, "slow-bin").apply { mkdirs() }
         File(bin, "ssh-agent").apply {
-            writeText("#!/bin/sh\necho start >> '${sshd.home}/starts'\nsleep 7\nPATH=\"\${PATH#*:}\" exec ssh-agent \"\$@\"\n")
+            writeText("#!/bin/sh\necho start >> '${sshd.home}/starts'\nsleep 13\nPATH=\"\${PATH#*:}\" exec ssh-agent \"\$@\"\n")
             setExecutable(true)
         }
         val command = "PATH='$bin':\"\$PATH\"\n" + GitSshAgent.wrap("ssh-add -l >/dev/null 2>&1; echo $?")
@@ -245,6 +245,17 @@ class SshdIntegrationTest {
         }
         assertEquals(List(3) { 0 to "1\n" }, tabs)
         assertEquals(listOf("start"), File(sshd.home, "starts").readLines())
+    }
+
+    @Test fun anInterruptedAgentStartDoesNotBlockTheNextOne() = LocalSshd().use { sshd ->
+        val gone = ProcessBuilder("sh", "-c", "echo \$\$").start().inputStream.bufferedReader().readText().trim()
+        val cache = File(sshd.home, ".cache/pocketdev").apply { mkdirs() }
+        java.nio.file.Files.createSymbolicLink(File(cache, "ssh-agent.sock.holder").toPath(), java.nio.file.Path.of("$gone"))
+        val tabs = runBlocking(Dispatchers.IO) {
+            (1..3).map { tab -> async { run(sshd, GitSshAgent.wrap("ssh-add -l >/dev/null 2>&1; echo $?"), "left-$tab") } }.awaitAll()
+        }
+        assertEquals(List(3) { 0 to "1\n" }, tabs)
+        assertEquals(listOf("ssh-agent.sock"), cache.list()!!.toList())
     }
 
     @Test fun filesAndApksSurviveTheRoundTrip() = LocalSshd().use { sshd ->
