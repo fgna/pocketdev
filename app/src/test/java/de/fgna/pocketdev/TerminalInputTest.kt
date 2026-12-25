@@ -1,9 +1,14 @@
 package de.fgna.pocketdev
 
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.text.AnnotatedString
@@ -16,6 +21,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import kotlinx.coroutines.awaitCancellation
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -56,6 +62,7 @@ class TerminalInputTest {
             Column {
                 TerminalLiveInput(
                     enabled = true, keyboardOpen = expanded, maxKeyboardHeight = 270.dp,
+                    onShowSystemKeyboard = {},
                     onToggleKeyboard = { expanded = !expanded },
                     onSend = { sent += it },
                     onArrow = { key, modifier -> sent += key.sequence(false, modifier) },
@@ -64,7 +71,7 @@ class TerminalInputTest {
             }
         }
         compose.onNodeWithText("g").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Show keyboard").performClick()
+        compose.onNodeWithContentDescription("Show PocketDev keyboard").performClick()
         val arrows = listOf("Arrow left", "Arrow up", "Arrow down", "Arrow right").map {
             compose.onNodeWithContentDescription(it).getUnclippedBoundsInRoot()
         }
@@ -87,6 +94,7 @@ class TerminalInputTest {
             Column {
                 TerminalLiveInput(
                     enabled = true, keyboardOpen = expanded, maxKeyboardHeight = 270.dp,
+                    onShowSystemKeyboard = {},
                     onToggleKeyboard = { expanded = !expanded },
                     onSend = { sent += it }, onArrow = { _, _ -> }, onEnter = {},
                 )
@@ -108,7 +116,7 @@ class TerminalInputTest {
         compose.onNodeWithText("ABC").performClick()
         (accents + controls).forEach { compose.onNodeWithText(it).assertDoesNotExist() }
         compose.onNodeWithText("Hide").performClick()
-        compose.onNodeWithText("Keys").assertExists()
+        compose.onNodeWithText("PocketDev").assertExists()
     }
 
     @Test fun resizingForKeyboardKeepsThePromptInTheViewportWithoutNewOutput() {
@@ -116,13 +124,15 @@ class TerminalInputTest {
         val transcript = history + "fish> git sw" + (1..22).joinToString("") { "\nSuggestion $it" }
         compose.setContent {
             var expanded by androidx.compose.runtime.remember { mutableStateOf(false) }
-            Column(Modifier.height(440.dp)) {
+            var systemKeyboardShown by androidx.compose.runtime.remember { mutableStateOf(false) }
+            Column(Modifier.height(if (systemKeyboardShown) 250.dp else 440.dp)) {
                 TerminalOutput(
                     text = AnnotatedString(transcript), cursorOffset = history.length + 10, follow = true,
                     modifier = Modifier.weight(1f).testTag("terminal-viewport"),
                 )
                 TerminalLiveInput(
                     enabled = true, keyboardOpen = expanded, maxKeyboardHeight = 240.dp,
+                    onShowSystemKeyboard = { systemKeyboardShown = !systemKeyboardShown },
                     onToggleKeyboard = { expanded = !expanded },
                     onSend = {}, onArrow = { _, _ -> }, onEnter = {},
                 )
@@ -145,10 +155,57 @@ class TerminalInputTest {
         }
 
         val initialHeight = promptViewportHeight()
-        compose.onNodeWithText("Keys").performClick()
+        compose.onNodeWithText("PocketDev").performClick()
         assertTrue(promptViewportHeight() < initialHeight)
         compose.onNodeWithText("Hide").performClick()
         assertEquals(initialHeight, promptViewportHeight())
+        compose.onNodeWithContentDescription("Show system keyboard").performClick()
+        compose.onNodeWithText("Hide").assertDoesNotExist()
+        assertTrue(promptViewportHeight() < initialHeight)
+        compose.onNodeWithContentDescription("Show system keyboard").performClick()
+        assertEquals(initialHeight, promptViewportHeight())
+    }
+
+    @Test fun systemKeyboardStartsOnRequestAndSendsTextLive() {
+        var requested by mutableStateOf(false)
+        var connection: InputConnection? = null
+        compose.setContent {
+            InterceptPlatformTextInput(interceptor = { request, _ ->
+                connection = request.createInputConnection(EditorInfo())
+                try {
+                    awaitCancellation()
+                } finally {
+                    connection = null
+                }
+            }) {
+                val focus = androidx.compose.runtime.remember { FocusRequester() }
+                TerminalSystemInput(
+                    buffer = androidx.compose.runtime.remember { TerminalImeBuffer() },
+                    systemKeyboard = requested,
+                    onSend = { sent += it },
+                    onEnter = { sent += "\r" },
+                    modifier = Modifier.focusRequester(focus),
+                )
+                androidx.compose.runtime.LaunchedEffect(Unit) { focus.requestFocus() }
+            }
+        }
+        compose.runOnIdle {
+            assertNull(connection)
+            requested = true
+        }
+        compose.runOnIdle { checkNotNull(connection).commitText("git ", 1) }
+        compose.runOnIdle { checkNotNull(connection).setComposingText("st", 1) }
+        compose.runOnIdle {
+            assertEquals(listOf("git "), sent)
+            checkNotNull(connection).commitText("status", 1)
+        }
+        compose.runOnIdle { checkNotNull(connection).deleteSurroundingText(1, 0) }
+        compose.runOnIdle { checkNotNull(connection).performEditorAction(EditorInfo.IME_ACTION_SEND) }
+        compose.runOnIdle {
+            assertEquals(listOf("git ", "status", "\u007f", "\r"), sent)
+            requested = false
+        }
+        compose.runOnIdle { assertNull(connection) }
     }
 
     @Test fun hardwareKeysUseTerminalSequences() {

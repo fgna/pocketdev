@@ -2,7 +2,6 @@ package de.fgna.pocketdev
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
@@ -43,6 +42,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -157,12 +157,27 @@ private fun TerminalTab(terminal: OpenTerminal, selected: Boolean, news: Boolean
 private fun ColumnScope.TerminalPage(terminal: OpenTerminal, state: PtyTerminalState) {
     val vm = terminal.controller
     var liveInput by vm.liveInput
-    var keyboardOpen by remember(state.session) { mutableStateOf(false) }
+    var pocketDevKeyboardOpen by remember(state.session) { mutableStateOf(false) }
+    var systemKeyboardRequested by remember(state.session) { mutableStateOf(false) }
     var selectionSnapshot by remember { mutableStateOf<String?>(null) }
     val live = liveInput && !state.secretPrompt
     val focused = live && state.running && selectionSnapshot == null
     val focusRequester = remember { FocusRequester() }
-    val hardware = remember(state.session, focused) { TerminalHardwareKeys(vm::sendLive, vm::pressLive) }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val ime = remember(state.session, focused) { TerminalImeBuffer() }
+    fun sendFromTerminal(text: String) {
+        ime.flush(vm::sendLive)
+        vm.sendLive(text)
+    }
+    fun pressFromTerminal(arrow: TerminalKey, modifiers: Int) {
+        ime.flush(vm::sendLive)
+        vm.pressLive(arrow, modifiers)
+    }
+    val hardware = remember(ime) { TerminalHardwareKeys(::sendFromTerminal, ::pressFromTerminal) }
+    val showSystemKeyboard: () -> Unit = {
+        focusRequester.requestFocus()
+        if (systemKeyboardRequested) keyboard?.show() else systemKeyboardRequested = true
+    }
     val secretDraft = remember(state.session) { mutableStateOf("") }
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
@@ -170,14 +185,16 @@ private fun ColumnScope.TerminalPage(terminal: OpenTerminal, state: PtyTerminalS
     val lineHeightPx = (cell.getLineTop(1) - cell.getLineTop(0)).coerceAtLeast(1f)
     val charWidthPx = cell.size.width.coerceAtLeast(1)
     val viewportPaddingPx = with(density) { (TERMINAL_PADDING * 2).roundToPx() }
-    LaunchedEffect(focused) { if (focused) focusRequester.requestFocus() }
+    LaunchedEffect(focused) {
+        if (focused) focusRequester.requestFocus() else systemKeyboardRequested = false
+    }
     LaunchedEffect(state.secretPrompt) {
         if (state.secretPrompt) {
-            keyboardOpen = false
+            pocketDevKeyboardOpen = false
             selectionSnapshot = null
         }
     }
-    BackHandler(enabled = live && keyboardOpen) { keyboardOpen = false }
+    BackHandler(enabled = live && pocketDevKeyboardOpen) { pocketDevKeyboardOpen = false }
     BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 6.dp)) {
         val keyboardHeight = (maxHeight - 164.dp).coerceIn(0.dp, 270.dp)
         Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -188,20 +205,21 @@ private fun ColumnScope.TerminalPage(terminal: OpenTerminal, state: PtyTerminalS
                 )
                 if (!state.running) TextButton(onClick = vm::reconnect) { Text("Reconnect") }
                 if (!state.secretPrompt) QuietButton(onClick = {
+                    keyboard?.hide()
                     liveInput = !liveInput
-                    keyboardOpen = false
+                    pocketDevKeyboardOpen = false
                 }) { Text(if (liveInput) "Draft" else "Live input") }
                 QuietButton(enabled = selectionSnapshot != null || state.output.isNotEmpty(), onClick = {
                     selectionSnapshot = if (selectionSnapshot == null) state.output else null
                 }) { Text(if (selectionSnapshot == null) "Select text" else "Resume live") }
             }
             state.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-            val liveFocus = if (focused) Modifier
-                .focusRequester(focusRequester)
-                .onPreviewKeyEvent { hardware.handle(it.nativeKeyEvent) }
-                .focusable()
-                .pointerInput(focusRequester) { detectTapGestures { focusRequester.requestFocus() } }
-            else Modifier
+            val showOnTap by rememberUpdatedState(showSystemKeyboard)
+            val liveTap = if (focused) Modifier.pointerInput(pocketDevKeyboardOpen) {
+                detectTapGestures {
+                    if (pocketDevKeyboardOpen) focusRequester.requestFocus() else showOnTap()
+                }
+            } else Modifier
             val display = state.display
             val snapshot = selectionSnapshot
             val text = remember(display, snapshot, state.output, state.running, focused) {
@@ -217,7 +235,7 @@ private fun ColumnScope.TerminalPage(terminal: OpenTerminal, state: PtyTerminalS
                 modifier = Modifier.weight(1f).fillMaxWidth()
                     .background(TERMINAL_BACKGROUND, MaterialTheme.shapes.medium)
                     .border(1.dp, MaterialTheme.colorScheme.outline, MaterialTheme.shapes.medium)
-                    .then(liveFocus)
+                    .then(liveTap)
                     .onSizeChanged { size ->
                         val columns = (size.width - viewportPaddingPx) / charWidthPx
                         val rows = ((size.height - viewportPaddingPx) / lineHeightPx).toInt()
@@ -226,14 +244,32 @@ private fun ColumnScope.TerminalPage(terminal: OpenTerminal, state: PtyTerminalS
             )
             key(state.session) {
                 if (live) {
+                    if (focused) TerminalSystemInput(
+                        buffer = ime,
+                        systemKeyboard = systemKeyboardRequested && !pocketDevKeyboardOpen,
+                        onSend = vm::sendLive,
+                        onEnter = vm::enterLive,
+                        modifier = Modifier.focusRequester(focusRequester)
+                            .onPreviewKeyEvent { hardware.handle(it.nativeKeyEvent) },
+                    )
                     TerminalLiveInput(
                         enabled = focused && state.display != null,
-                        keyboardOpen = keyboardOpen,
+                        keyboardOpen = pocketDevKeyboardOpen,
                         maxKeyboardHeight = keyboardHeight,
-                        onToggleKeyboard = { keyboardOpen = !keyboardOpen },
-                        onSend = vm::sendLive,
-                        onArrow = vm::pressLive,
-                        onEnter = vm::enterLive,
+                        onShowSystemKeyboard = showSystemKeyboard,
+                        onToggleKeyboard = {
+                            ime.flush(vm::sendLive)
+                            keyboard?.hide()
+                            systemKeyboardRequested = false
+                            pocketDevKeyboardOpen = !pocketDevKeyboardOpen
+                            if (focused) focusRequester.requestFocus()
+                        },
+                        onSend = ::sendFromTerminal,
+                        onArrow = ::pressFromTerminal,
+                        onEnter = {
+                            ime.flush(vm::sendLive)
+                            vm.enterLive()
+                        },
                     )
                 } else key(state.secretPrompt) {
                     TerminalInput(

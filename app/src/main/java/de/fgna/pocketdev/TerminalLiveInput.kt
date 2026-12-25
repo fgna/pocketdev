@@ -33,6 +33,7 @@ internal fun TerminalLiveInput(
     enabled: Boolean,
     keyboardOpen: Boolean,
     maxKeyboardHeight: Dp,
+    onShowSystemKeyboard: () -> Unit,
     onToggleKeyboard: () -> Unit,
     onSend: (String) -> Unit,
     onArrow: (TerminalKey, Int) -> Unit,
@@ -40,7 +41,10 @@ internal fun TerminalLiveInput(
 ) {
     KeyRow {
         if (keyboardOpen) Key("Esc", "Escape", 42.dp, enabled) { onSend("\u001b") }
-        else Key("Keys", "Show keyboard", 42.dp, true, onClick = onToggleKeyboard)
+        else {
+            Key("Keyboard", "Show system keyboard", 42.dp, enabled, weight = 1.4f, onClick = onShowSystemKeyboard)
+            Key("PocketDev", "Show PocketDev keyboard", 42.dp, enabled, weight = 1.4f, onClick = onToggleKeyboard)
+        }
         Key("Tab", "Complete with Tab", 42.dp, enabled) { onSend("\t") }
         if (keyboardOpen) {
             Key("⇧Tab", "Shift Tab", 42.dp, enabled) { onSend("\u001b[Z") }
