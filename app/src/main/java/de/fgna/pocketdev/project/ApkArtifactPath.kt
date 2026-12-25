@@ -22,7 +22,7 @@ object ApkArtifactPath {
     fun select(configured: String, candidates: List<String>): String {
         validateOptional(configured)
         if (configured.isNotBlank()) return configured
-        val available = candidates.map { it.removePrefix("./") }.filter { it.isNotBlank() }.distinct().sorted()
+        val available = ApkApps.withoutTests(candidates.map { it.removePrefix("./") }.filter { it.isNotBlank() }.distinct().sorted())
         require(available.isNotEmpty()) { "No APK found under build/outputs/apk. Run Build first or configure an APK path." }
         available.forEach(::validateOptional)
         if (available.size > 1) throw MultipleApkCandidatesException(available)

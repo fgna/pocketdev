@@ -8,6 +8,7 @@ import de.fgna.pocketdev.ssh.SshFailureKind
 import de.fgna.pocketdev.ssh.SshProfile
 import de.fgna.pocketdev.ssh.sshFailureKind
 import de.fgna.pocketdev.transfer.TransferActivityRegistry
+import de.fgna.pocketdev.workflow.ApkWorkflowScripts
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import net.schmizz.sshj.SSHClient
@@ -31,6 +32,8 @@ data class DownloadedArtifact(
     val localFile: File,
     val sizeBytes: Long,
     val sha256: String,
+    /** The path inside the project. */
+    val path: String = "",
 )
 
 class SshArtifactRetriever : ArtifactRetriever {
@@ -79,8 +82,7 @@ class SshArtifactRetriever : ArtifactRetriever {
         destinationDir: File,
         expectedSha256: String?,
     ): DownloadedArtifact = SshConnectionFactory.withClient(profile, secret) { ssh ->
-        val relativePath = discoverLatestApk(ssh, project)
-        val remotePath = relativePath
+        val (path, remotePath) = discoverLatestApk(ssh, project)
         val remoteSha256 = remoteSha256(ssh, remotePath)
         require(expectedSha256 == null || remoteSha256.equals(expectedSha256, ignoreCase = true)) {
             "The APK on the server changed after the build. Tap Get APK again."
@@ -114,6 +116,7 @@ class SshArtifactRetriever : ArtifactRetriever {
             localFile = localFile,
             sizeBytes = localFile.length(),
             sha256 = localSha256,
+            path = path,
         )
     }
 
@@ -124,7 +127,7 @@ class SshArtifactRetriever : ArtifactRetriever {
         }
     }
 
-    private fun discoverLatestApk(ssh: SSHClient, project: ProjectConfig): String {
+    private fun discoverLatestApk(ssh: SSHClient, project: ProjectConfig): Pair<String, String> {
         ApkArtifactPath.validateOptional(project.apkPath)
         val root = ProjectCommandBuilder.shellQuote(project.remotePath)
         // The caller only downloads a relative path. The host resolves the
@@ -133,7 +136,7 @@ class SshArtifactRetriever : ArtifactRetriever {
         val command = if (configured.isNotBlank()) {
             "cd $root && printf '%s\\n' " + ProjectCommandBuilder.shellQuote(configured)
         } else {
-            "cd $root && find . -type f -name '*.apk' -path '*/build/outputs/apk/*' -print | sort"
+            "cd $root || exit\n${ApkWorkflowScripts.findApks}\npocketdev_apks"
         }
         val candidates = ssh.startSession().use { session ->
             val remote = session.exec(command)
@@ -165,7 +168,7 @@ class SshArtifactRetriever : ArtifactRetriever {
         }
         // Return the verified absolute path. downloadLatestApkOnce must not
         // concatenate it with the project root a second time.
-        return remotePath
+        return chosen to remotePath
     }
 
     private fun remoteSha256(ssh: SSHClient, remotePath: String): String {

@@ -13,6 +13,12 @@ Tap **Output** next to a stage to see what it printed. **Stop** ends the running
 
 Some projects build their app with a script or in an embedded project and have no Gradle wrapper of their own. Get APK then skips Tests and Build and fetches the APK that is already on the server. The Build stage says when it was written. To build it as well, enter the script as the project's own Build command.
 
+## Several apps in one project
+
+If the repository contains several apps, each in its own Gradle module, PocketDev finds them once they are built. The project then shows a button for each app above its status, and Get APK, Open APK and the status belong to the selected one. The normal Build command builds all of them, so getting the second app usually only downloads it.
+
+An app is named after its module. The usual module `app` gets the name of the project. If a branch does not contain an app, its old APK is not offered.
+
 ## When a stage is not repeated
 
 Tests show *Already passed* and Build shows *Cached* only if the same command succeeded before with the same inputs. PocketDev compares:
@@ -40,5 +46,6 @@ This needs `setsid` from util-linux, which Linux servers normally have. Without 
 
 - PocketDev only attaches again while it is running. If Android ends the app, the command goes on, but its result is not used.
 - Services, databases or files outside the project that tests use are not compared. Use **More → Test** or **More → Build** to run a step in any case.
+- All apps are compared with the same main branch. An app that lives on a branch of its own needs its own project folder.
 - An APK path in the project settings must name a file that the Build command creates.
 - The stage list is kept while the app runs. After a restart the list is empty, but earlier results still count.

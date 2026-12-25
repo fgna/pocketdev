@@ -1,5 +1,7 @@
 package de.fgna.pocketdev.overview
 
+import de.fgna.pocketdev.project.ApkApp
+import de.fgna.pocketdev.project.ApkApps
 import de.fgna.pocketdev.project.ApkArtifactPath
 import de.fgna.pocketdev.workflow.ApkEvidence
 import de.fgna.pocketdev.workflow.Revision
@@ -26,6 +28,9 @@ enum class OverviewStatus(val label: String) {
     CURRENT("Up to date"),
 }
 
+/** One of several apps of a project. [used] means that it was downloaded to this phone, so its state matters. */
+data class AppSteps(val app: ApkApp, val used: Boolean, val build: Step, val install: Step)
+
 /** [missing] counts the commits of main that the checkout does not have. */
 data class ProjectSteps(val sync: Step, val build: Step, val install: Step, val missing: Int = 0) {
     val status: OverviewStatus
@@ -41,6 +46,13 @@ data class ProjectSteps(val sync: Step, val build: Step, val install: Step, val 
         }
 
     companion object {
+        /** Every app compared by itself. [installed] gets the package name. */
+        fun apps(probe: ProjectProbe, apps: List<ApkApp>, evidence: ApkEvidence, installed: (String) -> InstalledApp): List<AppSteps> = apps.map { app ->
+            val name = evidence.packages[app.module]
+            val steps = of(probe, true, app.path.orEmpty(), evidence, name?.let(installed) ?: InstalledApp.NoPackage)
+            AppSteps(app, used = name != null, build = steps.build, install = steps.install)
+        }
+
         /** Compares the checkout, its APK and the installed app with upstream main. What cannot be proven stays unknown. */
         fun of(probe: ProjectProbe, android: Boolean, apkPath: String, evidence: ApkEvidence, installed: InstalledApp): ProjectSteps {
             val none = Step(StepState.NOT_APPLICABLE, "No Android app found")
@@ -76,7 +88,7 @@ data class ProjectSteps(val sync: Step, val build: Step, val install: Step, val 
         private fun build(probe: ProjectProbe, apkPath: String, evidence: ApkEvidence): Step {
             if (probe.apks.isEmpty()) return Step(StepState.PENDING, "No APK built yet")
             val path = runCatching { ApkArtifactPath.select(apkPath, probe.apks.keys.toList()) }.getOrNull()
-                ?: return Step(StepState.UNKNOWN, "Several APKs, none is selected")
+                ?: return Step(StepState.UNKNOWN, "Several APKs, none is chosen")
             val sha256 = probe.apks[path] ?: return Step(StepState.PENDING, "The configured APK does not exist")
             val revision = evidence.revisions[sha256] ?: return Step(StepState.UNKNOWN, "The APK was not built with Get APK")
             if (probe.dirty && revision.commit == probe.head) {
@@ -124,9 +136,22 @@ data class ProjectOverview(
     val error: String? = null,
     /** The first check since the app started is not finished yet. */
     val checking: Boolean = false,
+    /** Only filled if there are several. Then [steps] belong to the chosen one. */
+    val apps: List<AppSteps> = emptyList(),
 ) {
     /** Older values are shown, but never counted as the current state. */
     val status: OverviewStatus get() = if (error != null || steps == null) OverviewStatus.UNKNOWN else steps.status
+
+    /** The most urgent state of all apps in use. */
+    val overall: OverviewStatus get() = apps.filter { it.used }.map { of(it).status }.ifEmpty { listOf(status) }.min()
+
+    fun of(app: AppSteps): ProjectOverview = copy(steps = steps?.copy(build = app.build, install = app.install), apps = emptyList())
+
+    /** The project as seen by the app with this APK, which may have been chosen after the last check. */
+    fun showing(apkPath: String): ProjectOverview {
+        val app = apps.firstOrNull { apkPath.isNotBlank() && it.app.module == ApkApps.module(apkPath) } ?: return this
+        return of(app).copy(apps = apps)
+    }
 
     /** The one action that would bring the project up to date. Nothing is suggested while the state is unclear. */
     fun suggestion(getApk: Boolean = android): Suggestion {
@@ -164,7 +189,7 @@ fun List<ProjectOverview>.sorted(sort: OverviewSort, descending: Boolean): List<
     val key: (ProjectOverview) -> Comparable<Nothing>? = {
         when (sort) {
             OverviewSort.MAIN_DATE -> it.mainAtMs
-            OverviewSort.STATUS -> it.status.takeIf { status -> status != OverviewStatus.UNKNOWN }
+            OverviewSort.STATUS -> it.overall.takeIf { status -> status != OverviewStatus.UNKNOWN }
             OverviewSort.NAME -> it.name.lowercase()
             OverviewSort.PULL_REQUESTS -> it.pullRequests
             OverviewSort.ISSUES -> it.issues

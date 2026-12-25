@@ -89,7 +89,7 @@ class AcceptanceViewModel(application: Application) : AndroidViewModel(applicati
     private suspend fun refresh(target: ProjectTarget, repository: String) {
         val projectId = target.project.id
         val known = evidence.load(target.profile, target.project)
-        val installed = withContext(Dispatchers.IO) { InstalledPackage.read(getApplication(), known.packageName) }
+        val installed = withContext(Dispatchers.IO) { InstalledPackage.read(getApplication(), known.packageOf(target.project.apkPath)) }
         val origin = (installed as? InstalledApp.Found)?.sha256?.let { known.revisions[it] }
         val answer = checkNotNull(AcceptanceScripts.parse(read(target, AcceptanceScripts.load(target.project.remotePath, repository, origin?.commit)))) {
             "The answer of GitHub was not understood."
