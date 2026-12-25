@@ -119,10 +119,20 @@ class TerminalController(private val application: Application, private val scope
      * Submit a line. Enter is a carriage return, as on a real keyboard: programs in raw mode, such as
      * Claude Code, read a line feed as "insert a new line" instead of "submit".
      */
-    fun sendLine(text: String, onSent: () -> Unit = {}) = write(onSent) {
-        if (text.isEmpty()) it.send(ENTER)
-        // Full-screen programs treat text and Enter arriving together as a paste and do not submit it.
-        else it.send(text) && run { Thread.sleep(PASTE_GAP_MS); it.send(ENTER) }
+    fun sendLine(text: String, onSent: () -> Unit = {}) {
+        val current = screen
+        write(onSent) {
+            if (text.isEmpty()) it.send(ENTER)
+            // Full-screen programs treat text and Enter arriving together as a paste and do not submit it.
+            else it.send(typed(text, current)) && run { Thread.sleep(PASTE_GAP_MS); it.send(ENTER) }
+        }
+    }
+
+    /** A shell reports its prompt a moment before it asks for marked pastes. A paste in between would lose its tabs. */
+    private fun typed(text: String, screen: TerminalScreen): String {
+        var waits = PASTE_WAITS
+        while (screen.needsMarking(text) && !screen.bracketedPaste && _state.value.activity == ShellActivity.READY && waits-- > 0) Thread.sleep(PASTE_GAP_MS)
+        return screen.typed(text)
     }
 
     fun press(key: TerminalKey) = send(key.sequence(screen.applicationCursorKeys))
@@ -176,6 +186,7 @@ class TerminalController(private val application: Application, private val scope
     private companion object {
         const val ENTER = "\r"
         const val PASTE_GAP_MS = 60L
+        const val PASTE_WAITS = 15
         const val RESIZE_SETTLE_MS = 150L
     }
 }

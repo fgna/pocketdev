@@ -4,6 +4,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TerminalScreenTest {
+    @Test fun marksOnlyPastedTextAndOnlyOnRequest() {
+        val screen = TerminalScreen()
+        val block = "cat <<E\n\troot\r\nE"
+        assertEquals("nobody asked", block, screen.typed(block))
+        screen.accept("\u001b[?2004h")
+        assertEquals("\u001b[200~cat <<E\r\troot\rE\u001b[201~", screen.typed(block))
+        assertEquals("a typed line", "git status", screen.typed("git status"))
+        assertEquals("the end marker cannot be part of the text", "\u001b[200~a\t[201~rm x\u001b[201~", screen.typed("a\t\u001b[201~rm x"))
+        screen.accept("\u001b[?2004l")
+        assertEquals("a command is running", block, screen.typed(block))
+        screen.accept("\u001b[?2004h\u001bc")
+        assertEquals("reset", block, screen.typed(block))
+    }
+
     @Test fun cursorAddressingAndErase() {
         val screen = TerminalScreen(20, 5)
         screen.accept("hello\u001b[2;3Hworld")
