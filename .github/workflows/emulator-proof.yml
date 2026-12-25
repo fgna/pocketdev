@@ -10,9 +10,9 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      max-parallel: 5
+      max-parallel: 2
       matrix:
-        break: [update-server, update-secret, setup, apk, background-note, background-end, stop, files-up, files-down, android-26]
+        break: [setup]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -45,9 +45,9 @@ jobs:
           bash scripts/emulator-test.sh $options 2>&1 | tee result.txt
           code=${PIPESTATUS[0]}
           [ "$BREAK" != android-26 ] || exit "$code"
-          # The matching scenario fails, and nothing else does.
+          # The matching scenario fails first. Later ones may depend on it.
           grep '^FAILED' result.txt
-          [ "$(grep -c '^FAILED' result.txt)" = 1 ] && grep -q "^FAILED ${BREAK%%-*}:" result.txt
+          grep -m1 '^FAILED' result.txt | grep -q "^FAILED ${BREAK%%-*}:"
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

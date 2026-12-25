@@ -5,7 +5,7 @@ These tests use PocketDev on an Android emulator like a person would: they read 
 | Test | What must hold |
 |---|---|
 | `update` | After an update from the last release, the project, the credentials and the trusted server are still there. |
-| `setup` | A new user gets from the setup wizard to a connected server and a project. |
+| `setup` | A new user gets from the setup wizard to a connected server and a project. Both work after a restart of the app. |
 | `apk` | **Get APK** tests, builds and downloads, and Android's installer installs exactly the file from the server. |
 | `background` | A build goes on with the screen off and while the connection is silent for 20 seconds. The notification ends with the work. |
 | `stop` | **Stop** ends the command on the server and nothing is built afterwards. |

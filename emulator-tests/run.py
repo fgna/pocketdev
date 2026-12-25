@@ -369,7 +369,7 @@ class Scenarios:
             raise Failed("The update forgot the trusted server.")
 
     def setup(self) -> None:
-        """A new user reaches a working connection and a project."""
+        """A new user reaches a working connection and a project, and both survive a restart of the app."""
         phone = self.phone
         phone.adb("uninstall", APP, check=False)
         phone.install(self.new)
@@ -380,7 +380,8 @@ class Scenarios:
         phone.see("Trust this server?")
         phone.see(self.server.fingerprint)
         phone.tap("Trust and connect")
-        phone.tap("Next", 60)
+        phone.see("SSH server · Connected", 60)
+        phone.tap("Next")
         phone.tap("Skip")
         phone.tap("More")
         phone.tap("Projects")
@@ -390,6 +391,12 @@ class Scenarios:
         phone.type("Remote path", str(self.project))
         phone.tap("Save project")
         phone.see("Get APK", 60)
+        # A new process knows only what was stored.
+        phone.shell("am force-stop " + APP)
+        phone.start()
+        phone.tap("Sample", 60)
+        phone.tap("Pull main")
+        phone.see("exit 0", 60)
 
     def apk(self) -> None:
         """Get APK tests, builds, fetches and hands the app to Android's installer."""
