@@ -196,6 +196,8 @@ class TerminalsTest {
         assumeTrue("no supported shell is installed", shells.isNotEmpty())
         for (shell in shells) LocalSshd(options = "ForceCommand $shell -l").use { sshd ->
             File(sshd.home, ".zshrc").writeText("")
+            // The shell reports its prompt a moment before it asks for marked pastes.
+            File(sshd.home, ".bash_profile").writeText("PS1='@(sleep 0.3)# '\n".replace("@", "$"))
             // Like a Bash that is older than 5.1.
             File(sshd.home, ".inputrc").writeText("set enable-bracketed-paste off\n")
             // Every name starts with a dot, so completing nothing at all gives one.
