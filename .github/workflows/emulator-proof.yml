@@ -1,0 +1,56 @@
+name: Emulator proof (temporary)
+on:
+  pull_request:
+    paths: [emulator-tests/**]
+permissions:
+  contents: read
+jobs:
+  broken:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        break: [stop]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Test
+        env:
+          BREAK: ${{ matrix.break }}
+        run: |
+          set +o pipefail
+          image="system-images;android-35;default;x86_64"
+          if [ "$BREAK" = android-26 ]; then
+            image="system-images;android-26;default;x86_64"
+            sed -i "s/^IMAGE=.*/IMAGE=\"$image\"/" scripts/emulator-test.sh
+          else
+            python3 emulator-tests/break.py stop stop-again
+          fi
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" emulator "$image" >/dev/null
+          options=
+          case "$BREAK" in update-*|android-26) ;; *) options=--without-update ;; esac
+          bash scripts/emulator-test.sh $options 2>&1 | tee result.txt
+          code=${PIPESTATUS[0]}
+          [ "$BREAK" != android-26 ] || exit "$code"
+          # The matching scenario fails first. Later ones may depend on it.
+          grep '^FAILED' result.txt
+          grep -m1 '^FAILED' result.txt | grep -q "^FAILED ${BREAK%%-*}:"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: proof-${{ matrix.break }}
+          path: build/emulator-tests
+          retention-days: 3
