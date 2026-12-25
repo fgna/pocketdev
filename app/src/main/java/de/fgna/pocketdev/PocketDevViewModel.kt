@@ -61,9 +61,13 @@ import de.fgna.pocketdev.ssh.CommandUiState
 import de.fgna.pocketdev.ssh.CodexProgress
 import de.fgna.pocketdev.ssh.GitSshAgent
 import de.fgna.pocketdev.ssh.OutputStreamKind
+import de.fgna.pocketdev.ssh.SshConnectionFactory
 import de.fgna.pocketdev.ssh.SshProfile
+import de.fgna.pocketdev.ssh.sshFailureKind
 import de.fgna.pocketdev.ssh.SshjCommandExecutor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.onEach
@@ -146,6 +150,9 @@ data class PocketDevState(
     /** Null while a new server is entered. */
     val editorServerId: String? = null,
     val editor: ProfileEditorState = ProfileEditorState(),
+    val editorTestStatus: ServiceStatus? = null,
+    val editorPendingFingerprint: String? = null,
+    val editorTrustedFingerprint: String? = null,
     val projects: List<ProjectConfig> = emptyList(),
     val project: ProjectConfig? = null,
     val sessions: Map<String, ProjectSessionState> = emptyMap(),
@@ -322,7 +329,11 @@ class PocketDevViewModel(
         val profile = _state.value.server(serverId) ?: return
         val secret = repository.loadSecret(profile.id)
         if (secret.isNullOrBlank()) {
-            updateState { it.withConnection(profile.id) { copy(sshStatus = ServiceStatus(CheckState.FAILED, "Enter the password or private key.")) } }
+            updateState {
+                it.withConnection(profile.id) {
+                    copy(hasSecret = false, sshStatus = ServiceStatus(CheckState.FAILED, "Enter the password or private key."))
+                }
+            }
             return
         }
         updateState { it.withConnection(profile.id) { copy(sshStatus = sshStatus.copy(state = CheckState.CHECKING, detail = null)) } }
@@ -341,7 +352,15 @@ class PocketDevViewModel(
                 }
             }
             if (exitCode == null || profile !in _state.value.servers) return@launch
-            if (NO_FISH in output) updateState { it.withConnection(profile.id) { copy(sshStatus = ServiceStatus(CheckState.FAILED, RemoteShellCommand.FISH_MISSING)) } }
+            val shellProblem = when {
+                NO_FISH in output -> RemoteShellCommand.FISH_MISSING
+                exitCode != 0 -> "SSH sign-in succeeded, but the server could not run the shell check. Check the shell settings."
+                else -> null
+            }
+            if (shellProblem != null) {
+                updateState { it.withConnection(profile.id) { copy(sshStatus = ServiceStatus(CheckState.FAILED, shellProblem)) } }
+                return@launch
+            }
             // The home directory makes the server-only terminal available without a first command.
             val home = output.lineSequence().map(String::trim).lastOrNull { it.startsWith("/") }
             val session = serverSessionId(profile.id)
@@ -427,12 +446,18 @@ class PocketDevViewModel(
         return null
     }
 
+    private var editorTest: Job? = null
+
     fun openEditor(serverId: String?) {
+        editorTest?.cancel()
         val current = _state.value.server(serverId)
         updateState {
             it.copy(
                 editorOpen = true,
                 editorServerId = current?.id,
+                editorTestStatus = null,
+                editorPendingFingerprint = null,
+                editorTrustedFingerprint = null,
                 editor = if (current == null) ProfileEditorState() else ProfileEditorState(
                     name = current.name,
                     host = current.host,
@@ -446,43 +471,115 @@ class PocketDevViewModel(
         }
     }
 
-    fun closeEditor() = updateState { it.copy(editorOpen = false) }
+    fun closeEditor() {
+        editorTest?.cancel()
+        updateState {
+            it.copy(
+                editorOpen = false, editor = ProfileEditorState(), editorTestStatus = null,
+                editorPendingFingerprint = null, editorTrustedFingerprint = null,
+            )
+        }
+    }
 
-    fun updateEditor(transform: (ProfileEditorState) -> ProfileEditorState) =
-        updateState { it.copy(editor = transform(it.editor).copy(error = null)) }
+    fun updateEditor(transform: (ProfileEditorState) -> ProfileEditorState) {
+        val original = _state.value.editor
+        val edited = transform(original).copy(error = null)
+        if (edited == original) return
+        editorTest?.cancel()
+        val sameEndpoint = original.host.trim() == edited.host.trim() &&
+            original.port.toIntOrNull() == edited.port.toIntOrNull()
+        updateState {
+            it.copy(
+                editor = edited, editorTestStatus = null, editorPendingFingerprint = null,
+                editorTrustedFingerprint = it.editorTrustedFingerprint.takeIf { sameEndpoint },
+            )
+        }
+    }
 
-    /** Save and immediately verify the connection. False when the entries need correction. */
-    fun saveEditor(): Boolean {
-        val editor = _state.value.editor
+    private fun PocketDevState.validatedEditorProfile(): SshProfile? {
         val problem = when {
             editor.host.isBlank() || editor.host.any(Char::isWhitespace) -> "Enter the host name or IP address without spaces."
             editor.username.isBlank() -> "Enter the username."
             editor.port.toIntOrNull() !in 1..65535 -> "The port must be between 1 and 65535."
-            editor.secret.isBlank() && !_state.value.keepsStoredSecret ->
+            editor.secret.isBlank() && !keepsStoredSecret ->
                 if (editor.authMode == AuthMode.PASSWORD) "Enter the password." else "Paste the private key."
             else -> null
         }
         if (problem != null) {
             updateState { it.copy(editor = it.editor.copy(error = problem)) }
-            return false
+            return null
         }
-        val state = _state.value
-        val previous = state.server(state.editorServerId)
+        val port = requireNotNull(editor.port.toIntOrNull())
+        val previous = server(editorServerId)
         val existingFingerprint = previous
-            ?.takeIf { it.host == editor.host.trim() && it.port == (editor.port.toIntOrNull() ?: 22) }
+            ?.takeIf { it.host == editor.host.trim() && it.port == port }
             ?.hostKeySha256.orEmpty()
-        val profile = SshProfile(
+        return SshProfile(
             host = editor.host.trim(),
-            port = editor.port.toIntOrNull() ?: 22,
+            port = port,
             username = editor.username.trim(),
-            hostKeySha256 = existingFingerprint,
+            hostKeySha256 = existingFingerprint.ifBlank { editorTrustedFingerprint.orEmpty() },
             authMode = editor.authMode,
             loginShell = editor.loginShell,
             fish = editor.fish,
-            // The first server takes over projects that were added without one.
-            id = previous?.id ?: if (state.servers.isEmpty()) DEFAULT_SERVER_ID else "server-${UUID.randomUUID()}",
+            id = previous?.id ?: if (servers.isEmpty()) DEFAULT_SERVER_ID else "server-${UUID.randomUUID()}",
             name = editor.name.trim(),
         )
+    }
+
+    fun testEditor() {
+        val state = _state.value
+        if (!state.editorOpen || state.editorTestStatus?.state == CheckState.CHECKING ||
+            state.editorPendingFingerprint != null
+        ) return
+        val profile = state.validatedEditorProfile() ?: return
+        val enteredSecret = state.editor.secret
+        updateState { it.copy(editor = it.editor.copy(error = null), editorTestStatus = ServiceStatus(CheckState.CHECKING)) }
+        editorTest = viewModelScope.launch {
+            try {
+                val secret = enteredSecret.ifBlank { repository.loadSecret(profile.id).orEmpty() }
+                if (secret.isBlank()) {
+                    updateState {
+                        it.copy(editorTestStatus = ServiceStatus(CheckState.FAILED, "Enter the password or private key."))
+                    }
+                    return@launch
+                }
+                val fingerprint = withContext(Dispatchers.IO) { SshConnectionFactory.probe(profile, secret) }
+                updateState {
+                    it.copy(
+                        editorPendingFingerprint = fingerprint,
+                        editorTestStatus = if (fingerprint == null) ServiceStatus(CheckState.OK, checkedAtMs = System.currentTimeMillis())
+                            else ServiceStatus(CheckState.UNCHECKED, "Confirm the server fingerprint to continue."),
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                val status = sshFailureStatus(sshFailureKind(error), isVpnActive(getApplication()), System.currentTimeMillis())
+                updateState { it.copy(editorTestStatus = status) }
+            }
+        }
+    }
+
+    fun trustEditorFingerprint() {
+        val fingerprint = _state.value.editorPendingFingerprint ?: return
+        updateState { it.copy(editorTrustedFingerprint = fingerprint, editorPendingFingerprint = null) }
+        testEditor()
+    }
+
+    fun rejectEditorFingerprint() = updateState {
+        it.copy(
+            editorPendingFingerprint = null,
+            editorTestStatus = ServiceStatus(CheckState.UNCHECKED, "Verify the fingerprint and test the connection again."),
+        )
+    }
+
+    /** Save and immediately verify the connection. False when the entries need correction. */
+    fun saveEditor(): Boolean {
+        val state = _state.value
+        val editor = state.editor
+        val profile = state.validatedEditorProfile() ?: return false
+        val previous = state.server(state.editorServerId)
         val sameAccount = previous != null && previous.sameAccount(profile)
         if (!sameAccount && state.sessionsOn(profile.id).values.any { it.command.running || it.artifact.downloading }) {
             updateState { it.copy(editor = it.editor.copy(error = "Wait for the running commands and downloads on this server first.")) }
@@ -493,6 +590,7 @@ class PocketDevViewModel(
             updateState { it.copy(editor = it.editor.copy(error = "Could not store the credentials securely on this device.")) }
             return false
         }
+        editorTest?.cancel()
         updateState {
             val known = previous != null
             val servers = if (known) it.servers.map { server -> if (server.id == profile.id) profile else server } else it.servers + profile
@@ -512,7 +610,10 @@ class PocketDevViewModel(
                 connections = it.connections + (profile.id to ServerConnection(hasSecret = !repository.loadSecret(profile.id).isNullOrBlank())),
                 editorOpen = false,
                 editorServerId = profile.id,
-                editor = editor.copy(secret = ""),
+                editor = editor.copy(secret = "", error = null),
+                editorTestStatus = null,
+                editorPendingFingerprint = null,
+                editorTrustedFingerprint = null,
             )
         }
         if (!sameAccount) _state.value.sessionsOn(profile.id).forEach(::persistSession)

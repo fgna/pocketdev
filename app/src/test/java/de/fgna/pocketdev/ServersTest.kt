@@ -93,6 +93,46 @@ class ServersTest {
         assertEquals(emptyList<SshProfile>(), SshProfileRepository(app).load().servers)
     }
 
+    @Test fun testConnectionVerifiesDraftAndSaveKeepsThePrivateKey() = LocalSshd().use { sshd ->
+        val repository = SshProfileRepository(app)
+        val vm = PocketDevViewModel(app, openedTabs(app))
+        val pastedKey = sshd.clientKey.trimEnd().replace("\n", "\r\n")
+        vm.openEditor(null)
+        vm.updateEditor {
+            it.copy(
+                host = sshd.profile.host, port = sshd.profile.port.toString(), username = sshd.profile.username,
+                authMode = AuthMode.PRIVATE_KEY, secret = "not a key",
+            )
+        }
+        vm.testEditor()
+        await("draft fingerprint") { vm.state.value.editorPendingFingerprint != null }
+        assertEquals(sshd.profile.hostKeySha256, vm.state.value.editorPendingFingerprint)
+        assertTrue(repository.load().servers.isEmpty())
+
+        vm.trustEditorFingerprint()
+        await("draft failure") { vm.state.value.editorTestStatus?.state == CheckState.FAILED }
+        assertTrue(vm.state.value.editorTestStatus?.detail.orEmpty().contains("private key could not be read"))
+        assertTrue(repository.load().servers.isEmpty())
+        assertNull(repository.loadSecret(sshd.profile.id))
+
+        vm.updateEditor { it.copy(secret = pastedKey) }
+        assertNull(vm.state.value.editorTestStatus)
+        vm.testEditor()
+        await("draft success") { vm.state.value.editorTestStatus?.state == CheckState.OK }
+        assertTrue(repository.load().servers.isEmpty())
+        assertTrue(vm.saveEditor())
+        assertEquals(sshd.profile.hostKeySha256, repository.find(sshd.profile.id)?.hostKeySha256)
+        assertEquals(pastedKey, repository.loadSecret(sshd.profile.id))
+        assertFalse(app.getSharedPreferences("pocketdev-secrets", Context.MODE_PRIVATE).all.toString().contains("BEGIN OPENSSH"))
+
+        val reopened = PocketDevViewModel(app, openedTabs(app))
+        reopened.openEditor(sshd.profile.id)
+        assertTrue(reopened.state.value.keepsStoredSecret)
+        assertTrue(reopened.state.value.editor.secret.isEmpty())
+        reopened.testEditor()
+        await("saved key authentication") { reopened.state.value.editorTestStatus?.state == CheckState.OK }
+    }
+
     @Test fun everyTabUsesTheServerOfItsProject() = withTwoServers { first, second, vm ->
         vm.setCommand("sleep 1; cat ~/who")
         vm.runCommand()
