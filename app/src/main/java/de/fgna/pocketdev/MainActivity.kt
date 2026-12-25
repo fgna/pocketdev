@@ -169,8 +169,15 @@ fun PocketDevApp(
                 onSaveForgejo = vm::connectRepositories,
                 onTestForgejo = vm::testForgejo,
                 onFinish = vm::closeSetup,
-            ) else if (state.editorOpen) ServerEditorPage(state, vm::updateEditor, vm::closeEditor) { withLanPermission { vm.saveEditor() } }
-            else if (state.projectEditorOpen) ProjectEditorPage(
+            ) else if (state.editorOpen) ServerEditorPage(
+                state = state, onChange = vm::updateEditor, onDismiss = vm::closeEditor,
+                onTest = { withLanPermission { vm.testEditor() } },
+                onSave = {
+                    withLanPermission {
+                        if (vm.saveEditor()) onNavigate(SettingsPage.SERVERS.title)
+                    }
+                },
+            ) else if (state.projectEditorOpen) ProjectEditorPage(
                 state = state.projectEditor,
                 servers = state.servers,
                 repositories = state.repositories,
@@ -217,6 +224,7 @@ fun PocketDevApp(
                         save = vm::connectRepositories,
                     )
                     SettingsPage.NIGHTSHIFT -> NightshiftPage(state, nightshift, onNightshiftEnabled, onNightshiftServer, onNightshiftRefresh, onNightshiftModels, onNightshiftUpdate, onNavigate, onSettingsBack)
+                    SettingsPage.ABOUT -> AboutPage(onNavigate, onSettingsBack)
                     SettingsPage.TUNNEL -> LocalPortForwardPage(state.profile, state.servers, state.hasStoredSecret, tunnelState, onNavigate, onSettingsBack)
                 }
             } else PocketDevHome(
@@ -385,25 +393,40 @@ fun PocketDevApp(
             )
         }
 
-        state.pendingHostKeyFingerprint?.let { fingerprint ->
-            AlertDialog(
-                onDismissRequest = vm::rejectPendingHostKey,
-                title = { Text("Trust this server?") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("This is the first connection to this SSH server. PocketDev has not sent your password yet.")
-                        state.pendingHostKeyServer?.let { Text(it.description, style = MaterialTheme.typography.titleMedium) }
-                        Text("Server fingerprint:")
-                        SelectionContainer { Text(fingerprint, style = MaterialTheme.typography.bodySmall) }
-                        Text("Compare it on the server with: for f in /etc/ssh/ssh_host_*.pub; do ssh-keygen -lf \$f; done", style = MaterialTheme.typography.bodySmall)
-                        Text("Only trust it if this is the server you intended to connect to. PocketDev will remember this fingerprint and reject future changes.")
-                    }
-                },
-                confirmButton = { TextButton(onClick = vm::trustPendingHostKey) { Text("Trust and connect") } },
-                dismissButton = { TextButton(onClick = vm::rejectPendingHostKey) { Text("Cancel") } },
+        if (state.editorOpen && state.editorPendingFingerprint != null) {
+            SshFingerprintDialog(
+                fingerprint = requireNotNull(state.editorPendingFingerprint),
+                server = "${state.editor.host}:${state.editor.port}",
+                onTrust = vm::trustEditorFingerprint,
+                onCancel = vm::rejectEditorFingerprint,
+            )
+        } else state.pendingHostKeyFingerprint?.let { fingerprint ->
+            SshFingerprintDialog(
+                fingerprint = fingerprint,
+                server = state.pendingHostKeyServer?.description,
+                onTrust = vm::trustPendingHostKey,
+                onCancel = vm::rejectPendingHostKey,
             )
         }
     }
+}
+
+@Composable
+private fun SshFingerprintDialog(fingerprint: String, server: String?, onTrust: () -> Unit, onCancel: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("Trust this server?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Compare this fingerprint with the one on your server before signing in.")
+                server?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
+                SelectionContainer { Text(fingerprint, style = MaterialTheme.typography.bodySmall) }
+                Text("On your server, run: for f in /etc/ssh/ssh_host_*.pub; do ssh-keygen -lf \$f; done", style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = { TextButton(onClick = onTrust) { Text("Trust and connect") } },
+        dismissButton = { TextButton(onClick = onCancel) { Text("Cancel") } },
+    )
 }
 
 @Composable

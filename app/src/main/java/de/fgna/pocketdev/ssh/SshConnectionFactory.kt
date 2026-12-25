@@ -102,6 +102,24 @@ internal object SshConnectionFactory {
         }
     }
 
+    /** Return the untrusted fingerprint or null after a successful sign-in. Never execute a remote command. */
+    fun probe(profile: SshProfile, secret: String): String? {
+        var fingerprint: String? = null
+        val client = connect(
+            profile,
+            onDiscoveredFingerprint = { fingerprint = it },
+            clientFactory = { createClient().apply { timeout = CONNECT_TIMEOUT_MS } },
+        )
+        try {
+            if (profile.hostKeySha256.isBlank()) return checkNotNull(fingerprint)
+            authenticate(client, profile, secret)
+            return null
+        } finally {
+            runCatching { client.disconnect() }
+            runCatching { client.close() }
+        }
+    }
+
     /** Connect, authenticate, run and always close. Shared by APK retrieval and file transfer. */
     inline fun <T> withClient(profile: SshProfile, secret: String, block: (SSHClient) -> T): T {
         require(profile.hostKeySha256.isNotBlank()) { "Trust this SSH host in PocketDev first." }
@@ -137,13 +155,13 @@ internal object SshConnectionFactory {
             // SSHJ accepts key contents directly; no exported or temporary private-key file.
             AuthMode.PRIVATE_KEY -> {
                 val keys = try {
-                    client.loadKeys(rsaWithoutWrapper(secret), null, null)
+                    val key = secret.trim().replace("\r\n", "\n").replace('\r', '\n') + "\n"
+                    client.loadKeys(rsaWithoutWrapper(key), null, null)
                 } catch (error: java.io.IOException) {
-                    // Says what arrived without revealing any of it.
-                    val header = if (secret.trimStart().startsWith("-----BEGIN ")) "starts with a BEGIN line" else "has no BEGIN line"
-                    throw SshConnectException("The stored private key could not be read. Paste the complete key, " +
-                        "including its BEGIN and END lines. (${error.message}; ${secret.length} characters, $header)",
-                        SshFailureKind.AUTHENTICATION, error)
+                    throw SshConnectException(
+                        "The private key could not be read. Paste the complete key, including its BEGIN and END lines.",
+                        SshFailureKind.INVALID_PRIVATE_KEY, error,
+                    )
                 }
                 client.authPublickey(profile.username, keys)
             }

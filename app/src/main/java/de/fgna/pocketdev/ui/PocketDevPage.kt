@@ -71,6 +71,7 @@ internal fun PocketDevPage(
     /** Why the input cannot be saved, shown above the [buttons]. */
     problem: String? = null,
     buttons: (@Composable RowScope.() -> Unit)? = null,
+    feedback: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     onBack?.let { BackHandler(onBack = it) }
@@ -97,6 +98,7 @@ internal fun PocketDevPage(
         if (buttons != null) Surface(color = MaterialTheme.colorScheme.surface) {
             Column {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                feedback?.let { Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp)) { it() } }
                 problem?.let { Text(it, modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp), color = MaterialTheme.colorScheme.error) }
                 Row(
                     modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),

@@ -1,14 +1,13 @@
 package de.fgna.pocketdev
 
 import androidx.compose.foundation.clickable
+import android.os.Build
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -22,7 +21,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import de.fgna.pocketdev.nightshift.AgentModels
 import de.fgna.pocketdev.nightshift.Choice
@@ -40,7 +43,7 @@ import de.fgna.pocketdev.ui.SuggestedButton
 enum class SettingsPage(val title: String) {
     MENU(MORE_PAGE), PROJECTS("Projects"), SERVERS("Servers"), GIT("Git hosting"), TUNNEL("SSH tunnel"),
     /** Not only "Nightshift", which is the main page. */
-    NIGHTSHIFT("Nightshift settings"),
+    NIGHTSHIFT("Nightshift settings"), ABOUT("About PocketDev"),
 }
 
 @Composable
@@ -84,6 +87,7 @@ internal fun SettingsMenu(state: PocketDevState, tunnel: LocalPortForwardState, 
         ) { onNavigate(SettingsPage.TUNNEL.title) }
         Entry("Nightshift", if (nightshift.enabled) "On" else "Off") { onNavigate(SettingsPage.NIGHTSHIFT.title) }
         Entry("Setup wizard", "Server and Forgejo step by step", onClick = onSetup)
+        Entry(SettingsPage.ABOUT.title, "Version and build ID") { onNavigate(SettingsPage.ABOUT.title) }
     }
 }
 
@@ -135,15 +139,40 @@ internal fun ServerEditorPage(
     state: PocketDevState,
     onChange: ((ProfileEditorState) -> ProfileEditorState) -> Unit,
     onDismiss: () -> Unit,
+    onTest: () -> Unit,
     onSave: () -> Unit,
 ) {
+    val checking = state.editorTestStatus?.state == CheckState.CHECKING
+    val verified = state.editorTestStatus?.state == CheckState.OK
+    val feedback: (@Composable () -> Unit)? = state.editorTestStatus?.let { status ->
+        { ServiceStatusRow("Connection test", status, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+    }
     PocketDevPage(
         if (state.editorServerId == null) "Add server" else "Edit server", onBack = onDismiss,
+        problem = state.editor.error,
         buttons = {
-            OutlinedButton(onClick = onDismiss) { Text("Cancel") }
-            Button(onClick = onSave) { Text("Save") }
+            SuggestedButton(!verified && !checking, onClick = onTest, enabled = !checking) {
+                Text("Test Connection")
+            }
+            SuggestedButton(verified, onClick = onSave, enabled = !checking) {
+                Text("Save")
+            }
         },
+        feedback = feedback,
     ) { SshProfileFields(state.editor, state.keepsStoredSecret, onChange) }
+}
+
+@Composable
+internal fun AboutPage(onNavigate: (String) -> Unit, onBack: () -> Unit) {
+    val context = LocalContext.current
+    @Suppress("DEPRECATION")
+    val installed = remember(context) { context.packageManager.getPackageInfo(context.packageName, 0) }
+    @Suppress("DEPRECATION")
+    val buildId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) installed.longVersionCode else installed.versionCode.toLong()
+    PocketDevPage(SettingsPage.ABOUT.title, onBack, onNavigate) {
+        Text("Version ${installed.versionName}", style = MaterialTheme.typography.titleMedium)
+        Text("Build ID $buildId", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }
 
 @Composable

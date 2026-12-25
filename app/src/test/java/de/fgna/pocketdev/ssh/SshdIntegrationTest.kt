@@ -45,8 +45,8 @@ class SshdIntegrationTest {
     @Test fun unreadableKeyIsDescribedWithoutShowingIt() = LocalSshd().use { sshd ->
         val body = sshd.clientKey.substringAfter('\n')
         val error = failure(sshd.profile, body)
-        assertEquals(SshFailureKind.AUTHENTICATION, error.kind)
-        assertTrue(error.message, error.message.contains("${body.length} characters, has no BEGIN line"))
+        assertEquals(SshFailureKind.INVALID_PRIVATE_KEY, error.kind)
+        assertTrue(error.message, error.message.contains("Paste the complete key"))
         assertFalse(error.message, error.message.contains(body.take(10)))
     }
 
@@ -156,7 +156,7 @@ class SshdIntegrationTest {
     @Test fun failuresNameTheSettingThatNeedsAttention() = LocalSshd().use { sshd ->
         LocalSshd().use { other ->
             assertEquals(SshFailureKind.AUTHENTICATION, failure(sshd.profile, other.clientKey).kind)
-            assertEquals(SshFailureKind.AUTHENTICATION, failure(sshd.profile, "not a key").kind)
+            assertEquals(SshFailureKind.INVALID_PRIVATE_KEY, failure(sshd.profile, "not a key").kind)
             assertEquals(SshFailureKind.HOST_KEY,
                 failure(sshd.profile.copy(hostKeySha256 = other.profile.hostKeySha256), sshd.clientKey).kind)
         }

@@ -35,6 +35,7 @@ private fun sshFailureDetail(kind: SshFailureKind, vpnHint: Boolean): String = w
         else "Server not reachable. Check the host, port and your network."
     SshFailureKind.INCOMPATIBLE -> "Server reached, but it supports only outdated encryption. Update its SSH server."
     SshFailureKind.AUTHENTICATION -> "Server reached, but sign-in was rejected. Check the username and the password or key."
+    SshFailureKind.INVALID_PRIVATE_KEY -> "The private key could not be read. Paste the complete key, including its BEGIN and END lines."
     SshFailureKind.HOST_KEY -> "The server's host key changed. Verify the server before trusting it again."
 }
 

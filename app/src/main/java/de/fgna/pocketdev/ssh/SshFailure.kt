@@ -5,7 +5,7 @@ import net.schmizz.sshj.common.SSHException
 import net.schmizz.sshj.userauth.UserAuthException
 
 /** Why an SSH connection attempt ended, so the UI can name the setting that needs attention. */
-enum class SshFailureKind { UNREACHABLE, INCOMPATIBLE, AUTHENTICATION, HOST_KEY }
+enum class SshFailureKind { UNREACHABLE, INCOMPATIBLE, AUTHENTICATION, INVALID_PRIVATE_KEY, HOST_KEY }
 
 /** All addresses of a host failed. Keeps the most specific reason that the combined message would hide. */
 internal class SshConnectException(message: String, val kind: SshFailureKind, cause: Throwable?) :

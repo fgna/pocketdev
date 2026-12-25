@@ -4,6 +4,7 @@ import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -82,6 +83,7 @@ internal fun SetupWizard(
                 ServiceStatusRow("Forgejo", state.forgejoStatus)
             }
         }
+        if (step == 0) state.editor.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         val scope = rememberCoroutineScope()
         val checking = if (step == 0) sshStatus.state == CheckState.CHECKING
             else forgejo.busy || state.forgejoStatus.state == CheckState.CHECKING
@@ -120,15 +122,18 @@ internal fun SshProfileFields(
     onChange: ((ProfileEditorState) -> ProfileEditorState) -> Unit,
 ) {
     val plain = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri)
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    SshFormSection("Connection details") {
+        OutlinedTextField(state.name, { value -> onChange { it.copy(name = value.take(40)) } }, Modifier.fillMaxWidth(),
+            label = { Text("Name (optional)") }, singleLine = true)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(state.host, { value -> onChange { it.copy(host = value) } }, Modifier.weight(1f),
                 label = { Text("Host") }, singleLine = true, keyboardOptions = plain)
-            OutlinedTextField(state.port, { value -> onChange { it.copy(port = value.filter(Char::isDigit).take(5)) } }, Modifier.weight(0.4f),
-                label = { Text("Port") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+            OutlinedTextField(state.port, { value -> onChange { it.copy(port = value.filter(Char::isDigit).take(5)) } },
+                Modifier.weight(0.45f), label = { Text("Port") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
         }
-        OutlinedTextField(state.name, { value -> onChange { it.copy(name = value.take(40)) } }, Modifier.fillMaxWidth(),
-            label = { Text("Name (optional)") }, singleLine = true)
+    }
+    SshFormSection("Authentication") {
         OutlinedTextField(state.username, { value -> onChange { it.copy(username = value) } }, Modifier.fillMaxWidth(),
             label = { Text("Username") }, singleLine = true, keyboardOptions = plain)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -140,32 +145,47 @@ internal fun SshProfileFields(
         OutlinedTextField(
             state.secret, { value -> onChange { it.copy(secret = value) } }, Modifier.fillMaxWidth(),
             label = { Text(if (password) "Password" else "Private key") },
-            placeholder = { if (!password) Text("-----BEGIN OPENSSH PRIVATE KEY-----") },
+            placeholder = { if (!password && !keepsStoredSecret) Text("-----BEGIN OPENSSH PRIVATE KEY-----") },
             supportingText = {
                 Text(
                     when {
-                        keepsStoredSecret -> "Leave empty to keep the stored one."
+                        keepsStoredSecret && password -> "Password saved. Leave empty to keep it."
+                        keepsStoredSecret -> "Private key saved. Leave empty to keep it."
                         password -> "Stored encrypted on this device."
-                        else -> "Ed25519, ECDSA or RSA without a passphrase. Stored encrypted on this device."
+                        else -> "Paste the complete key without a passphrase, including its BEGIN and END lines."
                     },
                 )
             },
             visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
             keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
             singleLine = password,
-            minLines = if (password) 1 else 4,
+            minLines = if (password) 1 else 3,
             maxLines = if (password) 1 else 6,
         )
+        Text("On the first connection, confirm the server fingerprint before signing in.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    SshFormSection("Shell") {
         CheckboxRow("Login shell (load the server's PATH from ~/.profile)", state.loginShell) { checked ->
             onChange { it.copy(loginShell = checked) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Typed commands and terminal", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            Text("Commands and terminal", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
             for ((fish, label) in listOf(false to "Bash", true to "fish")) FilterChip(state.fish == fish, { onChange { it.copy(fish = fish) } }, { Text(label) })
         }
-        Text("The first connection asks you to confirm the server's fingerprint before anything is sent.",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    }
+}
+
+@Composable
+private fun SshFormSection(title: String, content: @Composable ColumnScope.() -> Unit) {
+    PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            content()
+        }
     }
 }
 
