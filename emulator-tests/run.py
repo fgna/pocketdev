@@ -221,7 +221,8 @@ PlayStore.enabled=false
         return found
 
     def texts(self) -> str:
-        return "\n".join(n["text"] for n in self.screen() if n["text"])
+        text = "\n".join(n["text"] for n in self.screen() if n["text"])
+        return re.sub(r"-----BEGIN [^-]*-----.*?(-----END [^-]*-----|$)", "(private key)", text, flags=re.S)
 
     def find(self, text: str, exact: bool = True):
         wanted = text.lower()
@@ -279,6 +280,11 @@ PlayStore.enabled=false
             if number:
                 self.shell("input keyevent KEYCODE_ENTER")
             self.shell(f"input text {shlex.quote(line.replace(' ', '%s'))}")
+        # The keyboard covers buttons that the screen still lists. Back closes only the keyboard while it is open.
+        time.sleep(0.5)
+        if "mInputShown=true" in self.shell("dumpsys input_method", check=False):
+            self.shell("input keyevent KEYCODE_BACK")
+            time.sleep(0.5)
 
     def running_note(self) -> bool:
         """Whether the app shows its notification for running work."""
@@ -365,6 +371,7 @@ class Scenarios:
         phone.tap("More")
         phone.tap("Projects")
         phone.tap("Add project")
+        phone.tap("Advanced")
         phone.type("Name", "Sample")
         phone.type("Remote path", str(self.project))
         phone.tap("Save project")
