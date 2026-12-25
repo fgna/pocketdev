@@ -63,8 +63,9 @@ internal class ShellLifecycle(private val token: String = UUID.randomUUID().toSt
             "PS0='${mark(RUNNING)}'\"\${PS0-}\"; } || printf '${mark(UNSUPPORTED)}'\n"
         "zsh" -> " __pd_ready(){ printf '${mark(READY)}'; }; __pd_run(){ printf '${mark(RUNNING)}'; }; " +
             "typeset -ga precmd_functions preexec_functions; precmd_functions+=(__pd_ready); preexec_functions+=(__pd_run)\n"
-        // fish 3 leaves the tabs out of a paste.
-        "fish" -> " bind -M paste \\t 'commandline -i \\t' 2>/dev/null; function __pd_ready --on-event fish_prompt; printf '${mark(READY)}'; end; " +
+        // fish leaves the tabs out of a paste: 3 by its key bindings, 4 by a function that removes all control characters.
+        "fish" -> " bind -M paste \\t 'commandline -i \\t' 2>/dev/null; " +
+            "functions -q __fish_paste; and functions __fish_paste | string replace -a '[[:cntrl:]]' \"'[^\\t[:^cntrl:]]'\" | source; function __pd_ready --on-event fish_prompt; printf '${mark(READY)}'; end; " +
             "function __pd_run --on-event fish_preexec; printf '${mark(RUNNING)}'; end\n"
         else -> null
     }
