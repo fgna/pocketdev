@@ -75,13 +75,13 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
         if (asked == generation) _state.update {
             // An action may have started and even ended meanwhile. What it reported is newer than this answer.
             it.copy(
-                loading = false, board = if (it.board === shown) result.getOrNull() ?: shown else it.board,
+                loading = false, message = it.message.takeUnless { text -> text == STARTING && result.getOrNull()?.active == false }, board = if (it.board === shown) result.getOrNull() ?: shown else it.board,
                 error = if (actions == before) result.exceptionOrNull()?.message else it.error,
             )
         }
     }
 
-    fun start(start: Boolean) = act("/api/run", JSONObject().put("start", start), if (start) "The run is starting." else "Stopping. Unfinished work is saved first.", waitMs = 2_500)
+    fun start(start: Boolean) = act("/api/run", JSONObject().put("start", start), if (start) STARTING else "Stopping. Unfinished work is saved first.", waitMs = 2_500)
 
     fun setNightly(at: String) = act("/api/nightly", JSONObject().put("at", at), if (at.isEmpty()) "The nightly start is off." else "A run starts every night at $at.")
 
@@ -188,6 +188,7 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private companion object {
+        const val STARTING = "The run is starting."
         const val LOG_LINES = 20
         const val KEY_ENABLED = "enabled"
         const val KEY_SERVER = "server"
