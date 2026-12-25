@@ -96,6 +96,50 @@ class ProjectOverviewTest {
         assertEquals(StepState.UNKNOWN, steps(probe().copy(apks = mapOf("app.apk" to "new")), InstalledApp.Found("new"), "new" to clean).build.state)
     }
 
+    @Test fun aServerPartAndAnAppAreComparedByWhatChanged() {
+        prepare()
+        git("mkdir android; echo one > android/app; git add .; git commit -q -m app; git push -q")
+        val first = git("git rev-parse HEAD")
+        fun revision() = listOf("bash", "dash").map { ApkWorkflowScripts.parseFingerprint(run(ApkWorkflowScripts.fingerprint(app.path, "", "android"), it), "android").revision!! }
+            .also { assertEquals(it[0], it[1]) }.first()
+        val built = revision()
+        fun steps(deployed: String?, revision: Revision = built, folder: String = "android"): ProjectSteps {
+            val script = ProjectProbeScript.build(listOf(ProjectProbeScript.Request("id", app.path, true, "", null, folder, listOf(first, "0".repeat(40)))))
+            val probe = listOf("bash", "dash").map { ProjectProbeScript.probe(ProjectProbeScript.reports(run(script, it)).getValue("id")) }.also { assertEquals(it[0], it[1]) }.first()
+            return ProjectSteps.of(probe.copy(apks = mapOf("app.apk" to "new")), true, "", ApkEvidence(revisions = mapOf("new" to revision)), InstalledApp.Found("new"), ServerPart(deployed))
+        }
+        fun next(steps: ProjectSteps) = ProjectOverview("p", "p", "s", true, steps).suggestion()
+        assertEquals(OverviewStatus.CURRENT, steps(first).status)
+        assertEquals(StepState.UNKNOWN to Suggestion.UPDATE_SERVER, steps(null).let { it.server!!.state to next(it) })
+
+        // Only the game changed: the server needs it, the app does not.
+        publish("game"); publish("level")
+        val game = steps(first)
+        assertEquals(Step(StepState.PENDING, "Running ${first.take(7)}, 2 new commits"), game.server)
+        assertEquals(Step(StepState.CURRENT, "Built from ${first.take(7)}, no changes in android since"), game.build)
+        assertEquals(OverviewStatus.SERVER to Suggestion.UPDATE_SERVER, game.status to next(game))
+        assertEquals("Without an app folder every commit counts", StepState.PENDING, steps(first, folder = "").build.state)
+        assertEquals(Suggestion.PULL, next(game.copy(server = null)))
+        git("git pull -q")
+        val updated = steps(git("git rev-parse HEAD"))
+        assertEquals(OverviewStatus.CURRENT to Suggestion.NONE, updated.status to next(updated))
+        assertEquals(StepState.PENDING, steps("0".repeat(40)).server!!.state)
+
+        // Local edits count only inside the app folder.
+        git("echo x > notes; echo y >> file")
+        assertEquals(StepState.CURRENT, steps(first).build.state)
+        git("echo edit >> android/app")
+        assertEquals(StepState.PENDING, steps(first).build.state)
+        assertEquals(StepState.CURRENT, steps(first, revision()).build.let { if (it.text.startsWith("Built from")) it.state else null })
+        git("git checkout -q .")
+
+        run("cd other && git pull -q && echo two > android/app && git commit -q -am app && git push -q")
+        git("git pull -q")
+        val app = steps(git("git rev-parse HEAD"))
+        assertEquals(Step(StepState.PENDING, "Installed from ${first.take(7)}, android has changed since"), app.install)
+        assertEquals(OverviewStatus.BUILD to Suggestion.GET_APK, app.status to next(app))
+    }
+
     @Test fun manyProjectsAreCheckedAtOnceAndReportedSeparately() {
         prepare()
         publish("a")

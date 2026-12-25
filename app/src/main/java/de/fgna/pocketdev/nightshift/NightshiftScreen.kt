@@ -64,7 +64,7 @@ import kotlinx.coroutines.delay
 private const val FOLLOW_MS = 15_000L
 
 @Composable
-internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, onNavigate: (String) -> Unit) {
+internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, projects: List<String>, onNavigate: (String) -> Unit) {
     val owner = LocalLifecycleOwner.current
     val active = state.board?.active == true
     // The board is read when it is opened and followed while a run is active, but only as long as someone looks at it.
@@ -79,6 +79,11 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, o
     }
     var column by rememberSaveable { mutableStateOf<Column?>(null) }
     var repository by rememberSaveable { mutableStateOf<String?>(null) }
+    var choosing by rememberSaveable { mutableStateOf(false) }
+    if (choosing && state.board != null) {
+        NightshiftRepositories(state.board.repositories, projects, state, vm::addRepository, vm::removeRepository) { choosing = false }
+        return
+    }
     Column(modifier = Modifier.fillMaxSize()) {
         Surface(color = MaterialTheme.colorScheme.surface) {
             Row(
@@ -118,6 +123,7 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, o
                                 FilterChip(entry == selected, { column = entry }, { Text("${entry.label} ${shown.count { it.column == entry }}") })
                             }
                         }
+                        QuietButton(onClick = { choosing = true }) { Text("Repositories (${board.repositories.size})") }
                         if (board.repositories.size > 1) Choice(
                             repository?.substringAfter('/') ?: "All repositories",
                             listOf(null to "All repositories") + board.repositories.map { it to it.substringAfter('/') },

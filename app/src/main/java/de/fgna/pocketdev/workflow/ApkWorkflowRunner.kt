@@ -25,6 +25,27 @@ interface ApkWorkflowHost {
     fun saveEvidence(evidence: ApkEvidence)
 }
 
+/** Ends a stage before it is done. */
+internal class StageEnd(val status: StageStatus, message: String, val output: String) : Exception(message)
+
+internal fun RemoteResult.orEnd(): RemoteResult {
+    if (exitCode == 0) return this
+    val details = listOf(output, errors).filter { it.isNotBlank() }.joinToString("\n").trim()
+    throw when (exitCode) {
+        130 -> StageEnd(StageStatus.CANCELLED, "Stopped", details)
+        null -> StageEnd(StageStatus.FAILED, errors.ifBlank { "The connection failed" }, details)
+        else -> StageEnd(StageStatus.FAILED, "", details)
+    }
+}
+
+/** Like [orEnd], for scripts whose last error line explains what to do. */
+internal suspend fun ApkWorkflowHost.check(script: String): RemoteResult {
+    val result = probe(script)
+    if (result.exitCode == null || result.exitCode == 0 || result.exitCode == 130) return result.orEnd()
+    val message = result.errors.lineSequence().lastOrNull { it.isNotBlank() } ?: "The check ended with status ${result.exitCode}"
+    throw StageEnd(StageStatus.FAILED, message.trim(), result.errors.trim())
+}
+
 data class WorkflowAction(val command: String, val findsGradle: Boolean)
 
 /**
@@ -41,9 +62,8 @@ class ApkWorkflowRunner(
     private val tests: Map<String, String> = mapOf(TestCatalog.PROJECT to TestCatalog.PROJECT_NAME),
     /** False runs only the tests. */
     private val buildApk: Boolean = true,
+    private val appFolder: String = "",
 ) {
-    private class StageEnd(val status: StageStatus, message: String, val output: String) : Exception(message)
-
     /** A test that is ready to run, or the reason why it is not. */
     private class Planned(val id: String, val command: String?, val shown: String = command.orEmpty(), val hint: String = "", val skipped: String = "")
 
@@ -87,27 +107,11 @@ class ApkWorkflowRunner(
         set(StageStatus.RUNNING, note)
     }
 
-    private fun finished(result: RemoteResult): RemoteResult {
-        if (result.exitCode == 0) return result
-        val details = listOf(result.output, result.errors).filter { it.isNotBlank() }.joinToString("\n").trim()
-        throw when (result.exitCode) {
-            130 -> StageEnd(StageStatus.CANCELLED, "Stopped", details)
-            null -> StageEnd(StageStatus.FAILED, result.errors.ifBlank { "The connection failed" }, details)
-            else -> StageEnd(StageStatus.FAILED, "", details)
-        }
-    }
-
-    /** Like [finished], for scripts whose last error line explains what to do. */
-    private suspend fun probe(script: String): RemoteResult {
-        val result = host.probe(script)
-        if (result.exitCode == null || result.exitCode == 0 || result.exitCode == 130) return finished(result)
-        val message = result.errors.lineSequence().lastOrNull { it.isNotBlank() } ?: "The check ended with status ${result.exitCode}"
-        throw StageEnd(StageStatus.FAILED, message.trim(), result.errors.trim())
-    }
+    private suspend fun probe(script: String): RemoteResult = host.check(script)
 
     /** Always looks for tools as the build does, so that one test never invalidates the next. */
     private suspend fun fingerprint() =
-        ApkWorkflowScripts.parseFingerprint(probe(ApkWorkflowScripts.fingerprint(projectPath, basis)).output)
+        ApkWorkflowScripts.parseFingerprint(probe(ApkWorkflowScripts.fingerprint(projectPath, basis, appFolder)).output, appFolder)
 
     /** Plans the tests and returns the Build command, or null if nothing is built here. */
     private suspend fun check(): String? {
@@ -161,7 +165,7 @@ class ApkWorkflowRunner(
     private suspend fun execute(command: String, note: String, shown: String = command): Pair<StageEvidence?, RemoteResult> {
         begin(stage, note)
         val before = inputs
-        val result = finished(host.execute(command, AndroidSdk.prepare(command), shown))
+        val result = host.execute(command, AndroidSdk.prepare(command), shown).orEnd()
         inputs = fingerprint()
         if (before.sources != inputs.sources) {
             throw StageEnd(StageStatus.FAILED, "Sources changed while this ran, so the result does not count. Try again.", result.output)

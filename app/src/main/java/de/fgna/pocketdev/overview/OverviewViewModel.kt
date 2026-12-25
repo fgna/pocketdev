@@ -7,6 +7,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import de.fgna.pocketdev.data.ActionProfileRepository
 import de.fgna.pocketdev.data.ApkEvidenceStore
+import de.fgna.pocketdev.data.ServerUpdateStore
 import de.fgna.pocketdev.data.ProjectConfigRepository
 import de.fgna.pocketdev.data.RepositorySettingsStore
 import de.fgna.pocketdev.data.SshProfileRepository
@@ -57,6 +58,7 @@ class OverviewViewModel(application: Application) : AndroidViewModel(application
     private val actionProfiles = ActionProfileRepository(application)
     private val repositories = RepositorySettingsStore(application)
     private val evidence = ApkEvidenceStore(application)
+    private val serverUpdates = ServerUpdateStore(application)
     private val executor = SshjCommandExecutor()
     private val prefs = application.getSharedPreferences("pocketdev-overview", Context.MODE_PRIVATE)
     private val saving = Mutex()
@@ -156,10 +158,10 @@ class OverviewViewModel(application: Application) : AndroidViewModel(application
         if (failure == null && secret.isNullOrBlank()) failure = "No sign-in data for this server"
         val waiting = entries.associateByTo(mutableMapOf()) { it.project.id }
         if (failure == null) {
-            val script = ProjectProbeScript.build(entries.map {
+            val script = withContext(Dispatchers.IO) { ProjectProbeScript.build(entries.map {
                 val repository = it.project.githubRepository.takeIf { name -> it.project.provider == GitProvider.GitHub && RepositoryEndpoint.validName(name) }
-                ProjectProbeScript.Request(it.project.id, it.project.remotePath, it.android, it.project.apkPath, repository)
-            })
+                ProjectProbeScript.Request(it.project.id, it.project.remotePath, it.android, it.project.apkPath, repository, it.project.appFolder, commits(server!!, it.project))
+            }) }
             executor.execute(server!!, secret!!, GitSshAgent.wrap(script), interactiveSudo = false).collect { event ->
                 when (event) {
                     is CommandEvent.Output -> if (event.stream == OutputStreamKind.STDOUT) {
@@ -174,6 +176,15 @@ class OverviewViewModel(application: Application) : AndroidViewModel(application
         }
         waiting.values.forEach { show(it, null, failure) }
     }
+
+    /** The versions that the server has to compare with main. */
+    private fun commits(server: SshProfile, project: ProjectConfig): List<String> {
+        val apps = if (project.appFolder.isBlank()) emptyList() else evidence.load(server, project).revisions.values.map { it.commit }.distinct().takeLast(MAX_COMMITS)
+        return (apps + listOfNotNull(running(server, project)?.commit)).distinct()
+    }
+
+    private fun running(server: SshProfile, project: ProjectConfig) =
+        if (project.serverUpdate.isBlank()) null else ServerPart(serverUpdates.load(server, project))
 
     private suspend fun show(entry: Entry, report: String?, failure: String?) {
         val probe = report?.let(ProjectProbeScript::probe)
@@ -214,7 +225,7 @@ class OverviewViewModel(application: Application) : AndroidViewModel(application
         val steps = probe?.let {
             if (known == null) return@let null
             val installed = if (hasApp) InstalledPackage.read(getApplication(), known.packageOf(project.apkPath)) else InstalledApp.NoPackage
-            ProjectSteps.of(it, hasApp, project.apkPath, known, installed)
+            ProjectSteps.of(it, hasApp, project.apkPath, known, installed, running(entry.server!!, project))
         }
         val web = entry.endpoint?.let { runCatching { it.web(project.githubRepository) }.getOrNull() }
         return ProjectOverview(
@@ -252,5 +263,7 @@ class OverviewViewModel(application: Application) : AndroidViewModel(application
         const val KEY_SORT = "sort"
         const val KEY_DESCENDING = "descending"
         const val PROJECT = "project."
+        /** Older builds are rarely still installed. */
+        const val MAX_COMMITS = 20
     }
 }

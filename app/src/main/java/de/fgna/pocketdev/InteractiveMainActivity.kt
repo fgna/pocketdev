@@ -60,8 +60,10 @@ import de.fgna.pocketdev.nightshift.NightshiftViewModel
 import de.fgna.pocketdev.ssh.SshjCommandExecutor
 import de.fgna.pocketdev.ssh.PtyActivityRegistry
 import de.fgna.pocketdev.ssh.InputPromptDetector
+import de.fgna.pocketdev.project.gitHubRepositories
 import de.fgna.pocketdev.overview.OverviewScreen
 import de.fgna.pocketdev.overview.OverviewViewModel
+import de.fgna.pocketdev.overview.Suggestion
 import de.fgna.pocketdev.ssh.CommandInputHandle
 import de.fgna.pocketdev.acceptance.AcceptanceScreen
 import de.fgna.pocketdev.acceptance.AcceptanceViewModel
@@ -243,6 +245,11 @@ private fun PocketDevInteractiveApp(
             }
         } else if (checksProjectId != null) {
             val projectId = checksProjectId!!
+            val overviewRow = overviewState.projects.firstOrNull { it.projectId == projectId }
+            val mergedAt = checksState[projectId]?.runs.orEmpty().mapNotNull { it.merged?.atMs }.maxOrNull()
+            LaunchedEffect(projectId, mergedAt) {
+                if (mergedAt != null && (overviewRow?.checkedAtMs ?: 0) < mergedAt) overview.refresh(projectId)
+            }
             ChecksScreen(
                 project = state.projects.firstOrNull { it.id == projectId }?.name.orEmpty(),
                 state = checksState[projectId] ?: ProjectChecks(),
@@ -259,6 +266,7 @@ private fun PocketDevInteractiveApp(
                 onReady = { checks.markReady(projectId) },
                 onMerge = { checks.merge(projectId) },
                 onGetApk = if (overviewState.projects.none { it.projectId == projectId && it.android }) null else ({ navigate("Workspace"); vm.getApkFor(projectId) }),
+                needsApk = overviewRow?.suggestion() == Suggestion.GET_APK,
             )
         } else if (acceptanceProjectId != null) {
             val projectId = acceptanceProjectId!!
@@ -294,7 +302,7 @@ private fun PocketDevInteractiveApp(
                 onNavigate = ::navigate,
             )
         } else if (showNightshift) {
-            NightshiftScreen(nightshift, nightshiftState, ::navigate)
+            NightshiftScreen(nightshift, nightshiftState, state.projects.gitHubRepositories(), ::navigate)
         } else if (showOverview) {
             fun leaveFor(open: () -> Unit) {
                 open()
@@ -304,6 +312,7 @@ private fun PocketDevInteractiveApp(
                 onNavigate = ::navigate,
                 onOpen = { id -> leaveFor { vm.selectProject(id) } },
                 onGetApk = { id, app -> leaveFor { vm.getApkFor(id, app) } },
+                onUpdateServer = { id -> leaveFor { vm.updateServerFor(id) } },
                 onChecks = { id -> checksFromOverview = true; checksProjectId = id },
             )
         } else {

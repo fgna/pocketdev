@@ -42,6 +42,7 @@ import de.fgna.pocketdev.ui.PocketDevHairlineSurface
 import de.fgna.pocketdev.ui.PocketDevTabs
 import de.fgna.pocketdev.ui.PocketDevSectionLabel
 import de.fgna.pocketdev.ui.QuietButton
+import de.fgna.pocketdev.ui.SuggestedButton
 import de.fgna.pocketdev.workflow.StageStatus
 
 @Composable
@@ -63,6 +64,8 @@ fun ChecksScreen(
     onMerge: () -> Unit,
     /** The next step after a merge: Get APK, or null for a project without an app. */
     onGetApk: (() -> Unit)?,
+    /** The app does not contain the latest merge yet. */
+    needsApk: Boolean = true,
 ) {
     LaunchedEffect(Unit) { if (state.running == null) onRefresh() }
     val details = state.details
@@ -83,13 +86,13 @@ fun ChecksScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            if (details == null) Candidates(state, onOpen, onGetApk) else Details(state, details, onClose, onLevel, onToggle, onReason, onRun, onStop, onReady, onMerge)
+            if (details == null) Candidates(state, onOpen, onGetApk, needsApk) else Details(state, details, onClose, onLevel, onToggle, onReason, onRun, onStop, onReady, onMerge)
         }
     }
 }
 
 @Composable
-private fun Candidates(state: ProjectChecks, onOpen: (Candidate) -> Unit, onGetApk: (() -> Unit)?) {
+private fun Candidates(state: ProjectChecks, onOpen: (Candidate) -> Unit, onGetApk: (() -> Unit)?, needsApk: Boolean) {
     val (pulls, branches) = state.candidates.partition { it.pullRequest != null }
     if (!state.pullRequestsKnown) Quiet("Pull requests need the GitHub command line tool (gh), signed in on the server.")
     if (state.candidates.isEmpty() && !state.loading && state.error == null) Text("Nothing to check: no other branch than the main one.")
@@ -99,11 +102,11 @@ private fun Candidates(state: ProjectChecks, onOpen: (Candidate) -> Unit, onGetA
     branches.forEach { CandidateCard(it, state, onOpen) }
     val merged = state.runs.filter { it.merged != null }.sortedByDescending { it.merged!!.atMs }
     if (merged.isNotEmpty()) PocketDevSectionLabel("Merged")
-    merged.take(5).forEachIndexed { index, run -> MergedCard(run, onGetApk.takeIf { index == 0 }) }
+    merged.take(5).forEachIndexed { index, run -> MergedCard(run, onGetApk.takeIf { index == 0 }, needsApk) }
 }
 
 @Composable
-private fun MergedCard(run: CheckRun, onGetApk: (() -> Unit)?) {
+private fun MergedCard(run: CheckRun, onGetApk: (() -> Unit)?, needsApk: Boolean) {
     val merged = run.merged ?: return
     var open by remember(run.revision) { mutableStateOf(false) }
     Card(modifier = Modifier.clickable { open = !open }) {
@@ -115,7 +118,7 @@ private fun MergedCard(run: CheckRun, onGetApk: (() -> Unit)?) {
             null -> Quiet(run.summary())
         }
         if (open) run.results.forEach { Quiet("${it.name}: ${if (it.passed) "passed" else "skipped"}") }
-        onGetApk?.let { Button(modifier = Modifier.fillMaxWidth(), onClick = it) { Text("Get APK") } }
+        onGetApk?.let { SuggestedButton(needsApk, modifier = Modifier.fillMaxWidth(), onClick = it) { Text("Get APK") } }
     }
 }
 
@@ -211,7 +214,8 @@ private fun Details(
         )
         val refusal = assessment.refusal(details.selected)
         if (running != null) Quiet("Checks of ${running.revision.branch} are still running.")
-        Button(modifier = Modifier.fillMaxWidth(), enabled = running == null && !state.loading && refusal == null, onClick = { onRun(true) }) {
+        val checked = state.runOf(details.revision.branch)?.revision == details.revision
+        SuggestedButton(!checked, modifier = Modifier.fillMaxWidth(), enabled = running == null && !state.loading && refusal == null, onClick = { onRun(true) }) {
             Text(if (details.selected.isEmpty()) "Record as skipped" else "Run checks")
         }
     }
@@ -270,7 +274,7 @@ private fun MergeCard(state: ProjectChecks, details: CandidateDetails, run: Chec
         blocker?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
         if (state.merging) Quiet("Merging…")
         if (pull.draft) OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = free, onClick = onReady) { Text("Mark as ready for review") }
-        else Button(modifier = Modifier.fillMaxWidth(), enabled = free && blocker == null, onClick = { asking = true }) { Text("Merge into ${details.revision.base}") }
+        else SuggestedButton(blocker == null, modifier = Modifier.fillMaxWidth(), enabled = free && blocker == null, onClick = { asking = true }) { Text("Merge into ${details.revision.base}") }
     }
     if (asking) AlertDialog(
         onDismissRequest = { asking = false },

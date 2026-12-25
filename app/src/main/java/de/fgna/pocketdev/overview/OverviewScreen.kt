@@ -48,6 +48,7 @@ fun OverviewScreen(
     onNavigate: (String) -> Unit,
     onOpen: (projectId: String) -> Unit,
     onGetApk: (projectId: String, app: ApkApp?) -> Unit,
+    onUpdateServer: (String) -> Unit,
     onChecks: (projectId: String) -> Unit,
     vm: OverviewViewModel = viewModel(),
 ) {
@@ -73,7 +74,7 @@ fun OverviewScreen(
             modifier = Modifier.fillMaxSize().navigationBarsPadding().padding(horizontal = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(state.projects, key = { it.projectId }) { ProjectCard(it, onOpen, onGetApk, onChecks) }
+            items(state.projects, key = { it.projectId }) { ProjectCard(it, onOpen, onGetApk, onUpdateServer, onChecks) }
         }
     }
 }
@@ -97,7 +98,7 @@ private fun SortMenu(state: OverviewState, onSort: (OverviewSort) -> Unit) {
 }
 
 @Composable
-private fun ProjectCard(project: ProjectOverview, onOpen: (String) -> Unit, onGetApk: (projectId: String, app: ApkApp?) -> Unit, onChecks: (String) -> Unit) {
+private fun ProjectCard(project: ProjectOverview, onOpen: (String) -> Unit, onGetApk: (projectId: String, app: ApkApp?) -> Unit, onUpdateServer: (String) -> Unit, onChecks: (String) -> Unit) {
     val context = LocalContext.current
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth().clickable(onClickLabel = "Open project") { onOpen(project.projectId) }) {
@@ -117,7 +118,8 @@ private fun ProjectCard(project: ProjectOverview, onOpen: (String) -> Unit, onGe
                 project.pullRequestsUrl?.let { url -> QuietButton(onClick = { open(context, url) }) { Text("Pull requests ${project.pullRequests ?: "?"}") } }
                 project.issuesUrl?.let { url -> QuietButton(onClick = { open(context, url) }) { Text("Issues ${project.issues ?: "?"}") } }
                 if ((project.pullRequests ?: 0) > 0) QuietButton(onClick = { onChecks(project.projectId) }) { Text("Checks") }
-                if (project.android && project.apps.isEmpty() && project.suggestion() != Suggestion.NONE) {
+                if (project.suggestion() == Suggestion.UPDATE_SERVER) TextButton(onClick = { onUpdateServer(project.projectId) }) { Text("Update server") }
+                if (project.android && project.apps.isEmpty() && project.needsApk) {
                     TextButton(onClick = { onGetApk(project.projectId, null) }) { Text("Get APK") }
                 }
             }
@@ -169,6 +171,7 @@ private fun StatusSteps(project: ProjectOverview) {
     if (!project.checking) project.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
     project.steps?.let { steps ->
         StepLine("Sync", steps.sync, project.error != null)
+        steps.server?.let { StepLine("Server", it, project.error != null) }
         if (project.apps.isNotEmpty()) Unit else if (project.android) {
             StepLine("Build", steps.build, project.error != null)
             StepLine("Install", steps.install, project.error != null)
@@ -182,7 +185,7 @@ private fun StatusSteps(project: ProjectOverview) {
 @Composable
 private fun AppLine(project: ProjectOverview, app: AppSteps, onGetApk: () -> Unit) {
     val own = project.of(app)
-    val suggested = app.used && own.suggestion() != Suggestion.NONE
+    val suggested = app.used && own.needsApk
     val open = listOf(app.build, app.install).firstOrNull { it.state != StepState.CURRENT }
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(modifier = Modifier.weight(1f)) {

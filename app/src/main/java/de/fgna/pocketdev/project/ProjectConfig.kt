@@ -18,6 +18,10 @@ data class ProjectConfig(
     /** The SSH server that holds [remotePath]. */
     val serverId: String = DEFAULT_SERVER_ID,
     val webPage: String = "",
+    /** Updates the part of the project that runs on the server. */
+    val serverUpdate: String = "",
+    /** Relative to [remotePath]. If set, only changes in there make the APK outdated. */
+    val appFolder: String = "",
 ) {
     fun withCommandFavorite(command: String, saved: Boolean): ProjectConfig {
         if (command.isBlank()) return this
@@ -144,3 +148,8 @@ object ProjectCommandBuilder {
 
     fun shellQuote(value: String): String = "'" + value.replace("'", "'\"'\"'") + "'"
 }
+
+/** Every GitHub repository of these projects once, by name. */
+internal fun List<ProjectConfig>.gitHubRepositories(): List<String> =
+    filter { it.provider == GitProvider.GitHub && RepositoryEndpoint.validName(it.githubRepository) }.map { it.githubRepository }
+        .distinctBy { it.lowercase() }.sortedBy { it.substringAfter('/').lowercase() }

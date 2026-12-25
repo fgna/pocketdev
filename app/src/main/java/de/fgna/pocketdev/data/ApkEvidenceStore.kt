@@ -28,6 +28,7 @@ class ApkEvidenceStore(context: Context) {
             .put("packages", JSONObject(evidence.packages))
             .put("revisions", JSONArray(evidence.revisions.map { (sha256, revision) ->
                 JSONObject().put("apk", sha256).put("commit", revision.commit).put("clean", revision.clean).putOpt("edits", revision.edits)
+                    .putOpt("folder", revision.appFolder.ifEmpty { null }).putOpt("appEdits", revision.appEdits)
             }))
         json.put("tests", JSONObject(evidence.tests.mapValues { it.value.json() }))
         evidence.build?.let { json.put("build", it.json()) }
@@ -36,9 +37,11 @@ class ApkEvidenceStore(context: Context) {
 
     fun delete(projectId: String) = prefs.edit().remove(projectId).apply()
 
-    /** The same project on another server, account or folder starts without evidence. */
-    private fun place(profile: SshProfile, project: ProjectConfig) =
-        listOf(profile.username, profile.host, profile.port, profile.hostKeySha256, project.remotePath).joinToString("\n")
+    internal companion object {
+        /** The same project on another server, account or folder starts without evidence. */
+        fun place(profile: SshProfile, project: ProjectConfig) =
+            listOf(profile.username, profile.host, profile.port, profile.hostKeySha256, project.remotePath).joinToString("\n")
+    }
 
     private fun JSONObject.packages(project: ProjectConfig): Map<String, String> {
         optJSONObject("packages")?.let { saved -> return saved.keys().asSequence().associateWith(saved::getString) }
@@ -49,7 +52,11 @@ class ApkEvidenceStore(context: Context) {
 
     private fun JSONObject.revisions(): Map<String, Revision> {
         val list = optJSONArray("revisions") ?: return emptyMap()
-        return (0 until list.length()).map(list::getJSONObject).associate { it.getString("apk") to Revision(it.getString("commit"), it.getBoolean("clean"), it.optString("edits").ifEmpty { null }) }
+        return (0 until list.length()).map(list::getJSONObject).associate {
+            it.getString("apk") to Revision(
+                it.getString("commit"), it.getBoolean("clean"), it.optString("edits").ifEmpty { null }, it.optString("folder"), it.optString("appEdits").ifEmpty { null },
+            )
+        }
     }
 
     private fun JSONObject.tests(): Map<String, StageEvidence> {

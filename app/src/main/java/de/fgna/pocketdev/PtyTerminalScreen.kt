@@ -62,6 +62,7 @@ import de.fgna.pocketdev.ssh.SshProfile
 import de.fgna.pocketdev.ui.PocketDevSectionLabel
 import de.fgna.pocketdev.ui.PocketDevHairlineSurface
 import de.fgna.pocketdev.ui.QuietButton
+import de.fgna.pocketdev.ui.SuggestedButton
 
 /** Interactive PTY with a ViewModel-owned shell that survives Activity recreation. */
 @Composable
@@ -107,7 +108,7 @@ fun PtyTerminalScreen(
                     onNavigate(destination)
                 }) { Text("End session") }
             },
-            dismissButton = { TextButton(onClick = { leaveTo = null }) { Text("Stay") } },
+            dismissButton = { QuietButton(onClick = { leaveTo = null }) { Text("Stay") } },
         )
     }
 
@@ -132,7 +133,7 @@ fun PtyTerminalScreen(
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             PocketDevSectionLabel(if (selectionSnapshot == null) "Live output" else "Frozen · long-press to select", modifier = Modifier.weight(1f))
             if (!state.running) TextButton(onClick = vm::reconnect) { Text("Reconnect") }
-            TextButton(enabled = selectionSnapshot != null || state.output.isNotEmpty(), onClick = {
+            QuietButton(enabled = selectionSnapshot != null || state.output.isNotEmpty(), onClick = {
                 selectionSnapshot = if (selectionSnapshot == null) state.output else null
             }) { Text(if (selectionSnapshot == null) "Select text" else "Resume live") }
         }
@@ -229,7 +230,7 @@ internal fun TerminalInput(
             },
         )
         // One button, one meaning: the label always says exactly what is sent.
-        Button(enabled = running, onClick = submit) { Text(if (input.isEmpty()) "Enter ↵" else "Send ↵") }
+        SuggestedButton(running && input.isNotEmpty(), enabled = running, onClick = submit) { Text(if (input.isEmpty()) "Enter ↵" else "Send ↵") }
     }
     if (sensitive) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -239,7 +240,7 @@ internal fun TerminalInput(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (hideInput && !secretPrompt) TextButton(onClick = { hideInput = false }) { Text("Discard") }
+            if (hideInput && !secretPrompt) QuietButton(onClick = { hideInput = false }) { Text("Discard") }
         }
     }
     Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

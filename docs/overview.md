@@ -4,7 +4,7 @@ PocketDev starts with the **Overview**, and one tap at the top returns to it. It
 
 Tap a project to open its tab, and use Back to return. Tabs stay open until PocketDev is restarted. A bold name means that something finished there since you last looked. **Get APK** opens the project and starts the [Get APK](get-apk.md) workflow. Installing always needs your confirmation. If a Test or Build command asks for confirmation, start it in the project.
 
-The project tab always says the same in one sentence, for example **Latest APK is installed** or **2 new commits on main**. Only the next useful action stands out: **Get APK**, **Open APK** or **Pull main**. If everything is current, none does, and the stages of the last Get APK are under **APK details**. The stages follow below the sentence if something is to be done; while those of [Get APK](get-apk.md) are visible, only if the project is blocked or its status is unknown. The status is checked again after each command, download or Get APK in that project, when you tap **Refresh** there, and when you change the project after more than five minutes.
+The project tab always says the same in one sentence, for example **Latest APK is installed** or **2 new commits on main**. Only the next useful action stands out: **Get APK**, **Open APK**, **Update server** or **Pull main**. If everything is current, none does, and the stages of the last Get APK are under **APK details**. The stages follow below the sentence if something is to be done; while those of [Get APK](get-apk.md) are visible, only if the project is blocked or its status is unknown. The status is checked again after each command, download or Get APK in that project, when you tap **Refresh** there, and when you change the project after more than five minutes.
 
 ## What is checked
 
@@ -19,6 +19,15 @@ A check downloads new commits of main without changing `origin/main`. It never p
 Projects without an Android app show this under **APK** and have only the Sync stage. **Get APK** appears once a check has found an Android app: its Gradle files use the Android plugin, an APK exists, or the project has its own Build command. An app that was never built shows **No APK built yet**. The project itself also hides its **Get APK** button then; it stays available under **More**.
 
 If a project has [several apps](get-apk.md#several-apps-in-one-project), each is listed with its own state and its own **Get APK**. An app that you never downloaded with PocketDev says **Not on this phone yet** and does not affect the status of the project.
+
+## Projects with a part on the server
+
+Some projects have a part that runs on the server, for example a game or a website, and maybe an app that only shows it. Enter the command that updates this part as **Server update command** in the project settings, for example `bash square/update-game.sh`.
+
+- **Update server** gets the new commits of main, if that is safe, and then runs this command in the project folder. If the command fails, its output says why. Nothing else is started instead.
+- The stage **Server** shows which commit runs there and how many newer ones main has. PocketDev remembers the commit when the command succeeds. An update without PocketDev is not noticed.
+
+If the project also has an app, enter its folder as **App folder**, for example `android`. Then only changes in this folder make the APK outdated, and new commits elsewhere do not ask for a new one. If the app is built from more than this folder, leave the field empty.
 
 ## When the state is unknown
 

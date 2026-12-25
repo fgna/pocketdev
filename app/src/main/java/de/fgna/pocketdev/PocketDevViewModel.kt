@@ -13,6 +13,7 @@ import androidx.lifecycle.viewModelScope
 import de.fgna.pocketdev.artifact.ArtifactDownloadState
 import de.fgna.pocketdev.artifact.SshArtifactRetriever
 import de.fgna.pocketdev.data.ApkEvidenceStore
+import de.fgna.pocketdev.data.ServerUpdateStore
 import de.fgna.pocketdev.data.TestSelectionStore
 import de.fgna.pocketdev.data.AcceptanceStore
 import de.fgna.pocketdev.data.CheckRunStore
@@ -24,6 +25,7 @@ import de.fgna.pocketdev.workflow.TestCatalog
 import de.fgna.pocketdev.workflow.TestOption
 import de.fgna.pocketdev.workflow.RemoteResult
 import de.fgna.pocketdev.workflow.RemoteSteps
+import de.fgna.pocketdev.workflow.ServerUpdateRunner
 import de.fgna.pocketdev.workflow.WorkflowAction
 import de.fgna.pocketdev.data.ProjectConfigRepository
 import de.fgna.pocketdev.data.RemovedFeatures
@@ -255,6 +257,7 @@ class PocketDevViewModel(
     private val artifactRetriever = SshArtifactRetriever()
     private val apkEvidence = ApkEvidenceStore(application)
     private val testSelectionStore = TestSelectionStore(application)
+    private val serverUpdateStore = ServerUpdateStore(application)
 
     private val _state = MutableStateFlow(loadInitialState())
     val state: StateFlow<PocketDevState> = _state.asStateFlow()
@@ -530,6 +533,8 @@ class PocketDevViewModel(
                     serverId = current.serverId,
                     apkPath = current.apkPath,
                     webPage = current.webPage,
+                    serverUpdate = current.serverUpdate,
+                    appFolder = current.appFolder,
                     actionProfileId = current.actionProfileId,
                     actions = runCatching { ProjectCommandBuilder.configuredActions(current, it.actionProfiles) }.getOrDefault(emptyList()),
                 ),
@@ -832,6 +837,7 @@ class PocketDevViewModel(
         projectTabs.forEach { clearPersistedSession(it.id) }
         apkEvidence.delete(projectId)
         testSelectionStore.delete(projectId)
+        serverUpdateStore.delete(projectId)
         CheckRunStore(getApplication()).delete(projectId)
         AcceptanceStore(getApplication()).delete(projectId)
         persistTabs(tabs)
@@ -1016,43 +1022,68 @@ class PocketDevViewModel(
     private fun runWorkflow(buildApk: Boolean) {
         val target = apkTarget(anyProject = !buildApk) ?: return
         val state = _state.value
-        val tabId = target.tabId
-        if (state.sessions[tabId]?.command?.running == true) return
-        fun fail(message: String) = updateSession(tabId) { it.copy(artifact = it.artifact.copy(error = message)) }
-        val busyElsewhere = state.tabSelection.tabs.any { tab ->
-            tab.id != tabId && tab.projectId == target.project.id && state.sessions[tab.id]?.let { it.workflow?.running == true && (it.command.running || it.artifact.downloading) } == true
-        }
-        if (busyElsewhere) return fail("Tests or Get APK are already running in another tab of this project.")
+        fun fail(message: String) = updateSession(target.tabId) { it.copy(artifact = it.artifact.copy(error = message)) }
+        if (!free(target)) return
         val actions = runCatching { ProjectCommandBuilder.availableActions(target.project, state.actionProfiles) }
             .getOrElse { return fail(it.message ?: "Project action is not configured.") }
         fun action(id: String) = actions.firstOrNull { it.id == id }?.command?.trim()
             ?.let { WorkflowAction(it, GradleWrapper.isDefaultAction(id, it)) }
 
         val tests = state.selectedTests(target.project)
+        val runner = ApkWorkflowRunner(target.project.remotePath, target.project.apkPath, action("test"), action("build"), workflowHost(target), tests, buildApk, target.project.appFolder)
+        launchWorkflow(target, ApkWorkflow.of(tests, buildApk), keepsApk = !buildApk, gradleMissing = { runner.gradleMissing }) { runner.run() }
+    }
+
+    /** Only one workflow at a time may use a checkout. */
+    private fun free(target: ApkTarget): Boolean {
+        val state = _state.value
+        if (state.sessions[target.tabId]?.command?.running == true) return false
+        val busyElsewhere = state.tabSelection.tabs.any { tab ->
+            tab.id != target.tabId && tab.projectId == target.project.id && state.sessions[tab.id]?.let { it.workflow?.running == true && (it.command.running || it.artifact.downloading) } == true
+        }
+        if (busyElsewhere) updateSession(target.tabId) { it.copy(artifact = it.artifact.copy(error = "Tests, Get APK or Update server are already running in another tab of this project.")) }
+        return !busyElsewhere
+    }
+
+    private fun launchWorkflow(target: ApkTarget, workflow: ApkWorkflow, keepsApk: Boolean, gradleMissing: () -> Boolean = { false }, run: suspend () -> Unit) {
+        val tabId = target.tabId
         updateSession(tabId) {
             it.copy(
                 run = it.run + 1, workingDirectory = target.project.remotePath, findsGradle = false, needsAndroidSdk = false, gradleMissing = false,
                 command = it.withoutWorkflowCommand().started().copy(executedCommand = null),
-                artifact = if (buildApk) ArtifactDownloadState() else it.artifact.copy(error = null), workflow = ApkWorkflow.of(tests, buildApk),
+                artifact = if (keepsApk) it.artifact.copy(error = null) else ArtifactDownloadState(), workflow = workflow,
             )
         }
-        val runner = ApkWorkflowRunner(target.project.remotePath, target.project.apkPath, action("test"), action("build"), workflowHost(target), tests, buildApk)
         viewModelScope.launch {
             try {
-                runner.run()
+                run()
             } catch (choice: MultipleApkCandidatesException) {
                 offerApks(target, choice, resumesWorkflow = true)
             } finally {
                 updateSession(tabId) {
                     it.copy(
                         command = it.command.copy(running = false), artifact = it.artifact.copy(downloading = false),
-                        gradleMissing = runner.gradleMissing,
+                        gradleMissing = gradleMissing(),
                     )
                 }
             }
             refreshGitKeyStatus(target.profile.id)
             refreshGitBranch(tabId)
         }
+    }
+
+    /** Updates the checkout and then the part of the active project that runs on the server. */
+    fun updateServer() {
+        val target = apkTarget(anyProject = true) ?: return
+        val command = target.project.serverUpdate.ifBlank { return }
+        if (!free(target)) return
+        val runner = ServerUpdateRunner(target.project.remotePath, command, workflowHost(target)) { serverUpdateStore.save(target.profile, target.project, it) }
+        launchWorkflow(target, ApkWorkflow.serverUpdate(), keepsApk = true) { runner.run() }
+    }
+
+    fun updateServerFor(projectId: String) {
+        selectProject(projectId)
+        updateServer()
     }
 
     /** Turns a project that is no Android app into a general one: Get APK and the default Test and Build disappear. */

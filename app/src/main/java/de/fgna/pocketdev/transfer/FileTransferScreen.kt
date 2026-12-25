@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -30,6 +29,8 @@ import de.fgna.pocketdev.ServerPicker
 import de.fgna.pocketdev.ui.HEADER_HEIGHT
 import de.fgna.pocketdev.ui.MORE_PAGE
 import de.fgna.pocketdev.ui.PocketDevTabs
+import de.fgna.pocketdev.ui.QuietButton
+import de.fgna.pocketdev.ui.SuggestedButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -125,7 +126,7 @@ fun FileTransferScreen(
                             Text("Files", style = MaterialTheme.typography.titleLarge)
                             Text("Project-independent transfer", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        TextButton(
+                        QuietButton(
                             onClick = {
                                 vm.refreshPhoneFiles()
                                 vm.refresh()
@@ -151,7 +152,7 @@ fun FileTransferScreen(
                 state.progress?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             }
             state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-            state.message?.let { Text(it, color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.bodySmall) }
+            state.message?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
 
             TransferSection(title = "Server") {
                 ServerPicker(state.servers, state.serverId, !state.busy, vm::selectServer)
@@ -183,7 +184,7 @@ fun FileTransferScreen(
                         onClick = { confirmDeleteSelected = DeleteSelectionTarget.SERVER },
                         enabled = !state.busy && serverDeleteQueue.isEmpty(),
                     ) {
-                        Text("Delete selected (${state.selectedServerFiles.size})", color = MaterialTheme.colorScheme.error)
+                        Text("Delete selected (${state.selectedServerFiles.size})")
                     }
                 }
                 FileList(
@@ -195,18 +196,7 @@ fun FileTransferScreen(
                 )
             }
 
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    modifier = Modifier.weight(1f),
-                    onClick = vm::downloadSelected,
-                    enabled = !state.busy && state.selectedServerFiles.isNotEmpty() && state.phoneTreeUri != null,
-                ) { Text("Server → Phone") }
-                Button(
-                    modifier = Modifier.weight(1f),
-                    onClick = vm::uploadSelected,
-                    enabled = !state.busy && state.selectedPhoneFiles.isNotEmpty(),
-                ) { Text("Phone → Server") }
-            }
+            TransferButtons(state, vm::downloadSelected, vm::uploadSelected)
 
             TransferSection(title = "Phone") {
                 Surface(
@@ -239,7 +229,8 @@ fun FileTransferScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
+                    SuggestedButton(
+                        state.phoneTreeUri == null,
                         onClick = {
                             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -266,7 +257,7 @@ fun FileTransferScreen(
                         onClick = { confirmDeleteSelected = DeleteSelectionTarget.PHONE },
                         enabled = !state.busy && phoneDeleteQueue.isEmpty(),
                     ) {
-                        Text("Delete selected (${state.selectedPhoneFiles.size})", color = MaterialTheme.colorScheme.error)
+                        Text("Delete selected (${state.selectedPhoneFiles.size})")
                     }
                 }
                 FileList(
@@ -311,10 +302,21 @@ fun FileTransferScreen(
                         }
                     },
                     enabled = selected.isNotEmpty() && !state.busy,
-                ) { Text("Delete ${selected.size}", color = MaterialTheme.colorScheme.error) }
+                ) { Text("Delete ${selected.size}") }
             },
-            dismissButton = { TextButton(onClick = { confirmDeleteSelected = null }) { Text("Cancel") } },
+            dismissButton = { QuietButton(onClick = { confirmDeleteSelected = null }) { Text("Cancel") } },
         )
+    }
+}
+
+/** With files selected on both sides, nobody but the user knows which direction is next. */
+@Composable
+internal fun TransferButtons(state: FileTransferState, onDownload: () -> Unit, onUpload: () -> Unit) {
+    val download = !state.busy && state.selectedServerFiles.isNotEmpty() && state.phoneTreeUri != null
+    val upload = !state.busy && state.selectedPhoneFiles.isNotEmpty()
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        SuggestedButton(download && !upload, modifier = Modifier.weight(1f), onClick = onDownload, enabled = download) { Text("Server → Phone") }
+        SuggestedButton(upload && state.selectedServerFiles.isEmpty(), modifier = Modifier.weight(1f), onClick = onUpload, enabled = upload) { Text("Phone → Server") }
     }
 }
 
@@ -378,7 +380,7 @@ private fun FileRow(
     var confirmDelete by remember(key) { mutableStateOf(false) }
 
     Row(modifier = Modifier.fillMaxWidth()) {
-        TextButton(
+        QuietButton(
             modifier = Modifier.weight(1f),
             onClick = { if (!directory) onToggle(key) },
             enabled = enabled && !directory,
@@ -394,12 +396,7 @@ private fun FileRow(
             )
         }
         if (!directory) {
-            TextButton(
-                onClick = { confirmDelete = true },
-                enabled = enabled,
-            ) {
-                Text("Delete", color = MaterialTheme.colorScheme.error)
-            }
+            QuietButton(onClick = { confirmDelete = true }, enabled = enabled) { Text("Delete") }
         }
     }
 
@@ -414,9 +411,9 @@ private fun FileRow(
                         confirmDelete = false
                         onDelete(key)
                     },
-                ) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                ) { Text("Delete") }
             },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+            dismissButton = { QuietButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
         )
     }
 }

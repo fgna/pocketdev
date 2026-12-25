@@ -29,13 +29,21 @@ data class ProjectProbe(
     /** Null if the GitHub command line tool is missing or not signed in on the server. */
     val pullRequests: Int? = null,
     val issues: Int? = null,
+    /** The app folder that was compared, and its local edits. */
+    val appFolder: String = "",
+    val appEdits: String? = null,
+    /** What changed since the commits of interest. A commit that the repository does not have is missing. */
+    val since: Map<String, Since> = emptyMap(),
 ) {
+    /** [missing] counts the commits of upstream main that came later. [app] tells whether the app folder is different, null without one. */
+    data class Since(val missing: Int, val app: Boolean?)
+
     enum class State { OK, MISSING, NO_GIT, NO_REMOTE, OFFLINE }
 }
 
 /** One script for all projects of a server. It reads new commits, but never changes a ref, the index or a file. */
 internal object ProjectProbeScript {
-    data class Request(val id: String, val path: String, val android: Boolean, val apkPath: String, val gitHubRepository: String?)
+    data class Request(val id: String, val path: String, val android: Boolean, val apkPath: String, val gitHubRepository: String?, val appFolder: String = "", val commits: List<String> = emptyList())
 
     private const val PROJECT = "POCKETDEV_PROJECT:"
     private const val END = "POCKETDEV_PROJECT_END"
@@ -46,7 +54,7 @@ internal object ProjectProbeScript {
     fun build(requests: List<Request>): String {
         val names = requests.indices.map { "pocketdev_project_$it" }
         val projects = requests.zip(names) { request, name ->
-            val arguments = listOf(request.path, request.gitHubRepository.orEmpty()).joinToString(" ", transform = ProjectCommandBuilder::shellQuote)
+            val arguments = (listOf(request.path, request.gitHubRepository.orEmpty(), request.appFolder) + request.commits).joinToString(" ", transform = ProjectCommandBuilder::shellQuote)
             "$name() {\necho ${ProjectCommandBuilder.shellQuote(PROJECT + request.id)}\npocketdev_overview $arguments\n" +
                 (if (request.android) "pocketdev_android ${ProjectCommandBuilder.shellQuote(request.path)}\n(\n${ApkWorkflowScripts.listApks(request.path, request.apkPath)}\n) 2>/dev/null\n" else "") + "echo $END\n}"
         }
@@ -117,6 +125,20 @@ internal object ProjectProbeScript {
               printf 'edits:%s\n' "@(pocketdev_edits "@(git ls-files -o --exclude-standard --directory --no-empty-directory | pocketdev_files)")"
             ) 2>/dev/null
           fi
+          folder="@3"
+          shift 3
+          if [ -n "@folder" ]; then printf 'appfolder:%s\nappedits:%s\n' "@folder" "@(pocketdev_app_edits "@folder" 2>/dev/null)"; fi
+          target="@upstream"
+          if git merge-base --is-ancestor "@upstream" HEAD 2>/dev/null; then target=HEAD; fi
+          for commit in "__ARGS__"; do
+            if git cat-file -e "@commit^{commit}" 2>/dev/null; then
+              app=""
+              if [ -n "@folder" ]; then
+                if git diff --quiet "@commit" "@target" -- "@folder" 2>/dev/null; then app=same; else app=changed; fi
+              fi
+              printf 'since:%s %s %s\n' "@commit" "@(git rev-list --count "@commit..@upstream")" "@app"
+            fi
+          done
           for state in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply; do
             if [ -e "@(git rev-parse --git-path "@state")" ]; then echo unfinished:yes; fi
           done
@@ -146,6 +168,12 @@ internal object ProjectProbeScript {
             editedFiles = report.lines().filter { it.startsWith("edited:") }.map { it.removePrefix("edited:").trim() }, unfinished = "unfinished" in values,
             apks = ApkWorkflowScripts.parseApks(report), androidPlugin = values["android"]?.let { it == "yes" },
             pullRequests = numbers("counts")?.get(0), issues = numbers("counts")?.get(1),
+            appFolder = values["appfolder"].orEmpty(), appEdits = values["appedits"]?.ifBlank { null },
+            since = report.lines().filter { it.startsWith("since:") }.mapNotNull { line ->
+                val fields = line.removePrefix("since:").trim().split(' ')
+                val missing = fields.getOrNull(1)?.toIntOrNull() ?: return@mapNotNull null
+                fields[0] to ProjectProbe.Since(missing, fields.getOrNull(2)?.let { it == "changed" })
+            }.toMap(),
         )
     }
 }

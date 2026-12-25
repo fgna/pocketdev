@@ -1,6 +1,7 @@
 package de.fgna.pocketdev.nightshift
 
 import de.fgna.pocketdev.project.ProjectCommandBuilder
+import de.fgna.pocketdev.project.RepositoryEndpoint
 import org.json.JSONObject
 
 /**
@@ -10,6 +11,8 @@ import org.json.JSONObject
 internal object NightshiftScripts {
     private const val ANSWER = "POCKETDEV_NIGHTSHIFT:"
     private const val STATUS = "POCKETDEV_NIGHTSHIFT_STATUS:"
+    private const val FIND = "PATH=\"@HOME/.local/bin:@PATH\"; export PATH; " +
+        "command -v nightshift >/dev/null 2>&1 || { echo 'Nightshift is not installed on this server.' >&2; exit 3; }"
     private const val LOG = "POCKETDEV_NIGHTSHIFT_LOG:"
 
     fun load(fresh: Boolean): String = request("/api/board" + if (fresh) "?fresh" else "", null) + "\n" +
@@ -17,12 +20,26 @@ internal object NightshiftScripts {
 
     fun post(path: String, body: JSONObject): String = request(path, body.toString())
 
+    /** Adds a repository to Nightshift's configuration or removes it. The board restarts then, so this waits until it answers again. */
+    fun repository(name: String, add: Boolean): String {
+        require(RepositoryEndpoint.validName(name)) { "$name is no GitHub repository." }
+        return """
+            $FIND
+            nightshift ${if (add) "add" else "remove"} -- ${ProjectCommandBuilder.shellQuote(name)} </dev/null || exit 4
+            url="@(nightshift board --url </dev/null)" || exit 4
+            for attempt in 1 2 3 4 5 6 7 8 9 10; do
+              curl --noproxy '*' -s --max-time 2 -o /dev/null "@{url%%/#*}/" && exit 0
+              sleep 1
+            done
+            exit 0
+        """.trimIndent().replace("@", "$")
+    }
+
     private fun request(path: String, body: String?): String {
         // Quoted for the configuration format of curl, then for the shell.
         val data = body?.let { "data-raw = \"" + it.replace("\\", "\\\\").replace("\"", "\\\"") + "\"" }
         return """
-            PATH="@HOME/.local/bin:@PATH"; export PATH
-            command -v nightshift >/dev/null 2>&1 || { echo 'Nightshift is not installed on this server.' >&2; exit 3; }
+            $FIND
             command -v curl >/dev/null 2>&1 || { echo 'curl is missing on this server.' >&2; exit 3; }
             url="@(nightshift board --url </dev/null)" || exit 4
             answer="@(printf 'header = "X-Nightshift-Key: %s"\n%s\n' "@{url#*#}" %DATA% |

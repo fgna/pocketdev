@@ -22,6 +22,7 @@ sealed interface InstalledApp {
 enum class OverviewStatus(val label: String) {
     BLOCKED("Blocked"),
     SYNC("Sync pending"),
+    SERVER("Server update pending"),
     BUILD("Build pending"),
     INSTALL("Install pending"),
     UNKNOWN("Unknown"),
@@ -31,13 +32,21 @@ enum class OverviewStatus(val label: String) {
 /** One of several apps of a project. [used] means that it was downloaded to this phone, so its state matters. */
 data class AppSteps(val app: ApkApp, val used: Boolean, val build: Step, val install: Step)
 
-/** [missing] counts the commits of main that the checkout does not have. */
-data class ProjectSteps(val sync: Step, val build: Step, val install: Step, val missing: Int = 0) {
+/** The part of a project that runs on the server. [commit] is null if PocketDev has never updated it. */
+data class ServerPart(val commit: String?)
+
+/**
+ * [missing] counts the commits of main that the checkout does not have. [server] is null if no part of the project runs on the server.
+ * With [appFolder], new commits do not always need a new APK.
+ */
+data class ProjectSteps(val sync: Step, val build: Step, val install: Step, val missing: Int = 0, val server: Step? = null, val appFolder: Boolean = false) {
     val status: OverviewStatus
         get() = when {
             sync.state == StepState.BLOCKED -> OverviewStatus.BLOCKED
+            // Updating the server also updates the checkout.
+            server?.state == StepState.PENDING -> OverviewStatus.SERVER
             sync.state == StepState.PENDING -> OverviewStatus.SYNC
-            sync.state == StepState.UNKNOWN -> OverviewStatus.UNKNOWN
+            sync.state == StepState.UNKNOWN || server?.state == StepState.UNKNOWN -> OverviewStatus.UNKNOWN
             build.state == StepState.PENDING -> OverviewStatus.BUILD
             build.state == StepState.UNKNOWN -> OverviewStatus.UNKNOWN
             install.state == StepState.PENDING -> OverviewStatus.INSTALL
@@ -54,15 +63,16 @@ data class ProjectSteps(val sync: Step, val build: Step, val install: Step, val 
         }
 
         /** Compares the checkout, its APK and the installed app with upstream main. What cannot be proven stays unknown. */
-        fun of(probe: ProjectProbe, android: Boolean, apkPath: String, evidence: ApkEvidence, installed: InstalledApp): ProjectSteps {
+        fun of(probe: ProjectProbe, android: Boolean, apkPath: String, evidence: ApkEvidence, installed: InstalledApp, server: ServerPart? = null): ProjectSteps {
             val none = Step(StepState.NOT_APPLICABLE, "No Android app found")
             val sync = sync(probe)
-            if (!android) return ProjectSteps(sync, none, none, probe.behind)
+            val running = server?.let { server(probe, it) }
+            if (!android) return ProjectSteps(sync, none, none, probe.behind, running)
             if (probe.state != ProjectProbe.State.OK) {
                 val unknown = Step(StepState.UNKNOWN, "Not compared")
-                return ProjectSteps(sync, unknown, unknown)
+                return ProjectSteps(sync, unknown, unknown, server = running)
             }
-            return ProjectSteps(sync, build(probe, apkPath, evidence), install(probe, evidence, installed), probe.behind)
+            return ProjectSteps(sync, build(probe, apkPath, evidence), install(probe, evidence, installed), probe.behind, running, probe.appFolder.isNotEmpty())
         }
 
         private fun sync(probe: ProjectProbe): Step = when (probe.state) {
@@ -89,13 +99,24 @@ data class ProjectSteps(val sync: Step, val build: Step, val install: Step, val 
             }
         }
 
+        private fun server(probe: ProjectProbe, part: ServerPart): Step {
+            val commit = part.commit ?: return Step(StepState.UNKNOWN, "Not updated with PocketDev yet")
+            if (probe.state != ProjectProbe.State.OK) return Step(StepState.UNKNOWN, "Not compared")
+            val missing = probe.since[commit]?.missing
+            return when {
+                missing == 0 || commit == probe.upstream -> Step(StepState.CURRENT, "Running ${short(commit)}")
+                missing == null -> Step(StepState.PENDING, "Running ${short(commit)}, which the repository no longer has")
+                else -> Step(StepState.PENDING, "Running ${short(commit)}, ${if (missing == 1) "1 new commit" else "$missing new commits"}")
+            }
+        }
+
         private fun build(probe: ProjectProbe, apkPath: String, evidence: ApkEvidence): Step {
             if (probe.apks.isEmpty()) return Step(StepState.PENDING, "No APK built yet")
             val path = runCatching { ApkArtifactPath.select(apkPath, probe.apks.keys.toList()) }.getOrNull()
                 ?: return Step(StepState.UNKNOWN, "Several APKs, none is chosen")
             val sha256 = probe.apks[path] ?: return Step(StepState.PENDING, "The configured APK does not exist")
             val revision = evidence.revisions[sha256] ?: return Step(StepState.UNKNOWN, "The APK was not built with Get APK")
-            if (probe.dirty && revision.clean && revision.commit == probe.head) {
+            if (probe.appFolder.isEmpty() && probe.dirty && revision.clean && revision.commit == probe.head) {
                 return Step(StepState.UNKNOWN, "Built from ${short(revision.commit)}, the checkout has local edits")
             }
             return revision.compared(probe, "Built from")
@@ -108,7 +129,19 @@ data class ProjectSteps(val sync: Step, val build: Step, val install: Step, val 
                 ?: Step(StepState.UNKNOWN, "The installed version has an unknown origin")
         }
 
-        private fun Revision.compared(probe: ProjectProbe, prefix: String): Step = when {
+        private fun Revision.compared(probe: ProjectProbe, prefix: String): Step {
+            val changed = probe.since[commit]?.app
+            if (probe.appFolder.isEmpty() || changed == null) return comparedAsWhole(probe, prefix)
+            val before = editsIn(probe.appFolder)
+            return when {
+                changed -> Step(StepState.PENDING, "$prefix ${short(commit)}, ${probe.appFolder} has changed since")
+                before == null || probe.appEdits == null -> Step(StepState.UNKNOWN, "$prefix ${short(commit)} with local edits")
+                before != probe.appEdits -> Step(StepState.PENDING, "$prefix ${short(commit)}, the local edits in ${probe.appFolder} have changed since")
+                else -> Step(StepState.CURRENT, "$prefix ${short(commit)}, no changes in ${probe.appFolder} since")
+            }
+        }
+
+        private fun Revision.comparedAsWhole(probe: ProjectProbe, prefix: String): Step = when {
             !clean && commit != probe.head && probe.head.isNotEmpty() -> Step(StepState.PENDING, "$prefix ${short(commit)} with local edits")
             !clean && (edits == null || probe.dirty && probe.edits == null) -> Step(StepState.UNKNOWN, "$prefix ${short(commit)} with local edits")
             // The same commit with the same edits is what the checkout contains now.
@@ -125,7 +158,7 @@ data class ProjectSteps(val sync: Step, val build: Step, val install: Step, val 
     }
 }
 
-enum class Suggestion { NONE, PULL, GET_APK, INSTALL }
+enum class Suggestion { NONE, PULL, UPDATE_SERVER, GET_APK, INSTALL }
 
 /** One row of the overview. */
 data class ProjectOverview(
@@ -167,8 +200,10 @@ data class ProjectOverview(
         val steps = steps.takeIf { error == null } ?: return Suggestion.NONE
         return when {
             steps.sync.state != StepState.PENDING && steps.sync.state != StepState.CURRENT -> Suggestion.NONE
+            steps.server != null && steps.server.state != StepState.CURRENT -> Suggestion.UPDATE_SERVER
             !getApk -> if (steps.sync.state == StepState.PENDING) Suggestion.PULL else Suggestion.NONE
-            steps.sync.state == StepState.PENDING || steps.build.state != StepState.CURRENT -> Suggestion.GET_APK
+            steps.build.state != StepState.CURRENT || steps.sync.state == StepState.PENDING && !steps.appFolder -> Suggestion.GET_APK
+            steps.sync.state == StepState.PENDING -> Suggestion.PULL
             steps.install.state != StepState.CURRENT -> Suggestion.INSTALL
             else -> Suggestion.NONE
         }
@@ -179,14 +214,23 @@ data class ProjectOverview(
      * What was just built needs no other build unless the check found something new.
      */
     fun suggestionAfterGetApk(installed: Boolean?): Suggestion {
-        val outdated = steps?.sync?.state == StepState.PENDING || steps?.build?.state == StepState.PENDING
-        return if (installed == null || outdated) suggestion(getApk = true) else if (installed) Suggestion.NONE else Suggestion.INSTALL
+        val outdated = steps?.sync?.state == StepState.PENDING && !steps.appFolder || steps?.build?.state == StepState.PENDING
+        val next = suggestion(getApk = true)
+        return when {
+            installed == null || outdated -> next
+            installed -> next.takeIf { it == Suggestion.UPDATE_SERVER || it == Suggestion.PULL } ?: Suggestion.NONE
+            else -> Suggestion.INSTALL
+        }
     }
+
+    /** Whether this app needs Get APK or an installation next. */
+    val needsApk: Boolean get() = suggestion().let { it == Suggestion.GET_APK || it == Suggestion.INSTALL }
 
     /** The status as a sentence, for the project itself. */
     val headline: String get() = when (status) {
-        OverviewStatus.CURRENT -> if (android) "Latest APK is installed" else "No new commits on main"
+        OverviewStatus.CURRENT -> if (steps?.server != null) (if (android) "Server and app are up to date" else "The server is up to date") else if (android) "Latest APK is installed" else "No new commits on main"
         OverviewStatus.SYNC -> steps!!.missing.let { if (it == 1) "1 new commit on main" else "$it new commits on main" }
+        OverviewStatus.SERVER -> "The server runs an older version"
         OverviewStatus.BUILD -> "Latest APK is not built yet"
         OverviewStatus.INSTALL -> "Latest APK is not installed yet"
         OverviewStatus.BLOCKED -> "Blocked"
