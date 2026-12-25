@@ -4,10 +4,23 @@ import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.clickable
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import de.fgna.pocketdev.overview.OverviewStatus
+import de.fgna.pocketdev.overview.Suggestion
+import de.fgna.pocketdev.ui.HEADER_HEIGHT
+import de.fgna.pocketdev.ui.QuietButton
+import de.fgna.pocketdev.ui.SuggestedButton
+import de.fgna.pocketdev.workflow.StageStatus
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -16,6 +29,7 @@ import de.fgna.pocketdev.project.RepositorySettings
 import android.content.pm.PackageManager
 import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
@@ -23,7 +37,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -58,12 +71,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import de.fgna.pocketdev.artifact.ApkInstaller
+import de.fgna.pocketdev.artifact.ArtifactDownloadHistory
 import de.fgna.pocketdev.artifact.SshArtifactRetriever
 import de.fgna.pocketdev.diagnostics.DiagnosticDraftBuilder
 import de.fgna.pocketdev.diagnostics.DiagnosticIssueDraft
@@ -74,9 +88,6 @@ import de.fgna.pocketdev.project.ProjectCommandBuilder
 import de.fgna.pocketdev.project.ProjectConfig
 import de.fgna.pocketdev.project.WorkspaceTabSelection
 import de.fgna.pocketdev.project.WorkspaceTabs
-import de.fgna.pocketdev.ssh.SshProfile
-import de.fgna.pocketdev.ssh.LocalPortForwardState
-import de.fgna.pocketdev.ssh.AuthMode
 import de.fgna.pocketdev.overview.ProjectOverview
 import de.fgna.pocketdev.overview.ProjectStatus
 import de.fgna.pocketdev.ui.PocketDevCompactMeta
@@ -84,6 +95,7 @@ import de.fgna.pocketdev.ui.PocketDevContextStrip
 import de.fgna.pocketdev.ui.PocketDevHairlineSurface
 import de.fgna.pocketdev.ui.PocketDevIndicatorState
 import de.fgna.pocketdev.ui.PocketDevSectionLabel
+import de.fgna.pocketdev.ui.PocketDevTabs
 import de.fgna.pocketdev.ui.PocketDevTheme
 import java.io.File
 import kotlinx.coroutines.delay
@@ -91,32 +103,19 @@ import kotlinx.coroutines.delay
 @Composable
 fun PocketDevApp(
     vm: PocketDevViewModel = viewModel(),
-    onFiles: (() -> Unit)? = null,
-    onTerminal: (() -> Unit)? = null,
-    onOverview: (() -> Unit)? = null,
+    onNavigate: (String) -> Unit = {},
+    settingsPage: SettingsPage? = null,
+    tabsWithNews: List<String> = emptyList(),
+    onSettingsBack: () -> Unit = {},
     onChecks: (projectId: String) -> Unit = {},
     onAcceptance: (projectId: String) -> Unit = {},
     overview: List<ProjectOverview> = emptyList(),
     onRefreshStatus: (projectId: String) -> Unit = {},
-    navigationRequest: String? = null,
-    onNavigationHandled: () -> Unit = {},
 ) {
     val state by vm.state.collectAsState()
     val context = LocalContext.current
-    var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var issueDraft by remember(state.project?.id, state.project?.provider, state.project?.githubRepository, state.repositories) { mutableStateOf<DiagnosticIssueDraft?>(null) }
-    var projectSwitcherOpen by remember { mutableStateOf(false) }
-    var tunnelOpen by rememberSaveable { mutableStateOf(false) }
     val tunnelState by LocalPortForwardRuntime.state.collectAsState()
-    LaunchedEffect(navigationRequest) {
-        when (navigationRequest) {
-            "Servers" -> vm.openServers()
-            "Settings" -> settingsOpen = true
-            "Projects" -> projectSwitcherOpen = true
-            else -> Unit
-        }
-        if (navigationRequest != null) onNavigationHandled()
-    }
     val scope = rememberCoroutineScope()
     var pendingNetworkAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var lanPermissionAsked by rememberSaveable { mutableStateOf(false) }
@@ -158,18 +157,63 @@ fun PocketDevApp(
                 onSaveForgejo = vm::connectRepositories,
                 onTestForgejo = vm::testForgejo,
                 onFinish = vm::closeSetup,
-            ) else PocketDevHome(
+            ) else if (state.editorOpen) ServerEditorPage(state, vm::updateEditor, vm::closeEditor) { withLanPermission { vm.saveEditor() } }
+            else if (state.projectEditorOpen) ProjectEditorPage(
+                state = state.projectEditor,
+                servers = state.servers,
+                repositories = state.repositories,
+                editingExisting = state.projectEditorId != null,
+                profiles = state.actionProfiles,
+                profileUseCount = state.projects.count { it.actionProfileId == state.projectEditor.actionProfileId },
+                onSelectProfile = vm::selectActionProfile,
+                onSaveProfile = vm::saveActionProfile,
+                onChange = vm::updateProjectEditor,
+                onDismiss = vm::closeProjectEditor,
+                onSave = vm::saveProjectEditor,
+                onDelete = vm::deleteEditedProject,
+            ) else if (settingsPage != null) {
+                if (settingsPage == SettingsPage.MENU) BackHandler { onNavigate("Workspace") }
+                when (settingsPage) {
+                    SettingsPage.MENU -> SettingsMenu(state, tunnelState, onNavigate, onSetup = vm::openSetup)
+                    SettingsPage.PROJECTS -> ProjectsPage(
+                        state = state, onNavigate = onNavigate, onBack = onSettingsBack,
+                        onSelect = { projectId ->
+                            vm.selectProject(projectId)
+                            issueDraft = null
+                            onNavigate("Workspace")
+                        },
+                        onEdit = { projectId ->
+                            issueDraft = null
+                            vm.openProjectEditor(projectId)
+                        },
+                        onNew = {
+                            onNavigate("Workspace")
+                            vm.openQuickImport()
+                        },
+                    )
+                    SettingsPage.SERVERS -> ServersPage(
+                        state = state, onSelect = vm::selectServer, onEdit = vm::openEditor,
+                        onCheck = { withLanPermission { vm.testSsh(it) } }, onRemove = vm::removeServer,
+                        onNavigate = onNavigate, onBack = onSettingsBack,
+                    )
+                    SettingsPage.GIT -> GitHostingPage(
+                        saved = state.repositories,
+                        hasToken = state.hasForgejoToken,
+                        forgejoStatus = state.forgejoStatus,
+                        testForgejo = { withLanPermission { vm.testForgejo() } },
+                        dismiss = onSettingsBack,
+                        save = vm::connectRepositories,
+                    )
+                    SettingsPage.TUNNEL -> LocalPortForwardPage(state.profile, state.servers, state.hasStoredSecret, tunnelState, onNavigate, onSettingsBack)
+                }
+            } else PocketDevHome(
                 state = state,
                 onTestSsh = { withLanPermission { vm.testSsh() } },
                 onTestForgejo = vm::testForgejo,
-                onConfigure = vm::openServers,
-                onSettings = { settingsOpen = true },
-                onTunnel = { tunnelOpen = true },
-                tunnelState = tunnelState,
-                onProjects = { projectSwitcherOpen = true },
-                onFiles = onFiles,
-                onTerminal = onTerminal,
-                onOverview = onOverview,
+                // With nothing to choose from, the first server is entered right away.
+                onConfigure = { if (state.servers.isEmpty()) vm.openEditor(null) else onNavigate(SettingsPage.SERVERS.title) },
+                onNavigate = onNavigate,
+                tabsWithNews = tabsWithNews,
                 onChecks = onChecks,
                 onAcceptance = onAcceptance,
                 onSelectProject = { tabId ->
@@ -205,10 +249,6 @@ fun PocketDevApp(
             )
         }
 
-        if (tunnelOpen) {
-            LocalPortForwardDialog(state.profile, state.servers, state.hasStoredSecret, tunnelState) { tunnelOpen = false }
-        }
-
         if (state.pendingApkChoices.isNotEmpty() && state.pendingApkTabId == state.activeTabId) {
             AlertDialog(
                 onDismissRequest = vm::dismissApkChoices,
@@ -231,56 +271,6 @@ fun PocketDevApp(
                 dismissButton = {
                     TextButton(onClick = vm::dismissApkChoices) { Text("Cancel") }
                 },
-            )
-        }
-
-        if (state.serversOpen && !state.editorOpen) {
-            ServersDialog(
-                state = state, onSelect = vm::selectServer, onEdit = vm::openEditor,
-                onCheck = { withLanPermission { vm.testSsh(it) } }, onRemove = vm::removeServer, onDismiss = vm::closeServers,
-            )
-        }
-
-        if (state.editorOpen) {
-            ProfileDialog(state.editor, state.keepsStoredSecret, vm::updateEditor, vm::closeEditor) { withLanPermission { vm.saveEditor() } }
-        }
-
-        if (projectSwitcherOpen) {
-            ProjectSwitcherDialog(
-                projects = state.projects,
-                servers = state.servers,
-                activeProjectId = state.project?.id,
-                onSelect = { projectId ->
-                    vm.selectProject(projectId)
-                    issueDraft = null
-                    projectSwitcherOpen = false
-                },
-                onNew = {
-                    projectSwitcherOpen = false
-                    vm.openQuickImport()
-                },
-                onEdit = {
-                    projectSwitcherOpen = false
-                    vm.openProjectEditor()
-                },
-                onDismiss = { projectSwitcherOpen = false },
-            )
-        }
-
-        if (settingsOpen) {
-            RepositorySettingsDialog(
-                saved = state.repositories,
-                hasToken = state.hasForgejoToken,
-                dismiss = { settingsOpen = false },
-                sshStatus = state.sshStatus,
-                forgejoStatus = state.forgejoStatus,
-                testSsh = { withLanPermission { vm.testSsh() } },
-                testForgejo = { withLanPermission { vm.testForgejo() } },
-                openSetup = {
-                    settingsOpen = false
-                    vm.openSetup()
-                },
-                save = vm::connectRepositories,
             )
         }
 
@@ -324,23 +314,6 @@ fun PocketDevApp(
                         TextButton(onClick = vm::closeQuickImport, enabled = !state.quickImportBusy) { Text("Cancel") }
                     }
                 },
-            )
-        }
-
-        if (state.projectEditorOpen) {
-            ProjectDialog(
-                state = state.projectEditor,
-                servers = state.servers,
-                repositories = state.repositories,
-                editingExisting = state.projectEditorId != null,
-                profiles = state.actionProfiles,
-                profileUseCount = state.projects.count { it.actionProfileId == state.projectEditor.actionProfileId },
-                onSelectProfile = vm::selectActionProfile,
-                onSaveProfile = vm::saveActionProfile,
-                onChange = vm::updateProjectEditor,
-                onDismiss = vm::closeProjectEditor,
-                onSave = vm::saveProjectEditor,
-                onDelete = vm::deleteCurrentProject,
             )
         }
 
@@ -408,13 +381,8 @@ private fun PocketDevHome(
     onTestSsh: () -> Unit,
     onTestForgejo: () -> Unit,
     onConfigure: () -> Unit,
-    onSettings: () -> Unit,
-    onTunnel: () -> Unit,
-    tunnelState: LocalPortForwardState,
-    onProjects: () -> Unit,
-    onFiles: (() -> Unit)?,
-    onTerminal: (() -> Unit)?,
-    onOverview: (() -> Unit)?,
+    onNavigate: (String) -> Unit,
+    tabsWithNews: List<String>,
     onChecks: (projectId: String) -> Unit,
     onAcceptance: (projectId: String) -> Unit,
     onSelectProject: (String) -> Unit,
@@ -446,7 +414,6 @@ private fun PocketDevHome(
     val busy = execution.running || artifact.downloading
     var renamingTabId by remember { mutableStateOf<String?>(null) }
     var tabName by remember { mutableStateOf("") }
-    var navigationMenuOpen by remember { mutableStateOf(false) }
 
     if (renamingTabId != null) {
         AlertDialog(
@@ -472,10 +439,9 @@ private fun PocketDevHome(
     }
 
     val headerState = when {
-        artifact.error != null || execution.connectionError != null || (execution.exitCode != null && execution.exitCode != 0) -> PocketDevIndicatorState.Warning
+        artifact.problem != null || execution.connectionError != null || (execution.exitCode != null && execution.exitCode != 0) -> PocketDevIndicatorState.Warning
         state.sshStatus.state == CheckState.FAILED -> PocketDevIndicatorState.Warning
-        busy || state.sshStatus.state == CheckState.CHECKING -> PocketDevIndicatorState.Neutral
-        profile != null && profile.hostKeySha256.isNotBlank() && state.hasStoredSecret -> PocketDevIndicatorState.Positive
+        busy || state.sshStatus.state == CheckState.CHECKING -> PocketDevIndicatorState.Active
         else -> PocketDevIndicatorState.Neutral
     }
     val headerLabel = when {
@@ -501,68 +467,18 @@ private fun PocketDevHome(
             Surface(modifier = Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surface) {
                 Column(modifier = Modifier.statusBarsPadding()) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = HEADER_HEIGHT).padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(tabTitle, style = MaterialTheme.typography.titleLarge)
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(tabTitle, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             PocketDevContextStrip(headerLabel, state = headerState)
                         }
-                        Spacer(modifier = Modifier.weight(1f))
-                        Box {
-                            IconButton(onClick = { navigationMenuOpen = true }) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_menu),
-                                    contentDescription = "Open navigation menu",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                            DropdownMenu(
-                                expanded = navigationMenuOpen,
-                                onDismissRequest = { navigationMenuOpen = false },
-                            ) {
-                                if (onOverview != null) DropdownMenuItem(
-                                    text = { Text("Overview") },
-                                    onClick = { navigationMenuOpen = false; onOverview() },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Servers") },
-                                    onClick = { navigationMenuOpen = false; onConfigure() },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Settings") },
-                                    onClick = { navigationMenuOpen = false; onSettings() },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Projects") },
-                                    onClick = { navigationMenuOpen = false; onProjects() },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("SSH tunnel · " + when (tunnelState) {
-                                        is LocalPortForwardState.Starting -> "Starting"
-                                        is LocalPortForwardState.Active -> "Active"
-                                        is LocalPortForwardState.Failed -> "Failed / stopped"
-                                        else -> "Stopped"
-                                    }) },
-                                    onClick = { navigationMenuOpen = false; onTunnel() },
-                                )
-                                if (onFiles != null) {
-                                    DropdownMenuItem(
-                                        text = { Text("Files") },
-                                        onClick = { navigationMenuOpen = false; onFiles() },
-                                    )
-                                }
-                                if (onTerminal != null) {
-                                    DropdownMenuItem(
-                                        text = { Text("Interactive SSH terminal") },
-                                        enabled = state.terminalAvailable,
-                                        onClick = { navigationMenuOpen = false; onTerminal() },
-                                    )
-                                }
-                            }
-                        }
+                        QuietButton(onClick = { onNavigate("Files") }) { Text("Files") }
+                        QuietButton(onClick = { onNavigate("Terminal") }, enabled = state.terminalAvailable) { Text("Terminal") }
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    PocketDevTabs("Workspace", onNavigate)
                 }
             }
         },
@@ -573,7 +489,8 @@ private fun PocketDevHome(
                 sessions = state.sessions,
                 onSelect = onSelectProject,
                 onOpenTab = onOpenTab,
-                onAddProject = onProjects,
+                news = tabsWithNews,
+                onAddProject = { onNavigate(SettingsPage.PROJECTS.title) },
             )
         },
     ) { innerPadding ->
@@ -588,21 +505,25 @@ private fun PocketDevHome(
             val visibleOutput = remember(execution.outputTail, execution.stdout, execution.stderr, execution.outputTruncated) {
                 execution.combinedOutput
             }
-            ConnectionAttentionCard(state, onTestSsh, onConfigure, onTestForgejo, onSettings)
+            ConnectionAttentionCard(state, onTestSsh, onConfigure, onTestForgejo) { onNavigate(SettingsPage.GIT.title) }
             PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     when {
                         profile == null -> Text("Configure an SSH server to start.", style = MaterialTheme.typography.bodyMedium)
                         project == null -> {
                             PocketDevCompactMeta("Server", profile.description)
-                            Text("Git hosting is optional. Add a project later for one-tap actions.", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                if (state.projects.isEmpty()) "Git hosting is optional. Add a project later for one-tap actions." else "No project is open. Choose one in the overview.",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
                             if (state.hasStoredSecret && !state.terminalAvailable && !busy) {
                                 Text("Run pwd below to verify the server and enable the terminal.", style = MaterialTheme.typography.bodySmall)
                             }
-                            if (onTerminal != null && state.terminalAvailable) {
-                                OutlinedButton(onClick = onTerminal) { Text("Open SSH terminal") }
+                            if (state.terminalAvailable) {
+                                OutlinedButton(onClick = { onNavigate("Terminal") }) { Text("Open SSH terminal") }
                             }
-                            OutlinedButton(onClick = onProjects, enabled = !busy) { Text("Projects") }
+                            if (state.projects.isEmpty()) OutlinedButton(onClick = { onNavigate(SettingsPage.PROJECTS.title) }, enabled = !busy) { Text("Projects") }
+                            else Button(onClick = { onNavigate("Overview") }) { Text("Open a project") }
                         }
                         else -> {
                             Row(modifier = Modifier.fillMaxWidth()) {
@@ -626,7 +547,7 @@ private fun PocketDevHome(
                                                 scope.launch { openRepository(context, state.repositories, project) }
                                             }.padding(vertical = 8.dp),
                                             style = MaterialTheme.typography.bodyMedium,
-                                            color = if (url.isSuccess) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                                            color = if (url.isSuccess) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
                                         )
                                     }
                                 }
@@ -683,7 +604,7 @@ private fun PocketDevHome(
                             val actions = actionsResult.getOrDefault(emptyList())
                             val actionProfile = state.actionProfiles.firstOrNull { it.id == project.actionProfileId }
                             actionsResult.exceptionOrNull()?.let {
-                                Text("Select an available profile in Projects → Edit.", color = MaterialTheme.colorScheme.error)
+                                Text("Select an available profile in Settings → Projects → Edit.", color = MaterialTheme.colorScheme.error)
                             }
                             var pendingAction by remember(project.id, project.actionProfileId, project.customActions, project.actionOrder, state.actionProfiles) { mutableStateOf<ActionDefinition?>(null) }
                             val android = actionProfile?.supportsApk == true
@@ -694,22 +615,28 @@ private fun PocketDevHome(
                             val noAppFound = status?.android == false &&
                                 steps.none { it.id == "build" && !GradleWrapper.isDefaultAction("build", it.command.trim()) }
                             val startGetApk = { if (steps.any { it.requiresConfirmation }) confirmGetApk = true else onGetApk() }
+                            val suggestion = status?.suggestion(getApk = android && !noAppFound) ?: Suggestion.NONE
+                            // Once everything is current, how it got there is only shown on request.
+                            val settled = android && status?.status == OverviewStatus.CURRENT && state.workflow?.running != true &&
+                                state.workflow?.stages?.none { it.status == StageStatus.FAILED || it.status == StageStatus.CANCELLED } != false
+                            var details by rememberSaveable(state.activeTabId) { mutableStateOf(false) }
                             val canGetApk = profile.hostKeySha256.isNotBlank() && state.hasStoredSecret
                             if (android) {
-                                if (!noAppFound) Button(
+                                if (!noAppFound) SuggestedButton(
+                                    suggestion == Suggestion.GET_APK || suggestion == Suggestion.INSTALL && artifact.localPath == null,
                                     modifier = Modifier.fillMaxWidth(),
                                     onClick = startGetApk,
                                     enabled = canGetApk && !busy,
                                 ) { Text("Get APK") }
-                                state.workflow?.let { ApkWorkflowView(it) }
+                                if (!settled || details) state.workflow?.let { ApkWorkflowView(it) }
                                 if (state.gradleMissing && project.actionProfileId == ActionProfileTemplates.android.id) {
                                     OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = onUseWithoutAndroid, enabled = !busy) {
                                         Text("Not an Android app? Remove Get APK")
                                     }
                                 }
-                                artifact.localPath?.let { localPath ->
+                                if (!settled || details) artifact.localPath?.let { localPath ->
                                     InstallStatusView(localPath, artifact.sha256)
-                                    OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { onOpenArtifact(localPath) }, enabled = !artifact.downloading) { Text("Open APK") }
+                                    SuggestedButton(suggestion == Suggestion.INSTALL, modifier = Modifier.fillMaxWidth(), onClick = { onOpenArtifact(localPath) }, enabled = !artifact.downloading) { Text("Open APK") }
                                 }
                             }
                             if (confirmGetApk) AlertDialog(
@@ -728,7 +655,8 @@ private fun PocketDevHome(
                             rows.forEach { group ->
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     group.forEach { action ->
-                                        OutlinedButton(
+                                        SuggestedButton(
+                                            action == null && suggestion == Suggestion.PULL,
                                             modifier = Modifier.weight(1f),
                                             onClick = {
                                                 when {
@@ -767,21 +695,18 @@ private fun PocketDevHome(
                             }
 
                             WebPageButton(project.webPage, profile.host)
+                            // Only needed to compare or look something up, so it stays closed.
                             artifact.localPath?.let { localPath ->
-                                Text(
+                                QuietButton(onClick = { details = !details }) { Text(if (details) "Hide APK details" else "APK details") }
+                                if (details) SelectionContainer { Text(
                                     "APK: ${artifact.remotePath ?: File(localPath).name}\nSHA-256: ${artifact.sha256 ?: "unknown"}" +
-                                        (artifact.sizeBytes?.let { "\nSize: $it bytes" } ?: ""),
+                                        (artifact.sizeBytes?.let { "\nSize: $it bytes" } ?: "") + (if (artifact.error == ArtifactDownloadHistory.UNCHANGED) "\n${artifact.error}" else ""),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                ) }
                             }
-                            artifact.error?.let { message ->
-                                Text(
-                                    message,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (artifact.verified || artifact.localPath != null) MaterialTheme.colorScheme.onSurfaceVariant
-                                            else MaterialTheme.colorScheme.error,
-                                )
+                            artifact.problem?.let { message ->
+                                Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                             }
                         }
                     }
@@ -807,7 +732,7 @@ private fun PocketDevHome(
                             )
                             val home = state.projects.firstOrNull { it.id == project.id }?.remotePath ?: project.remotePath
                             if (state.currentWorkingDirectory != home) {
-                                TextButton(onClick = onProjectHome, enabled = profile != null && state.hasStoredSecret && !busy) { Text("Project home") }
+                                QuietButton(onClick = onProjectHome, enabled = profile != null && state.hasStoredSecret && !busy) { Text("Project home") }
                             }
                         }
                         execution.favoriteError?.let { message ->
@@ -830,7 +755,8 @@ private fun PocketDevHome(
                         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
                     )
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Button(modifier = Modifier.weight(1f), onClick = onRun, enabled = profile != null && state.hasStoredSecret && execution.command.isNotBlank() && !busy) { Text(if (execution.running) "Running…" else "Run") }
+                        // A command that just ran is there to be repeated, not to be the next step.
+                        SuggestedButton(execution.command.isNotBlank() && execution.command.trim() != execution.executedCommand, modifier = Modifier.weight(1f), onClick = onRun, enabled = profile != null && state.hasStoredSecret && execution.command.isNotBlank() && !busy) { Text(if (execution.running) "Running…" else "Run") }
                         if (execution.command.isNotEmpty()) {
                             OutlinedButton(onClick = { onCopy(execution.command) }) { Text("Copy") }
                             OutlinedButton(onClick = { onCommandChange("") }, enabled = !busy) { Text("Clear") }
@@ -855,13 +781,12 @@ private fun PocketDevHome(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = when {
                                     execution.connectionError != null || (execution.exitCode != null && execution.exitCode != 0) -> MaterialTheme.colorScheme.error
-                                    execution.exitCode == 0 -> MaterialTheme.colorScheme.tertiary
                                     else -> MaterialTheme.colorScheme.onSurfaceVariant
                                 },
                             )
                         }
                         if (project != null && execution.exitCode != null && execution.exitCode != 0) TextButton(onClick = onIssueDraft) { Text("Git Issue") }
-                        TextButton(onClick = { onCopy(visibleOutput) }, enabled = visibleOutput.isNotBlank()) { Text("Copy") }
+                        QuietButton(onClick = { onCopy(visibleOutput) }, enabled = visibleOutput.isNotBlank()) { Text("Copy") }
                     }
                     if (execution.codexAction != null) {
                         var now by remember(execution.startedAtMs) { mutableStateOf(System.currentTimeMillis()) }
@@ -1014,6 +939,7 @@ private fun BottomProjectTabs(
     projects: List<ProjectConfig>,
     tabs: WorkspaceTabSelection,
     sessions: Map<String, ProjectSessionState>,
+    news: List<String>,
     onSelect: (String) -> Unit,
     onOpenTab: (String) -> Unit,
     onAddProject: () -> Unit,
@@ -1030,59 +956,29 @@ private fun BottomProjectTabs(
                     val session = sessions[tab.tabId]
                     val running = session?.command?.running == true || session?.artifact?.downloading == true
                     val failed = session?.command?.exitCode?.let { it != 0 } == true ||
-                        session?.command?.connectionError != null || session?.artifact?.error != null
+                        session?.command?.connectionError != null || session?.artifact?.problem != null
                     val label = buildString {
                         if (running) append("● ") else if (failed) append("! ")
                         append(tab.title)
                     }
                     if (tab.tabId == tabs.activeTabId) {
-                        Button(onClick = { onSelect(tab.tabId) }) { Text(label) }
+                        FilledTonalButton(onClick = { onSelect(tab.tabId) }) { Text(label) }
                     } else {
-                        OutlinedButton(onClick = { onSelect(tab.tabId) }) { Text(label) }
+                        val new = tab.tabId in news
+                        OutlinedButton(modifier = if (new) Modifier.semantics { stateDescription = "New result" } else Modifier, onClick = { onSelect(tab.tabId) }) {
+                            Text(label, fontWeight = if (new) FontWeight.Bold else null, color = if (new) MaterialTheme.colorScheme.onSurface else Color.Unspecified)
+                        }
                     }
                  }
                 val currentProjectId = tabs.activeTab?.projectId
                 if (currentProjectId != null) {
                     OutlinedButton(onClick = { onOpenTab(currentProjectId) }) { Text("+ Tab") }
                 }
-                TextButton(onClick = onAddProject) { Text(if (projects.isEmpty()) "Add project" else "Projects") }
+                if (projects.isEmpty()) TextButton(onClick = onAddProject) { Text("Add project") }
+                else QuietButton(onClick = onAddProject) { Text("Projects") }
             }
         }
     }
-}
-
-@Composable
-private fun ProjectSwitcherDialog(
-    projects: List<ProjectConfig>,
-    servers: List<SshProfile>,
-    activeProjectId: String?,
-    onSelect: (String) -> Unit,
-    onNew: () -> Unit,
-    onEdit: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Projects") },
-        text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (projects.isEmpty()) Text("No projects configured yet.", style = MaterialTheme.typography.bodyMedium)
-                else projects.forEach { project ->
-                    val server = servers.takeIf { it.size > 1 }?.firstOrNull { it.id == project.serverId }?.let { " · ${it.label}" }.orEmpty()
-                    OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { onSelect(project.id) }) {
-                        Text((if (project.id == activeProjectId) "✓ ${project.name}" else project.name) + server)
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = onNew) { Text("New") } },
-        dismissButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (activeProjectId != null) TextButton(onClick = onEdit) { Text("Edit") }
-                TextButton(onClick = onDismiss) { Text("Close") }
-            }
-        },
-    )
 }
 
 @Composable
@@ -1112,25 +1008,6 @@ internal fun IssueDraftDialog(
             }
         },
         confirmButton = { TextButton(onClick = { onOpen(title.trim(), body) }, enabled = repositoryValid && title.isNotBlank() && body.isNotBlank()) { Text("Open in $provider") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
-}
-
-@Composable
-private fun ProfileDialog(
-    state: ProfileEditorState,
-    keepsStoredSecret: Boolean,
-    onChange: ((ProfileEditorState) -> ProfileEditorState) -> Unit,
-    onDismiss: () -> Unit,
-    onSave: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Server") },
-        text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState())) { SshProfileFields(state, keepsStoredSecret, onChange) }
-        },
-        confirmButton = { TextButton(onClick = onSave) { Text("Save") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

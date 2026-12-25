@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import de.fgna.pocketdev.project.ProjectConfig
+import de.fgna.pocketdev.ui.QuietButton
 
 /** Saves the command in the field next to it. */
 @Composable
@@ -44,7 +45,7 @@ internal fun CommandFavorites(
 ) {
     var open by remember(project.id) { mutableStateOf(false) }
     if (project.commandFavorites.isNotEmpty()) {
-        TextButton(onClick = { open = true }) { Text("Favorites (${project.commandFavorites.size})") }
+        QuietButton(onClick = { open = true }) { Text("Favorites (${project.commandFavorites.size})") }
     }
     if (open) {
         AlertDialog(

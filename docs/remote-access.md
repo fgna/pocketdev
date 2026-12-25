@@ -21,7 +21,7 @@ has no VPN of its own.
 ## Enter the address in PocketDev
 
 1. Turn on the VPN on the phone.
-2. In PocketDev, open **Servers**, edit the server and enter the server's address **inside the VPN** as the host, not its
+2. In PocketDev, open **Settings → Servers**, edit the server and enter the server's address **inside the VPN** as the host, not its
    address in your home network. For Tailscale, that is the address or name shown in its app.
 3. Leave the port unchanged unless the SSH server uses a different one there.
 4. Tap **Save and test**.

@@ -3,7 +3,6 @@ package de.fgna.pocketdev
 import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
-import androidx.lifecycle.SavedStateHandle
 import de.fgna.pocketdev.artifact.ArtifactDownloadState
 import de.fgna.pocketdev.data.ProjectConfigRepository
 import de.fgna.pocketdev.project.ProjectCommandBuilder
@@ -53,7 +52,7 @@ class Issue155ProjectEditorTest {
         repository.upsert(other, makeActive = false)
     }
 
-    private fun viewModel() = PocketDevViewModel(application, SavedStateHandle())
+    private fun viewModel() = PocketDevViewModel(application, openedTabs(application))
 
     @Test fun oneSaveUpdatesSameProjectDismissesAndSurvivesReopeningAndColdPreferences() {
         val vm = viewModel()
@@ -191,7 +190,7 @@ class Issue155ProjectEditorTest {
             assertEquals(listOf(apk), vm.state.value.pendingApkChoices)
             assertTrue(vm.state.value.artifact.error.orEmpty().contains("try again", ignoreCase = true))
 
-            vm.deleteCurrentProject()
+            vm.deleteEditedProject()
             assertEquals(projects, vm.state.value.projects)
             assertEquals(project.id, vm.state.value.project?.id)
             assertTrue(vm.state.value.projectEditor.error.orEmpty().contains("try again", ignoreCase = true))
@@ -201,7 +200,7 @@ class Issue155ProjectEditorTest {
             vm.setCommandFavorite(project.id, "./gradlew lint", saved = true)
             assertNull(vm.state.value.command.favoriteError)
             assertTrue("./gradlew lint" in repository.load().projects.single { it.id == project.id }.commandFavorites)
-            vm.deleteCurrentProject()
+            vm.deleteEditedProject()
             assertEquals(listOf(other.id), repository.load().projects.map { it.id })
             repository.upsert(project)
         }
@@ -210,7 +209,7 @@ class Issue155ProjectEditorTest {
     @Test fun aRejectedWriteNeverLeaksIntoTheNextSuccessfulOne() {
         val vm = viewModel()
         application.saveFailure = Issue155Application.SaveFailure.REJECT
-        vm.deleteCurrentProject()
+        vm.deleteEditedProject()
         assertEquals(listOf(project, other), repository.load().projects)
         application.saveFailure = Issue155Application.SaveFailure.NONE
         vm.setCommandFavorite(other.id, "./gradlew lint", saved = true)

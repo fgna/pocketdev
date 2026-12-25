@@ -1,6 +1,6 @@
 # Project action profiles
 
-Open **Projects → Edit** or create a new project. Enter an absolute remote project
+Open **Settings → Projects → Edit** or create a new project. Enter an absolute remote project
 directory and optionally a GitHub `owner/name`. A GitHub repository is not required
 for an existing directory.
 

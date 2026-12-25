@@ -7,7 +7,6 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
-import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ActivityScenario
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -20,6 +19,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import de.fgna.pocketdev.ui.SuggestedKey
 import de.fgna.pocketdev.project.GitProvider
 import de.fgna.pocketdev.ssh.SshFailureKind
 import de.fgna.pocketdev.ssh.SshProfile
@@ -116,7 +116,7 @@ class WorkspaceFlowTest {
             }
         }
         // The wizard is offered once, not on every start.
-        assertFalse(PocketDevViewModel(app, SavedStateHandle()).state.value.setupOpen)
+        assertFalse(PocketDevViewModel(app, openedTabs(app)).state.value.setupOpen)
     }
 
     @Test fun projectCommandsUpdateDirectoryBranchAndStatus() = LocalSshd().use { sshd ->
@@ -124,7 +124,7 @@ class WorkspaceFlowTest {
         check(ProcessBuilder("git", "init", "-q", "-b", "main", project.path).start().waitFor() == 0)
         SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
         ProjectConfigRepository(app).upsert(ProjectConfig("app", project.path, "", ""))
-        val vm = PocketDevViewModel(app, SavedStateHandle())
+        val vm = PocketDevViewModel(app, openedTabs(app))
         await { vm.state.value.sshStatus.state == CheckState.OK }
         vm.setCommand("mkdir -p sub; cd sub; echo done")
         vm.runCommand()
@@ -153,7 +153,7 @@ class WorkspaceFlowTest {
         git(origin, "commit", "-q", "-m", "second")
         SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
         ProjectConfigRepository(app).upsert(ProjectConfig("app", project.path, "", ""))
-        val vm = PocketDevViewModel(app, SavedStateHandle())
+        val vm = PocketDevViewModel(app, openedTabs(app))
         await { vm.state.value.sshStatus.state == CheckState.OK }
         vm.setCommand("cd .git")
         vm.runCommand()
@@ -191,15 +191,21 @@ class WorkspaceFlowTest {
         SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
         ProjectConfigRepository(app).upsert(ProjectConfig("app", File(sshd.home, "app").path, "", "", actionProfileId = "docker-compose"))
         ActivityScenario.launch(InteractiveMainActivity::class.java).use {
+            // The app starts with all projects and without open tabs.
+            waitFor("Sort: Date of main ↓")
+            compose.openProject("app")
             waitFor("1 new commit on main")
             waitFor("Sync · 1 commit of origin/main missing")
             waitFor("Checked just now")
             val pull = hasText("Pull main") and hasClickAction() and isEnabled()
             compose.waitUntilAtLeastOneExists(pull, 15_000)
+            fun pullStandsOut(expected: Boolean) = compose.waitUntilAtLeastOneExists(hasText("Pull main") and SemanticsMatcher.expectValue(SuggestedKey, expected), 15_000)
+            pullStandsOut(true)
             compose.onNode(pull).performScrollTo().performClick()
             waitFor("No new commits on main")
             // Without anything to do, one sentence is enough.
             compose.onNodeWithText("Sync ·", substring = true).assertDoesNotExist()
+            pullStandsOut(false)
             // Changes made elsewhere are found with Refresh.
             shell("cd other; echo three > source; git commit -q -am three; echo four > source; git commit -q -am four; git push -q")
             compose.onNode(hasText("Refresh") and hasClickAction()).performScrollTo().performClick()
@@ -212,6 +218,8 @@ class WorkspaceFlowTest {
         SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
         ProjectConfigRepository(app).upsert(ProjectConfig("tool", project.path, "(cd android && ./gradlew test)", "(cd android && ./gradlew assembleDebug)"))
         ActivityScenario.launch(InteractiveMainActivity::class.java).use {
+            waitFor("Sort: Date of main ↓")
+            compose.openProject("tool")
             val test = hasText("Test") and hasClickAction()
             // The check at the start finds no app, so the button disappears by itself and stays in the menu.
             compose.waitUntilDoesNotExist(hasText("Get APK"), 15_000)
@@ -253,6 +261,14 @@ class WorkspaceFlowTest {
         }
         fun gone(text: String) = compose.waitUntilDoesNotExist(hasText(text), 15_000)
         ActivityScenario.launch(InteractiveMainActivity::class.java).use {
+            waitFor("Sort: Date of main ↓")
+            click("Workspace")
+            waitFor("No project is open. Choose one in the overview.")
+            click("Open a project")
+            compose.openProject("other")
+            waitFor(sshd.home.path)
+            click("Overview")
+            compose.openProject("app")
             waitFor("Pull main")
             compose.onNode(hasText("Project home")).assertDoesNotExist()
             fun bounds(text: String) = compose.onNode(hasText(text) and hasClickAction()).getUnclippedBoundsInRoot()
@@ -317,41 +333,82 @@ class WorkspaceFlowTest {
             press("Output")
             waitFor("gradle test")
 
+            // Something that ends in another tab is marked until it is looked at.
+            press("Clear")
+            compose.onNode(hasSetTextAction()).performScrollTo().performTextReplacement("sleep 3; exit 4")
+            press("Run")
+            waitFor("● app")
+            press("other")
+            compose.waitUntilAtLeastOneExists(hasText("! app") and hasStateDescription("New result"), 15_000)
+            press("! app")
+            waitFor("Failed · exit 4")
+            press("other")
+            waitFor(sshd.home.path)
+            compose.onNode(hasText("! app") and !hasStateDescription("New result")).performClick()
+            waitFor("Failed · exit 4")
             press("+ Tab")
             waitFor("app 2")
             menu("Tab options", "Close tab")
             gone("app 2")
             press("Projects")
             waitFor("✓ app")
-            click("Close")
+            // Back leads to where the page was opened.
+            fun back() = it.onActivity { activity -> activity.onBackPressedDispatcher.onBackPressed() }
+            back()
             press("other")
             waitFor(sshd.home.path)
             compose.onNode(hasText("Pull main")).assertExists()
 
-            menu("Open navigation menu", "Files")
+            click("Files")
             waitFor("Project-independent transfer")
-            menu("Open navigation menu", "Projects")
+            click("Settings")
+            waitFor("2 projects")
+            waitFor("2 servers")
+            click("Projects")
             waitFor("✓ other")
-            compose.onNode(hasText("app · 127.0.0.1") and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
+            compose.onNode(hasText("app · 127.0.0.1") and hasClickAction()).performClick()
             waitFor(project.path)
-            menu("Open navigation menu", "Overview")
+            waitFor("Pull main")
+            click("Overview")
             waitFor("Checked just now")
             waitFor("Sort: Date of main ↓")
             compose.waitUntilDoesNotExist(hasText("Not checked yet"), 15_000)
-            compose.onNode(hasText("other") and hasClickAction()).performClick()
+            compose.openProject("other")
             waitFor(sshd.home.path)
-            it.onActivity { activity -> activity.onBackPressedDispatcher.onBackPressed() }
+            back()
             waitFor("Sort: Date of main ↓")
-            compose.onNode(hasText("app") and hasClickAction()).performClick()
+            compose.openProject("app")
             waitFor(project.path)
-            menu("Open navigation menu", "Servers")
+            click("Settings")
+            click("Servers")
             waitFor("2 projects")
             waitFor("backup · Not checked yet")
-            click("Close")
-            menu("Open navigation menu", "Interactive SSH terminal")
+            compose.onAllNodes(hasText("Edit") and hasClickAction()).onLast().performScrollTo().performClick()
+            waitFor("Edit server")
+            compose.onNode(hasText("backup") and hasSetTextAction()).performTextReplacement("spare")
+            // Without the main pages, a stray tap cannot discard the input.
+            compose.onNode(hasText("Overview")).assertDoesNotExist()
+            click("Save")
+            waitFor("spare · ")
+            compose.onNodeWithContentDescription("Back").performClick()
+            click("Git hosting")
+            waitFor("Forgejo server")
+            click("Cancel")
+            click("SSH tunnel")
+            waitFor("Start tunnel")
+            back()
+            waitFor("Setup wizard")
+            back()
+            press("Projects")
+            compose.onAllNodes(hasText("Edit") and hasClickAction()).onLast().performScrollTo().performClick()
+            waitFor("Edit project")
+            click("Cancel")
+            waitFor("✓ app")
+            click("Workspace")
+            click("Terminal")
             waitFor("Select text")
             waitFor("Terminal · 127.0.0.1")
-            menu("Open navigation menu", "Workspace")
+            click("Close")
             waitFor("End terminal session?")
             click("End session")
             waitFor("Pull main")
@@ -360,7 +417,7 @@ class WorkspaceFlowTest {
     }
 
     @Test fun serverEntriesAreValidatedBeforeSaving() {
-        val vm = PocketDevViewModel(app, SavedStateHandle())
+        val vm = PocketDevViewModel(app, openedTabs(app))
         vm.openSetup()
         fun problem(change: (ProfileEditorState) -> ProfileEditorState): String {
             vm.updateEditor(change)
@@ -443,7 +500,7 @@ class WorkspaceFlowTest {
     @Test fun storedPasswordIsNotSentToAnotherServer() {
         fun edit(mode: AuthMode, change: (ProfileEditorState) -> ProfileEditorState): Pair<Boolean, String?> {
             SshProfileRepository(app).save(SshProfile("127.0.0.1", 1, "me", "SHA256:x", mode), "stored")
-            val vm = PocketDevViewModel(app, SavedStateHandle())
+            val vm = PocketDevViewModel(app, openedTabs(app))
             vm.openSetup()
             vm.updateEditor(change)
             return vm.saveEditor() to vm.state.value.editor.error
@@ -458,13 +515,13 @@ class WorkspaceFlowTest {
     }
 
     @Test fun forgejoTokenStaysWithItsInstance() {
-        val vm = PocketDevViewModel(app, SavedStateHandle())
+        val vm = PocketDevViewModel(app, openedTabs(app))
         val first = RepositorySettings(ForgejoConfig("http://127.0.0.1:1", allowHttp = true))
         vm.saveRepositories(first, "token-1")
         assertTrue(vm.state.value.hasForgejoToken)
         assertFalse(app.getSharedPreferences("pocketdev-secrets", Context.MODE_PRIVATE).all.toString().contains("token-1"))
         await { vm.state.value.forgejoStatus.state == CheckState.FAILED }
-        assertTrue(PocketDevViewModel(app, SavedStateHandle()).state.value.hasForgejoToken)
+        assertTrue(PocketDevViewModel(app, openedTabs(app)).state.value.hasForgejoToken)
         vm.saveRepositories(RepositorySettings(ForgejoConfig("http://127.0.0.1:2", allowHttp = true)))
         assertFalse(vm.state.value.hasForgejoToken)
         vm.saveRepositories(first)

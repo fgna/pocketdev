@@ -10,13 +10,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -25,8 +25,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.Alignment
 import de.fgna.pocketdev.ServerPicker
-import de.fgna.pocketdev.ui.PocketDevNavigationMenu
+import de.fgna.pocketdev.ui.HEADER_HEIGHT
+import de.fgna.pocketdev.ui.PocketDevTabs
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -43,7 +45,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 @Composable
 fun FileTransferScreen(
     onNavigate: (String) -> Unit,
-    terminalEnabled: Boolean = true,
     vm: FileTransferViewModel = viewModel(),
 ) {
     val state by vm.state.collectAsState()
@@ -115,7 +116,8 @@ fun FileTransferScreen(
             Surface(modifier = Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surface) {
                 Column(modifier = Modifier.statusBarsPadding()) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = HEADER_HEIGHT).padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -129,9 +131,8 @@ fun FileTransferScreen(
                             },
                             enabled = !state.busy,
                         ) { Text("Refresh") }
-                        PocketDevNavigationMenu(onNavigate = onNavigate, terminalEnabled = terminalEnabled)
                     }
-                    HorizontalDivider()
+                    PocketDevTabs("Workspace", onNavigate)
                 }
             }
         },

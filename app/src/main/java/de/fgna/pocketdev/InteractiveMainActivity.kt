@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -127,32 +126,25 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel, overview: OverviewVi
     val anyArtifactDownloading = state.sessions.values.any { it.artifact.downloading }
     var showFiles by remember { mutableStateOf(false) }
     var showTerminal by rememberSaveable { mutableStateOf(false) }
-    var navigationRequest by remember { mutableStateOf<String?>(null) }
+    var settingsPage by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
+    // Back leads to where the page was opened.
+    var settingsFromWorkspace by rememberSaveable { mutableStateOf(false) }
 
-    var showOverview by rememberSaveable { mutableStateOf(false) }
-    var openedFromOverview by rememberSaveable { mutableStateOf(false) }
+    // The app starts with all projects. Opening one there adds its tab to the workspace.
+    var showOverview by rememberSaveable { mutableStateOf(state.projects.isNotEmpty() && state.activeTabId == null && !state.setupOpen) }
     var checksProjectId by rememberSaveable { mutableStateOf<String?>(null) }
     var acceptanceProjectId by rememberSaveable { mutableStateOf<String?>(null) }
     var checksFromOverview by rememberSaveable { mutableStateOf(false) }
 
     fun navigate(destination: String) {
         showOverview = destination == "Overview"
-        openedFromOverview = false
         checksProjectId = null
         acceptanceProjectId = null
-        when (destination) {
-            "Workspace", "Overview" -> { showFiles = false; showTerminal = false }
-            "Servers", "Projects", "Settings" -> {
-                showFiles = false
-                showTerminal = false
-                navigationRequest = destination
-            }
-            "Files" -> { showTerminal = false; showFiles = true }
-            "Interactive SSH terminal" -> if (state.terminalAvailable) {
-                showFiles = false
-                showTerminal = true
-            }
-        }
+        val page = SettingsPage.entries.firstOrNull { it.title == destination }
+        settingsFromWorkspace = page != null && settingsPage == null
+        settingsPage = page
+        showFiles = destination == "Files"
+        showTerminal = destination == "Terminal" && state.terminalAvailable
     }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -175,15 +167,27 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel, overview: OverviewVi
     }
 
     // A finished command, download or Get APK may have changed the status of its project.
-    val busyProjects = state.tabSelection.tabs.filter { tab ->
+    val busyTabs = state.tabSelection.tabs.filter { tab ->
         state.sessions[tab.id]?.let { session ->
             session.command.running || session.artifact.downloading || session.workflow?.stages.orEmpty().any { it.status == StageStatus.RUNNING }
         } == true
-    }.map { it.projectId }.toSet()
+    }
+    val busyProjects = busyTabs.map { it.projectId }.toSet()
     var knownBusy by remember { mutableStateOf(emptySet<String>()) }
     LaunchedEffect(busyProjects) {
         (knownBusy - busyProjects).forEach(overview::refresh)
         knownBusy = busyProjects
+    }
+    // What finished in a tab that is not on screen stays marked until the tab is opened.
+    var news by rememberSaveable { mutableStateOf(listOf<String>()) }
+    var knownBusyTabs by remember { mutableStateOf(emptySet<String>()) }
+    val busyTabIds = busyTabs.map { it.id }.toSet()
+    val tabOnScreen = state.activeTabId.takeUnless {
+        showOverview || showFiles || showTerminal || settingsPage != null || checksProjectId != null || acceptanceProjectId != null
+    }
+    LaunchedEffect(busyTabIds, tabOnScreen) {
+        news = (news + (knownBusyTabs - busyTabIds)).distinct() - setOfNotNull(tabOnScreen)
+        knownBusyTabs = busyTabIds
     }
     // Changing the project also looks for new commits if the last check is some minutes old.
     LaunchedEffect(state.project?.id) { overview.refreshIfOlder() }
@@ -192,7 +196,7 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel, overview: OverviewVi
 
     suspend fun cancelActiveCommand(): Boolean = vm.stopCommand(activeTabId)
 
-    BackHandler(enabled = (showFiles || showOverview) && !showTerminal) { navigate("Workspace") }
+    BackHandler(enabled = showFiles && !showTerminal) { navigate("Workspace") }
     BackHandler(enabled = checksProjectId != null) {
         val project = checksProjectId!!
         if (checksState[project]?.details != null) checks.close(project) else navigate(if (checksFromOverview) "Overview" else "Workspace")
@@ -201,7 +205,7 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel, overview: OverviewVi
         val project = acceptanceProjectId!!
         if (acceptanceState[project]?.let { it.current != null || it.review != null } == true) acceptance.close(project) else navigate("Workspace")
     }
-    BackHandler(enabled = checksProjectId == null && acceptanceProjectId == null && openedFromOverview && !showFiles && !showOverview && !showTerminal && !state.setupOpen) { navigate("Overview") }
+    BackHandler(enabled = checksProjectId == null && acceptanceProjectId == null && state.projects.isNotEmpty() && settingsPage == null && !showFiles && !showOverview && !showTerminal && !state.setupOpen) { navigate("Overview") }
 
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).imePadding()) {
         if (showTerminal && state.terminalAvailable) {
@@ -220,7 +224,7 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel, overview: OverviewVi
                 project = state.projects.firstOrNull { it.id == projectId }?.name.orEmpty(),
                 state = checksState[projectId] ?: ProjectChecks(),
                 onNavigate = ::navigate,
-                terminalEnabled = state.terminalAvailable,
+                selectedPage = if (checksFromOverview) "Overview" else "Workspace",
                 onRefresh = { checks.refresh(projectId) },
                 onOpen = { checks.open(projectId, it) },
                 onClose = { checks.close(projectId) },
@@ -240,7 +244,6 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel, overview: OverviewVi
                 project = state.projects.firstOrNull { it.id == projectId }?.name.orEmpty(),
                 state = acceptanceState[projectId] ?: ProjectAcceptance(),
                 onNavigate = ::navigate,
-                terminalEnabled = state.terminalAvailable,
                 onRefresh = { acceptance.refresh(projectId) },
                 onOpen = { acceptance.open(projectId, it) },
                 onNote = { acceptance.setNote(projectId, it) },
@@ -266,17 +269,14 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel, overview: OverviewVi
         } else if (showFiles) {
             FileTransferScreen(
                 onNavigate = ::navigate,
-                terminalEnabled = state.terminalAvailable,
             )
         } else if (showOverview) {
             fun leaveFor(open: () -> Unit) {
                 open()
                 showOverview = false
-                openedFromOverview = true
             }
             OverviewScreen(
                 onNavigate = ::navigate,
-                terminalEnabled = state.terminalAvailable,
                 onOpen = { id -> leaveFor { vm.selectProject(id) } },
                 onGetApk = { id -> leaveFor { vm.getApkFor(id) } },
                 onChecks = { id -> checksFromOverview = true; checksProjectId = id },
@@ -290,18 +290,17 @@ private fun PocketDevInteractiveApp(vm: PocketDevViewModel, overview: OverviewVi
             }
             PocketDevApp(
                 overview = checked.projects,
+                tabsWithNews = news,
                 onRefreshStatus = overview::refresh,
                 vm = vm,
-                onFiles = { navigate("Files") },
-                onTerminal = { navigate("Interactive SSH terminal") },
-                onOverview = { navigate("Overview") },
+                onNavigate = ::navigate,
+                settingsPage = settingsPage,
+                onSettingsBack = { navigate(if (settingsFromWorkspace) "Workspace" else "Settings") },
                 onChecks = { id -> checksFromOverview = false; checksProjectId = id },
                 onAcceptance = { id -> acceptanceProjectId = id },
-                navigationRequest = navigationRequest,
-                onNavigationHandled = { navigationRequest = null },
             )
 
-            if (command.running && !state.setupOpen) {
+            if (command.running && !state.setupOpen && settingsPage == null && !state.editorOpen && !state.projectEditorOpen) {
                 Button(
                     modifier = Modifier.align(Alignment.BottomEnd)
                         .navigationBarsPadding().padding(end = 16.dp, bottom = 104.dp),

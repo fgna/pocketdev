@@ -58,7 +58,7 @@ internal fun StageLine(label: String, status: StageStatus, statusText: String, n
             if (hasOutput) Text(
                 if (open) "Hide" else "Output",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary,
+                color = if (status == StageStatus.FAILED) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         if (note.isNotBlank() && note != statusText) Text(
@@ -83,7 +83,7 @@ private const val OUTPUT_TAIL = 4_000
 @Composable
 internal fun StageSymbol(status: StageStatus) = when (status) {
     StageStatus.RUNNING -> CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-    StageStatus.PASSED, StageStatus.REUSED -> Text("✓", color = MaterialTheme.colorScheme.primary)
+    StageStatus.PASSED, StageStatus.REUSED -> Text("✓", color = MaterialTheme.colorScheme.onSurfaceVariant)
     StageStatus.FAILED -> Text("✕", color = MaterialTheme.colorScheme.error)
     StageStatus.CANCELLED -> Text("■", color = MaterialTheme.colorScheme.onSurfaceVariant)
     StageStatus.PENDING, StageStatus.SKIPPED -> Text("○", color = MaterialTheme.colorScheme.onSurfaceVariant)

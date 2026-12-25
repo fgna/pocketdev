@@ -1,8 +1,8 @@
 package de.fgna.pocketdev
 
+import androidx.lifecycle.SavedStateHandle
 import android.Manifest
 import android.os.Looper
-import androidx.lifecycle.SavedStateHandle
 import de.fgna.pocketdev.artifact.SshArtifactRetriever
 import de.fgna.pocketdev.data.ProjectConfigRepository
 import de.fgna.pocketdev.data.SshProfileRepository
@@ -78,7 +78,7 @@ class WorkspaceFunctionsTest {
     private fun connect(sshd: LocalSshd, vararg projects: ProjectConfig): PocketDevViewModel {
         SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
         projects.forEach { ProjectConfigRepository(app).upsert(it, makeActive = false) }
-        val vm = PocketDevViewModel(app, SavedStateHandle())
+        val vm = PocketDevViewModel(app, openedTabs(app))
         vm.await("connection") { it.sshStatus.state == CheckState.OK && it.sessions[SERVER_SESSION_ID]?.workingDirectory != null }
         return vm
     }
@@ -260,7 +260,7 @@ class WorkspaceFunctionsTest {
         assertEquals("./gradlew assembleDebug", vm.state.value.command.executedCommand)
 
         // A new process knows only what is stored.
-        val restarted = PocketDevViewModel(app, SavedStateHandle())
+        val restarted = PocketDevViewModel(app, openedTabs(app))
         restarted.await("connection") { it.sshStatus.state == CheckState.OK }
         assertEquals(restarted.state.value.workflow.toString(), listOf(passed, reused, reused, passed), restarted.fetch())
         assertEquals("one", File(restarted.state.value.artifact.localPath!!).readText())
@@ -289,6 +289,31 @@ class WorkspaceFunctionsTest {
         assertEquals(9, restarted.state.value.command.exitCode)
         assertEquals("./gradlew test", restarted.state.value.command.executedCommand)
         assertNull(restarted.state.value.artifact.localPath)
+    }
+
+    @Test fun tabsStayUntilTheAppIsRestartedAndEditingOpensNone() {
+        val projects = ProjectConfigRepository(app)
+        for (name in listOf("one", "two")) projects.upsert(ProjectConfig(name, "/srv/$name", "", "", id = name))
+        val saved = SavedStateHandle()
+        val vm = PocketDevViewModel(app, saved)
+        fun PocketDevViewModel.open() = state.value.tabSelection.tabs.map { it.projectId }
+        assertEquals(emptyList<String>(), vm.open())
+        vm.openProjectEditor("two")
+        vm.updateProjectEditor { it.copy(name = "second") }
+        vm.saveProjectEditor()
+        assertEquals(listOf("one", "second"), vm.state.value.projects.map { it.name })
+        assertEquals(emptyList<String>(), vm.open())
+        assertNull(vm.state.value.project)
+        vm.selectProject("two"); vm.selectProject("one"); vm.selectProject("two")
+        assertEquals(listOf("two", "one"), vm.open())
+        // Android ended the app in the background.
+        val restored = PocketDevViewModel(app, saved)
+        assertEquals(listOf("two", "one") to "two", restored.open() to restored.state.value.project?.id)
+        assertEquals(emptyList<String>(), PocketDevViewModel(app, SavedStateHandle()).open())
+        // The editor decides what is deleted, not the open tab.
+        vm.openProjectEditor("one")
+        vm.deleteEditedProject()
+        assertEquals(listOf("two") to listOf("two"), vm.state.value.projects.map { it.id } to vm.open())
     }
 
     @Test fun severalApksAreOfferedAndTheWorkflowGoesOn() = LocalSshd().use { sshd ->
@@ -461,7 +486,7 @@ class WorkspaceFunctionsTest {
         vm.run("pwd")
         assertEquals(moved, vm.state.value.command.stdout.trim())
         vm.openProjectEditor()
-        vm.deleteCurrentProject()
+        vm.deleteEditedProject()
         assertNull(vm.state.value.project)
         assertTrue(ProjectConfigRepository(app).load().projects.isEmpty())
         assertTrue(File(moved).isDirectory)
@@ -578,7 +603,7 @@ class WorkspaceFunctionsTest {
     @Test fun hostKeyMustBeConfirmedBeforeAProjectCommand() = LocalSshd().use { sshd ->
         SshProfileRepository(app).save(sshd.profile.copy(hostKeySha256 = ""), sshd.clientKey)
         ProjectConfigRepository(app).upsert(ProjectConfig("app", folder(sshd, "app").path, "", ""))
-        val vm = PocketDevViewModel(app, SavedStateHandle())
+        val vm = PocketDevViewModel(app, openedTabs(app))
         vm.setCommand("echo hi")
         vm.runCommand()
         vm.await("question") { it.pendingHostKeyFingerprint != null && !it.command.running }

@@ -54,7 +54,6 @@ import de.fgna.pocketdev.ssh.CommandUiState
 import de.fgna.pocketdev.ssh.CodexProgress
 import de.fgna.pocketdev.ssh.GitSshAgent
 import de.fgna.pocketdev.ssh.OutputStreamKind
-import de.fgna.pocketdev.ssh.PtyTerminalSession
 import de.fgna.pocketdev.ssh.SshProfile
 import de.fgna.pocketdev.ssh.SshjCommandExecutor
 import kotlinx.coroutines.Dispatchers
@@ -133,7 +132,6 @@ data class PocketDevState(
     val connections: Map<String, ServerConnection> = emptyMap(),
     /** The server for new projects and while no project is open. */
     val selectedServerId: String? = null,
-    val serversOpen: Boolean = false,
     val editorOpen: Boolean = false,
     /** Null while a new server is entered. */
     val editorServerId: String? = null,
@@ -370,13 +368,6 @@ class PocketDevViewModel(
         updateState { it.copy(setupOpen = false, editor = ProfileEditorState()) }
     }
 
-    /** With nothing to choose from, the first server is entered right away. */
-    fun openServers() {
-        if (_state.value.servers.isEmpty()) openEditor(null) else updateState { it.copy(serversOpen = true) }
-    }
-
-    fun closeServers() = updateState { it.copy(serversOpen = false) }
-
     fun selectServer(serverId: String) {
         if (_state.value.server(serverId) == null) return
         repository.select(serverId)
@@ -499,8 +490,8 @@ class PocketDevViewModel(
         return true
     }
 
-    fun openProjectEditor() {
-        val activeId = _state.value.project?.id
+    fun openProjectEditor(projectId: String? = _state.value.project?.id) {
+        val activeId = projectId
         val current = _state.value.projects.firstOrNull { it.id == activeId } ?: _state.value.project
         if (current == null) {
             openNewProjectEditor()
@@ -693,6 +684,8 @@ class PocketDevViewModel(
         }
         val existingTab = _state.value.tabSelection.tabFor(collection.activeProject!!.id)
         val tabs = if (existingTab != null) _state.value.tabSelection.select(existingTab.id)
+            // Editing does not open a project.
+            else if (previous != null) _state.value.tabSelection
             else _state.value.tabSelection.add(collection.activeProject!!.id, "tab-${UUID.randomUUID()}")
         updateState {
             var sessions = ensureSessions(collection.projects, it.sessions, tabs)
@@ -715,7 +708,7 @@ class PocketDevViewModel(
             }
             it.copy(
                 projects = collection.projects, tabSelection = tabs,
-                project = displayProject(collection.activeProject, sessions, tabs.activeTabId),
+                project = displayProject(collection.projects.firstOrNull { saved -> saved.id == tabs.activeTab?.projectId }, sessions, tabs.activeTabId),
                 sessions = sessions,
                 projectEditorOpen = false,
                 projectEditorId = null,
@@ -792,8 +785,8 @@ class PocketDevViewModel(
         checkCurrentServer()
     }
 
-    fun deleteCurrentProject() {
-        val projectId = _state.value.project?.id ?: return
+    fun deleteEditedProject() {
+        val projectId = _state.value.run { projectEditorId.takeIf { projectEditorOpen } } ?: _state.value.project?.id ?: return
         val projectTabs = _state.value.tabSelection.tabs.filter { it.projectId == projectId }
         if (projectTabs.any { tab ->
             _state.value.sessions[tab.id]?.let { it.command.running || it.artifact.downloading } == true
@@ -1631,7 +1624,8 @@ class PocketDevViewModel(
         ).forEach { key -> savedStateHandle.remove<Any>(prefix + key) }
     }
 
-    private fun restoreTabs(projects: List<ProjectConfig>, activeProjectId: String?): WorkspaceTabSelection {
+    /** Android keeps the tabs while the app is in the background. After a restart, none is open. */
+    private fun restoreTabs(projects: List<ProjectConfig>): WorkspaceTabSelection {
         val ids = savedStateHandle.get<ArrayList<String>>("tabs.ids")
         val projectIds = savedStateHandle.get<ArrayList<String>>("tabs.projects")
         val validIds = projects.map { it.id }.toSet()
@@ -1646,7 +1640,7 @@ class PocketDevViewModel(
                 ?.takeIf { id -> tabs.any { it.id == id } } ?: tabs.firstOrNull()?.id
             return WorkspaceTabSelection(tabs, activeId)
         }
-        return WorkspaceTabSelection.fromProjects(projects, activeProjectId)
+        return WorkspaceTabSelection(emptyList(), null)
     }
 
     private fun persistTabs(tabs: WorkspaceTabSelection) {
@@ -1659,7 +1653,7 @@ class PocketDevViewModel(
     private fun loadInitialState(): PocketDevState {
         val stored = repository.load()
         val projectCollection = projectRepository.load()
-        val tabs = restoreTabs(projectCollection.projects, projectCollection.activeProjectId)
+        val tabs = restoreTabs(projectCollection.projects)
         val sessions = tabs.tabs.associate { tab ->
             val project = projectCollection.projects.first { it.id == tab.projectId }
             tab.id to restoreSession(tab.id, project.remotePath)

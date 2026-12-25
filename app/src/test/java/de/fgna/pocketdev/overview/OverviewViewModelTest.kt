@@ -1,10 +1,10 @@
 package de.fgna.pocketdev.overview
 
+import de.fgna.pocketdev.openedTabs
 import android.Manifest
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.os.Looper
-import androidx.lifecycle.SavedStateHandle
 import de.fgna.pocketdev.FakeAndroidKeyStore
 import de.fgna.pocketdev.PocketDevViewModel
 import de.fgna.pocketdev.data.ApkEvidenceStore
@@ -93,7 +93,7 @@ class OverviewViewModelTest {
             assertNull("no provider access means unknown", rows.getValue("service").issues)
             assertEquals(rows.toString(), OverviewStatus.BUILD, rows.getValue("phone").status)
 
-            val vm = PocketDevViewModel(app, SavedStateHandle())
+            val vm = PocketDevViewModel(app, openedTabs(app))
             fun getApk() {
                 vm.getApkFor("phone")
                 val tab = vm.state.value.tabSelection.activeTab!!

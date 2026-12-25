@@ -3,10 +3,12 @@ package de.fgna.pocketdev
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -30,10 +32,11 @@ import de.fgna.pocketdev.project.ActionProfileResolver
 import de.fgna.pocketdev.project.ApkArtifactPath
 import de.fgna.pocketdev.project.ProjectWebPage
 import de.fgna.pocketdev.project.ActionProfileTemplates
+import de.fgna.pocketdev.ui.PocketDevPage
 import java.util.UUID
 
 @Composable
-internal fun ProjectDialog(
+internal fun ProjectEditorPage(
     state: ProjectEditorState,
     servers: List<SshProfile>,
     repositories: RepositorySettings,
@@ -63,102 +66,97 @@ internal fun ProjectDialog(
     val validationError = state.validationError(profiles)
     val repositoryValid = state.githubRepository.isBlank() || RepositoryEndpoint.validName(state.githubRepository.trim())
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (editingExisting) "Edit project" else "New project") },
-        text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = state.name, onValueChange = { value -> onChange { it.copy(name = value) } }, label = { Text("Name") }, singleLine = true)
-                if (servers.size > 1) Text("Server", style = MaterialTheme.typography.titleSmall)
-                ServerPicker(servers, state.serverId) { id -> onChange { it.copy(serverId = id) } }
-                OutlinedTextField(
-                    value = state.remotePath,
-                    onValueChange = { value -> onChange { it.copy(remotePath = value) } },
-                    label = { Text("Remote path") },
-                    supportingText = { Text("Absolute project directory on the SSH server, e.g. /srv/service") },
-                    isError = state.remotePath.isNotBlank() && !remotePathValid,
-                )
-                ProviderPicker(repositories, state.provider) { provider -> onChange { it.copy(provider = provider) } }
-                OutlinedTextField(
-                    value = state.githubRepository,
-                    onValueChange = { value -> onChange { it.copy(githubRepository = value) } },
-                    label = { Text("${state.provider} repository (optional)") },
-                    supportingText = { Text("owner/name; leave empty for an existing directory") },
-                    isError = !repositoryValid, singleLine = true,
-                )
-                OutlinedTextField(
-                    value = state.webPage,
-                    onValueChange = { value -> onChange { it.copy(webPage = value) } },
-                    label = { Text("Web page (optional)") },
-                    supportingText = { Text("A port on this server, e.g. 8790, or a full address. Adds an Open web page button.") },
-                    isError = !webPageValid, singleLine = true,
-                )
-                if (selectedProfile?.supportsApk == true) {
-                    OutlinedTextField(
-                        value = state.apkPath,
-                        onValueChange = { value -> onChange { it.copy(apkPath = value) } },
-                        label = { Text("APK path relative to project (optional)") },
-                        supportingText = { Text("Example: android/app/build/outputs/apk/debug/app-debug.apk. Leave blank only when the project produces one APK.") },
-                        isError = !apkPathValid,
-                    )
+    PocketDevPage(
+        if (editingExisting) "Edit project" else "New project", onBack = onDismiss,
+        problem = state.error ?: validationError,
+        buttons = {
+            if (editingExisting) TextButton(onClick = { confirmDelete = true }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            Spacer(modifier = Modifier.weight(1f))
+            OutlinedButton(onClick = onDismiss) { Text("Cancel") }
+            Button(onClick = onSave, enabled = validationError == null) { Text("Save project") }
+        },
+    ) {
+        OutlinedTextField(modifier = Modifier.fillMaxWidth(), value = state.name, onValueChange = { value -> onChange { it.copy(name = value) } }, label = { Text("Name") }, singleLine = true)
+        if (servers.size > 1) Text("Server", style = MaterialTheme.typography.titleSmall)
+        ServerPicker(servers, state.serverId) { id -> onChange { it.copy(serverId = id) } }
+        OutlinedTextField(
+            modifier = Modifier.fillMaxWidth(),
+            value = state.remotePath,
+            onValueChange = { value -> onChange { it.copy(remotePath = value) } },
+            label = { Text("Remote path") },
+            supportingText = { Text("Absolute project directory on the SSH server, e.g. /srv/service") },
+            isError = state.remotePath.isNotBlank() && !remotePathValid,
+        )
+        ProviderPicker(repositories, state.provider) { provider -> onChange { it.copy(provider = provider) } }
+        OutlinedTextField(
+            modifier = Modifier.fillMaxWidth(),
+            value = state.githubRepository,
+            onValueChange = { value -> onChange { it.copy(githubRepository = value) } },
+            label = { Text("${state.provider} repository (optional)") },
+            supportingText = { Text("owner/name; leave empty for an existing directory") },
+            isError = !repositoryValid, singleLine = true,
+        )
+        OutlinedTextField(
+            modifier = Modifier.fillMaxWidth(),
+            value = state.webPage,
+            onValueChange = { value -> onChange { it.copy(webPage = value) } },
+            label = { Text("Web page (optional)") },
+            supportingText = { Text("A port on this server, e.g. 8790, or a full address. Adds an Open web page button.") },
+            isError = !webPageValid, singleLine = true,
+        )
+        if (selectedProfile?.supportsApk == true) {
+            OutlinedTextField(
+                modifier = Modifier.fillMaxWidth(),
+                value = state.apkPath,
+                onValueChange = { value -> onChange { it.copy(apkPath = value) } },
+                label = { Text("APK path relative to project (optional)") },
+                supportingText = { Text("Example: android/app/build/outputs/apk/debug/app-debug.apk. Leave blank only when the project produces one APK.") },
+                isError = !apkPathValid,
+            )
+        }
+        HorizontalDivider()
+        Text("Action profile", style = MaterialTheme.typography.titleSmall)
+        profiles.forEach { profile ->
+            OutlinedButton(onClick = { switchTo = profile }, enabled = profile.id != state.actionProfileId) {
+                Text(profile.name + if (profile.id == state.actionProfileId) " (selected)" else "")
+            }
+        }
+        Text("Actions for this project", style = MaterialTheme.typography.titleSmall)
+        Text("Edit commands, turn buttons off, or move them up and down.", style = MaterialTheme.typography.bodySmall)
+        state.actions.forEachIndexed { index, action ->
+            Column {
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    Checkbox(checked = action.enabled, onCheckedChange = { enabled -> onChange { editor ->
+                        editor.copy(actions = editor.actions.map { if (it.id == action.id) it.copy(enabled = enabled) else it })
+                    } })
+                    Text(action.label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                }
+                Row {
+                    TextButton(onClick = { draft = action }) { Text("Edit") }
+                    TextButton(enabled = index > 0, onClick = { onChange { editor ->
+                        editor.copy(actions = editor.actions.toMutableList().apply { add(index - 1, removeAt(index)) })
+                    } }) { Text("Up") }
+                    TextButton(enabled = index < state.actions.lastIndex, onClick = { onChange { editor ->
+                        editor.copy(actions = editor.actions.toMutableList().apply { add(index + 1, removeAt(index)) })
+                    } }) { Text("Down") }
+                }
+                if (selectedProfile?.actions?.none { it.id == action.id } == true) {
+                    TextButton(onClick = { onChange { editor -> editor.copy(actions = editor.actions.filterNot { it.id == action.id }) } }) { Text("Remove") }
                 }
                 HorizontalDivider()
-                Text("Action profile", style = MaterialTheme.typography.titleSmall)
-                profiles.forEach { profile ->
-                    OutlinedButton(onClick = { switchTo = profile }, enabled = profile.id != state.actionProfileId) {
-                        Text(profile.name + if (profile.id == state.actionProfileId) " (selected)" else "")
-                    }
-                }
-                Text("Actions for this project", style = MaterialTheme.typography.titleSmall)
-                Text("Edit commands, turn buttons off, or move them up and down.", style = MaterialTheme.typography.bodySmall)
-                state.actions.forEachIndexed { index, action ->
-                    Column {
-                        Row(modifier = Modifier.fillMaxWidth()) {
-                            Checkbox(checked = action.enabled, onCheckedChange = { enabled -> onChange { editor ->
-                                editor.copy(actions = editor.actions.map { if (it.id == action.id) it.copy(enabled = enabled) else it })
-                            } })
-                            Text(action.label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                        }
-                        Row {
-                            TextButton(onClick = { draft = action }) { Text("Edit") }
-                            TextButton(enabled = index > 0, onClick = { onChange { editor ->
-                                editor.copy(actions = editor.actions.toMutableList().apply { add(index - 1, removeAt(index)) })
-                            } }) { Text("Up") }
-                            TextButton(enabled = index < state.actions.lastIndex, onClick = { onChange { editor ->
-                                editor.copy(actions = editor.actions.toMutableList().apply { add(index + 1, removeAt(index)) })
-                            } }) { Text("Down") }
-                        }
-                        if (selectedProfile?.actions?.none { it.id == action.id } == true) {
-                            TextButton(onClick = { onChange { editor -> editor.copy(actions = editor.actions.filterNot { it.id == action.id }) } }) { Text("Remove") }
-                        }
-                        HorizontalDivider()
-                    }
-                }
-                OutlinedButton(onClick = {
-                    draft = ActionDefinition("custom-${UUID.randomUUID()}", "", "", requiresConfirmation = true)
-                }) { Text("Add action") }
-                Text("Reuse these actions", style = MaterialTheme.typography.titleSmall)
-                Text("Save a profile to make it available to other projects. Built-in profiles stay unchanged.", style = MaterialTheme.typography.bodySmall)
-                OutlinedTextField(value = profileName, onValueChange = { profileName = it }, label = { Text("Profile name") }, singleLine = true)
-                OutlinedButton(enabled = profileName.isNotBlank() && selectedProfile != null && actionsValid, onClick = { onSaveProfile(profileName, false) }) { Text("Save as new profile") }
-                if (selectedProfile != null && ActionProfileTemplates.find(selectedProfile.id) == null) {
-                    OutlinedButton(enabled = profileName.isNotBlank() && actionsValid, onClick = { confirmProfileUpdate = true }) { Text("Update shared profile") }
-                }
             }
-        },
-        confirmButton = {
-            Column {
-                (state.error ?: validationError)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                TextButton(onClick = onSave, enabled = validationError == null) { Text("Save project") }
-            }
-        },
-        dismissButton = {
-            Row {
-                if (editingExisting) TextButton(onClick = { confirmDelete = true }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
-                TextButton(onClick = onDismiss) { Text("Cancel") }
-            }
-        },
-    )
+        }
+        OutlinedButton(onClick = {
+            draft = ActionDefinition("custom-${UUID.randomUUID()}", "", "", requiresConfirmation = true)
+        }) { Text("Add action") }
+        Text("Reuse these actions", style = MaterialTheme.typography.titleSmall)
+        Text("Save a profile to make it available to other projects. Built-in profiles stay unchanged.", style = MaterialTheme.typography.bodySmall)
+        OutlinedTextField(modifier = Modifier.fillMaxWidth(), value = profileName, onValueChange = { profileName = it }, label = { Text("Profile name") }, singleLine = true)
+        OutlinedButton(enabled = profileName.isNotBlank() && selectedProfile != null && actionsValid, onClick = { onSaveProfile(profileName, false) }) { Text("Save as new profile") }
+        if (selectedProfile != null && ActionProfileTemplates.find(selectedProfile.id) == null) {
+            OutlinedButton(enabled = profileName.isNotBlank() && actionsValid, onClick = { confirmProfileUpdate = true }) { Text("Update shared profile") }
+        }
+    }
     switchTo?.let { profile ->
         AlertDialog(
             onDismissRequest = { switchTo = null }, title = { Text("Use ${profile.name}?") },

@@ -3,6 +3,8 @@ package de.fgna.pocketdev.artifact
 import java.io.File
 
 internal object ArtifactDownloadHistory {
+    const val UNCHANGED = "Verified APK bytes unchanged since previous download."
+
     const val LAST_SUCCESSFUL_SHA256_FILE = ".last-successful-apk.sha256"
     const val UNCHANGED_MARKER_SUFFIX = ".unchanged-since-last-download"
 
@@ -30,7 +32,7 @@ internal object ArtifactDownloadHistory {
     fun warningFor(localPath: String?): String? {
         if (localPath.isNullOrBlank()) return null
         val marker = File(localPath + UNCHANGED_MARKER_SUFFIX)
-        return if (marker.isFile) "Verified APK bytes unchanged since previous download." else null
+        return if (marker.isFile) UNCHANGED else null
     }
 
     fun shouldPreserveDuringCleanup(file: File): Boolean =

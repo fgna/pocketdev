@@ -3,7 +3,6 @@ package de.fgna.pocketdev
 import android.Manifest
 import android.content.Context
 import android.os.Looper
-import androidx.lifecycle.SavedStateHandle
 import de.fgna.pocketdev.data.ProjectConfigRepository
 import de.fgna.pocketdev.data.SecureSecretStore
 import de.fgna.pocketdev.data.SshProfileRepository
@@ -61,7 +60,7 @@ class ServersTest {
                     ProjectConfig("app-$id", folder.path, "", "mkdir -p build/outputs/apk; cp ~/who build/outputs/apk/app.apk", id = "p-$id", serverId = id),
                 )
             }
-            val vm = PocketDevViewModel(app, SavedStateHandle())
+            val vm = PocketDevViewModel(app, openedTabs(app))
             vm.selectTab("p-default")
             await("connection") { vm.state.value.sshStatus.state == CheckState.OK }
             block(first, second, vm)
@@ -191,7 +190,7 @@ class ServersTest {
         val model = android.net.Uri.parse("content://files/document/model.gguf")
         val folder = android.net.Uri.parse("content://files/tree/transfer")
         for (uri in listOf(model, folder)) resolver.takePersistableUriPermission(uri, read)
-        PocketDevViewModel(app, SavedStateHandle())
+        PocketDevViewModel(app, openedTabs(app))
         assertTrue(app.getSharedPreferences("pocketdev-agents", android.content.Context.MODE_PRIVATE).all.isEmpty())
         assertEquals(listOf(folder), resolver.persistedUriPermissions.map { it.uri })
     }
