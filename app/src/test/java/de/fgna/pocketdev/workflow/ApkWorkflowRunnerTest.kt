@@ -402,7 +402,17 @@ class ApkWorkflowRunnerTest {
             write("scripts/emulator-test.sh", "")
             assertEquals(listOf("project", "playwright:my web", "playwright:", "emulator"), found(listOf("make test")).options.map { it.id })
             assertEquals("cd './my web' && npx --no-install playwright test", found().options.first().command)
-            // The rules of the repository say how its browser tests are started.
+            // Only scripts that test something, started with the package manager of the lock file.
+            write("package.json", """{"scripts": {"test": "vitest"}}"""); write("package-lock.json", "{}")
+            write("my web/package.json", """{"scripts": {"test": "jest"}}"""); write("my web/pnpm-lock.yaml", "")
+            write("old/package.json", """{"scripts": {"test": "echo \"Error: no test specified\" && exit 1"}}""")
+            write("tools/package.json", """{"scripts": {"build": "x"}}"""); write("broken/package.json", "{")
+            write("node_modules/x/package.json", """{"scripts": {"test": "x"}}""")
+            val web = found(listOf("make test")).options.filter { it.id.startsWith("npm:") }
+            assertEquals(listOf("npm:my web" to "cd './my web' && pnpm test", "npm:" to "npm test"), web.map { it.id to it.command })
+            assertEquals(listOf("pnpm test (my web)", "npm test"), web.map { it.name })
+            assertEquals(listOf("npm:my web"), found(listOf("npm test")).options.map { it.id }.filter { it.startsWith("npm:") })
+            // The rules of the repository say how its web tests are started.
             rules("unit=make test", "browser=npm run browser")
             assertEquals(listOf("project", "check:browser", "emulator"), found(listOf("make test")).options.map { it.id })
             write(".pocketdev/checks.json", "{")
