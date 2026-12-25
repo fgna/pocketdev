@@ -1,7 +1,7 @@
 # SSH browser authentication tunnel
 
 PocketDev can forward one explicit phone TCP port through SSH for remote CLI
-browser authentication. Open **Settings → SSH tunnel**.
+browser authentication. Open **More → SSH tunnel**.
 The default is phone `127.0.0.1:1455` → server `127.0.0.1:1455`.
 You can change both ports and the destination host. Destination addresses are
 resolved from the SSH server's network; the local address is always IPv4 loopback.
@@ -25,7 +25,7 @@ only owns this tunnel. Leaving the page, switching projects, rotating the phone
 or foregrounding the browser keeps the tunnel running. **Stop tunnel**, changing
 the saved SSH profile, removing the PocketDev task, SSH disconnection or service
 shutdown releases the listener and SSH connection. A subsequent start uses fresh
-resources. Failed/stopped status remains visible there and in **Settings**; normal service completion also leaves a stopped notification when Android
+resources. Failed/stopped status remains visible there and in **More**; normal service completion also leaves a stopped notification when Android
 notification permission is granted.
 
 The service uses Android's existing `dataSync` permission/type. Android 15+ limits

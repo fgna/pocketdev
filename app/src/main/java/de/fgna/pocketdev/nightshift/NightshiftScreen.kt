@@ -51,6 +51,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import de.fgna.pocketdev.checks.Card
 import de.fgna.pocketdev.checks.Quiet
+import de.fgna.pocketdev.SettingsPage
 import de.fgna.pocketdev.ui.HEADER_HEIGHT
 import de.fgna.pocketdev.ui.NIGHTSHIFT_PAGE
 import de.fgna.pocketdev.ui.PocketDevTabs
@@ -104,6 +105,8 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, o
             item {
                 Column(modifier = Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    // An agent needs a second model to review its own work.
+                    if (state.error?.let { "review_model" in it || "second model" in it } == true) TextButton(onClick = { onNavigate(SettingsPage.NIGHTSHIFT.title) }) { Text("Choose models") }
                     if (state.error != null && board != null) Quiet("The values below are older.")
                     state.message?.let { Quiet(it) }
                     board?.problems?.forEach { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
@@ -198,7 +201,7 @@ private fun AgentsCard(board: NightshiftBoard, acting: Boolean, onChoose: (Strin
 }
 
 @Composable
-private fun <T> Choice(selected: String, options: List<Pair<T, String>>, enabled: Boolean = true, onChoose: (T) -> Unit) {
+internal fun <T> Choice(selected: String, options: List<Pair<T, String>>, enabled: Boolean = true, onChoose: (T) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         QuietButton(onClick = { open = true }, enabled = enabled) { Text("$selected ▾") }

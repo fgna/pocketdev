@@ -7,6 +7,7 @@ import de.fgna.pocketdev.ssh.SshProfile
 import de.fgna.pocketdev.workflow.ApkEvidence
 import de.fgna.pocketdev.workflow.Revision
 import de.fgna.pocketdev.workflow.StageEvidence
+import de.fgna.pocketdev.workflow.TestCatalog
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -18,7 +19,7 @@ class ApkEvidenceStore(context: Context) {
         val saved = JSONObject(prefs.getString(project.id, null) ?: return ApkEvidence())
         if (saved.getString("place") != place(profile, project)) return ApkEvidence()
         val apks = saved.getJSONObject("apks")
-        ApkEvidence(saved.stage("test"), saved.stage("build"), apks.keys().asSequence().associateWith(apks::getString),
+        ApkEvidence(saved.tests(), saved.stage("build"), apks.keys().asSequence().associateWith(apks::getString),
             saved.revisions(), saved.packages(project))
     }.getOrDefault(ApkEvidence())
 
@@ -26,9 +27,9 @@ class ApkEvidenceStore(context: Context) {
         val json = JSONObject().put("place", place(profile, project)).put("apks", JSONObject(evidence.apks))
             .put("packages", JSONObject(evidence.packages))
             .put("revisions", JSONArray(evidence.revisions.map { (sha256, revision) ->
-                JSONObject().put("apk", sha256).put("commit", revision.commit).put("clean", revision.clean)
+                JSONObject().put("apk", sha256).put("commit", revision.commit).put("clean", revision.clean).putOpt("edits", revision.edits)
             }))
-        evidence.test?.let { json.put("test", it.json()) }
+        json.put("tests", JSONObject(evidence.tests.mapValues { it.value.json() }))
         evidence.build?.let { json.put("build", it.json()) }
         prefs.edit().putString(project.id, json.toString()).apply()
     }
@@ -48,7 +49,13 @@ class ApkEvidenceStore(context: Context) {
 
     private fun JSONObject.revisions(): Map<String, Revision> {
         val list = optJSONArray("revisions") ?: return emptyMap()
-        return (0 until list.length()).map(list::getJSONObject).associate { it.getString("apk") to Revision(it.getString("commit"), it.getBoolean("clean")) }
+        return (0 until list.length()).map(list::getJSONObject).associate { it.getString("apk") to Revision(it.getString("commit"), it.getBoolean("clean"), it.optString("edits").ifEmpty { null }) }
+    }
+
+    private fun JSONObject.tests(): Map<String, StageEvidence> {
+        optJSONObject("tests")?.let { saved -> return saved.keys().asSequence().mapNotNull { id -> saved.stage(id)?.let { id to it } }.toMap() }
+        // Written before a project could have several tests.
+        return stage("test")?.let { mapOf(TestCatalog.PROJECT to it) }.orEmpty()
     }
 
     private fun JSONObject.stage(name: String) =

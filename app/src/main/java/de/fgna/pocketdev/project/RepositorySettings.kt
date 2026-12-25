@@ -40,7 +40,7 @@ data class RepositorySettings(
     }
 
     companion object {
-        const val MISSING = "Configure Forgejo in Settings to use this project’s repository."
+        const val MISSING = "Configure Forgejo under More → Git hosting to use this project’s repository."
     }
 }
 

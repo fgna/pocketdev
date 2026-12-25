@@ -28,6 +28,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.ui.Alignment
 import de.fgna.pocketdev.ServerPicker
 import de.fgna.pocketdev.ui.HEADER_HEIGHT
+import de.fgna.pocketdev.ui.MORE_PAGE
 import de.fgna.pocketdev.ui.PocketDevTabs
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -132,7 +133,7 @@ fun FileTransferScreen(
                             enabled = !state.busy,
                         ) { Text("Refresh") }
                     }
-                    PocketDevTabs("Workspace", onNavigate)
+                    PocketDevTabs(MORE_PAGE, onNavigate)
                 }
             }
         },

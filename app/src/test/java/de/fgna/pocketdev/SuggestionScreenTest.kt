@@ -12,6 +12,8 @@ import de.fgna.pocketdev.data.ProjectConfigRepository
 import de.fgna.pocketdev.data.SshProfileRepository
 import de.fgna.pocketdev.project.ProjectConfig
 import de.fgna.pocketdev.ssh.LocalSshd
+import androidx.lifecycle.Lifecycle
+import de.fgna.pocketdev.artifact.InstallFailures
 import de.fgna.pocketdev.ui.SuggestedKey
 import de.fgna.pocketdev.data.ApkEvidenceStore
 import java.io.File
@@ -105,6 +107,29 @@ class SuggestionScreenTest {
             compose.onNode(button("Get APK", false)).performScrollTo().performClick()
             waitFor(hasText("unchanged since previous download", substring = true))
             compose.onNode(hasText("! phone")).assertDoesNotExist()
+
+            // The status is unknown without a record of the build. The downloaded APK still has to be installed.
+            val packages = Shadows.shadowOf(app.packageManager)
+            app.dataDir.walk().filter { it.extension == "apk" && it != installed }.forEach { packages.setPackageArchiveInfo(it.path, PackageInfo().apply { packageName = "org.example.phone" }) }
+            installed.writeText("older\n")
+            val known = store.load(server, config).revisions
+            store.save(server, config, store.load(server, config).copy(revisions = emptyMap()))
+            refresh()
+            waitFor(hasText("Status unknown"))
+            fun returnToApp() { scenario.moveToState(Lifecycle.State.STARTED); scenario.moveToState(Lifecycle.State.RESUMED) }
+            returnToApp()
+            waitFor(button("Open APK", true))
+            compose.onNode(button("Get APK", false)).assertExists()
+            picture("5-unknown")
+            store.save(server, config, store.load(server, config).copy(revisions = known))
+            refresh()
+            compose.waitUntilDoesNotExist(hasText("The APK was not built with Get APK", substring = true), 20_000)
+            compose.onNode(hasText("Status unknown")).assertExists()
+            installed.writeText("one\n")
+            InstallFailures.finish("org.example.phone", null)
+            waitFor(hasText("Latest APK is installed", substring = true))
+            waitFor(button("Open APK", false))
+            compose.onNode(button("Get APK", false)).assertExists()
             compose.onNode(hasText("phone") and hasClickAction()).assertExists()
         }
     }

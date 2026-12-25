@@ -9,24 +9,35 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import de.fgna.pocketdev.nightshift.AgentModels
+import de.fgna.pocketdev.nightshift.Choice
 import de.fgna.pocketdev.nightshift.NightshiftState
 import de.fgna.pocketdev.ssh.LocalPortForwardState
+import de.fgna.pocketdev.ui.MORE_PAGE
 import de.fgna.pocketdev.ui.PocketDevHairlineSurface
 import de.fgna.pocketdev.ui.PocketDevPage
+import de.fgna.pocketdev.ui.PocketDevSectionLabel
 import de.fgna.pocketdev.ui.QuietButton
 import de.fgna.pocketdev.ui.SuggestedButton
 
-/** The pages of the settings. The titles are also the destinations used for navigation. */
+/** What is not needed all the time: files, the terminal and the settings. The titles are also the destinations used for navigation. */
 enum class SettingsPage(val title: String) {
-    MENU("Settings"), PROJECTS("Projects"), SERVERS("Servers"), GIT("Git hosting"), TUNNEL("SSH tunnel"),
+    MENU(MORE_PAGE), PROJECTS("Projects"), SERVERS("Servers"), GIT("Git hosting"), TUNNEL("SSH tunnel"),
     /** Not only "Nightshift", which is the main page. */
     NIGHTSHIFT("Nightshift settings"),
 }
@@ -34,6 +45,14 @@ enum class SettingsPage(val title: String) {
 @Composable
 internal fun SettingsMenu(state: PocketDevState, tunnel: LocalPortForwardState, nightshift: NightshiftState, onNavigate: (String) -> Unit, onSetup: () -> Unit) {
     PocketDevPage(SettingsPage.MENU.title, onBack = null, onNavigate = onNavigate) {
+        Entry("Files", "Move files between phone and server") { onNavigate("Files") }
+        Entry(
+            "Terminal",
+            if (state.terminalAvailable) "In ${state.currentWorkingDirectory}"
+            else if (state.command.running) "Available when the running command has ended" else "Available once the server is connected",
+            enabled = state.terminalAvailable,
+        ) { onNavigate("Terminal") }
+        PocketDevSectionLabel("Settings", Modifier.padding(top = 8.dp))
         fun count(number: Int, name: String) = if (number == 1) "1 $name" else "$number ${name}s"
         val failed = state.servers.count { state.connection(it.id).sshStatus.state == CheckState.FAILED }
         Entry(SettingsPage.PROJECTS.title, count(state.projects.size, "project")) { onNavigate(SettingsPage.PROJECTS.title) }
@@ -67,11 +86,11 @@ internal fun SettingsMenu(state: PocketDevState, tunnel: LocalPortForwardState, 
 }
 
 @Composable
-private fun Entry(title: String, detail: String, attention: Boolean = false, onClick: () -> Unit) {
-    PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick)) {
+private fun Entry(title: String, detail: String, attention: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+    PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth().clickable(enabled = enabled, role = Role.Button, onClick = onClick)) {
         Row(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
+                Text(title, style = MaterialTheme.typography.titleMedium, color = if (enabled) Color.Unspecified else MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(
                     detail, style = MaterialTheme.typography.bodySmall,
                     color = if (attention) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -131,9 +150,12 @@ internal fun NightshiftPage(
     nightshift: NightshiftState,
     onEnabled: (Boolean) -> Unit,
     onServer: (String) -> Unit,
+    onRefresh: () -> Unit,
+    onModels: (AgentModels) -> Unit,
     onNavigate: (String) -> Unit,
     onBack: () -> Unit,
 ) {
+    LaunchedEffect(nightshift.enabled, nightshift.serverId) { if (nightshift.enabled) onRefresh() }
     PocketDevPage("Nightshift", onBack, onNavigate) {
         PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth().toggleable(nightshift.enabled, role = Role.Switch, onValueChange = onEnabled)) {
             Row(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -149,6 +171,65 @@ internal fun NightshiftPage(
         if (nightshift.enabled && state.servers.size > 1) {
             Text("Server", style = MaterialTheme.typography.titleMedium)
             ServerPicker(state.servers, nightshift.serverId.takeIf { id -> state.servers.any { it.id == id } } ?: state.servers.first().id, select = onServer)
+        }
+        if (nightshift.enabled && state.servers.isNotEmpty()) NightshiftModels(nightshift, onModels)
+    }
+}
+
+/** Names Claude Code understands without a version. Others can be typed. */
+private val CLAUDE_MODELS = listOf("opus" to "Opus", "sonnet" to "Sonnet", "haiku" to "Haiku")
+
+@Composable
+private fun NightshiftModels(nightshift: NightshiftState, onModels: (AgentModels) -> Unit) {
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    val models = nightshift.board?.models
+    var typing by remember { mutableStateOf<Pair<AgentModels, Boolean>?>(null) }
+    Text("Models", style = MaterialTheme.typography.titleMedium)
+    nightshift.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    nightshift.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = quiet) }
+    when {
+        nightshift.board == null -> if (nightshift.error == null) Text("Asking the server…", color = quiet)
+        models == null -> Text("Update Nightshift on the server to choose the models here.", color = quiet)
+        else -> models.forEach { chosen ->
+            val names = if (chosen.agent.id == "claude") CLAUDE_MODELS else emptyList()
+            fun label(model: String, empty: String) = if (model.isEmpty()) empty else names.toMap()[model] ?: model
+            PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)) {
+                    Text(chosen.agent.label, style = MaterialTheme.typography.titleMedium)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Model", modifier = Modifier.weight(1f))
+                        Choice(label(chosen.model, "Default"), listOf("" to "Default") + names + (null to "Other…"), !nightshift.acting) { model ->
+                            // Only a named model can be told apart from the one that reviews.
+                            if (model == null) typing = chosen to false
+                            else onModels(chosen.copy(model = model, review = if (model.isEmpty()) "" else chosen.review))
+                        }
+                    }
+                    if (chosen.model.isEmpty()) Text(
+                        "Name a model to let ${chosen.agent.label} review its own work with a second one.",
+                        modifier = Modifier.padding(end = 10.dp), style = MaterialTheme.typography.bodySmall, color = quiet,
+                    ) else Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Reviews its own work with", modifier = Modifier.weight(1f))
+                        Choice(
+                            label(chosen.review, "Never"), listOf("" to "Never") + names.filter { it.first != chosen.model } + (null to "Other…"),
+                            !nightshift.acting,
+                        ) { model -> if (model == null) typing = chosen to true else onModels(chosen.copy(review = model)) }
+                    }
+                    typing?.takeIf { it.first == chosen }?.let { (_, review) ->
+                        var name by remember(review) { mutableStateOf(if (review) chosen.review else chosen.model) }
+                        OutlinedTextField(
+                            name, { name = it }, Modifier.fillMaxWidth().padding(end = 10.dp),
+                            label = { Text(if (review) "Model for its own reviews" else "Name of the model") }, singleLine = true,
+                        )
+                        Row {
+                            TextButton(enabled = name.isNotBlank(), onClick = {
+                                typing = null
+                                onModels(if (review) chosen.copy(review = name.trim()) else chosen.copy(model = name.trim()))
+                            }) { Text("Save") }
+                            TextButton(onClick = { typing = null }) { Text("Cancel") }
+                        }
+                    }
+                }
+            }
         }
     }
 }

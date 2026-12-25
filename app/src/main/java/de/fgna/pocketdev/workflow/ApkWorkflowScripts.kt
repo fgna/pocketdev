@@ -10,6 +10,7 @@ internal object ApkWorkflowScripts {
     private const val SURROUNDINGS = "POCKETDEV_SURROUNDINGS:"
     private const val COMMIT = "POCKETDEV_COMMIT:"
     private const val EDITED = "POCKETDEV_EDITED"
+    private const val EDITS = "POCKETDEV_EDITS:"
     private const val HIDDEN = "Git is told to ignore changes in a file"
     private const val UNKNOWN = "POCKETDEV_UNKNOWN:"
 
@@ -53,16 +54,9 @@ internal object ApkWorkflowScripts {
 
     fun note(output: String): String = output.lineSequence().lastOrNull { it.startsWith(NOTE) }?.removePrefix(NOTE)?.trim().orEmpty()
 
-    /**
-     * Hashes everything a build can depend on: commit, branch, local edits, untracked and ignored files, environment,
-     * Java, SDK packages and the user's Gradle settings. Build outputs are left out. Contents count, not timestamps.
-     */
-    fun fingerprint(projectPath: String, command: String): String =
-        enter(projectPath) + AndroidSdk.prepare(command) + "\n" + fingerprint
-
-    private val fingerprint = shell(
+    /** Defines pocketdev_files and pocketdev_edits. The second one identifies the local edits by their contents and runs in the top folder. */
+    val edits = shell(
         """
-        export GIT_OPTIONAL_LOCKS=0
         pocketdev_hash() { sha256sum | cut -d' ' -f1; }
         pocketdev_gradle_folder() { [ -e "@1/build.gradle" ] || [ -e "@1/build.gradle.kts" ] || [ -e "@1/settings.gradle" ] || [ -e "@1/settings.gradle.kts" ]; }
         # Reads names from git ls-files and prints a hash for each file that is not a build output.
@@ -88,6 +82,24 @@ internal object ApkWorkflowScripts {
             esac
           done
         }
+        # @1 is the answer of pocketdev_files for the untracked files. Prints nothing if some of them cannot be compared.
+        pocketdev_edits() {
+          if printf '%s\n' "@1" | grep -q '^$UNKNOWN'; then return 0; fi
+          { git diff HEAD --binary --no-ext-diff --no-textconv --no-color; printf '%s\n' "@1"; } | pocketdev_hash
+        }
+        """,
+    )
+
+    /**
+     * Hashes everything a build can depend on: commit, branch, local edits, untracked and ignored files, environment,
+     * Java, SDK packages and the user's Gradle settings. Build outputs are left out. Contents count, not timestamps.
+     */
+    fun fingerprint(projectPath: String, command: String): String =
+        enter(projectPath) + AndroidSdk.prepare(command) + "\n" + edits + "\n" + fingerprint
+
+    private val fingerprint = shell(
+        """
+        export GIT_OPTIONAL_LOCKS=0
         if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
           echo '${UNKNOWN}Not a Git checkout'
           exit 0
@@ -107,6 +119,7 @@ internal object ApkWorkflowScripts {
         untracked="@(git ls-files -o --exclude-standard --directory --no-empty-directory | pocketdev_files)"
         ignored="@(git ls-files -oi --exclude-standard --directory --no-empty-directory | pocketdev_files)"
         printf '%s\n%s\n' "@untracked" "@ignored" | grep '^$UNKNOWN' | head -n 1
+        printf '$EDITS%s\n' "@(pocketdev_edits "@untracked")"
         sources="@({ git rev-parse HEAD; git symbolic-ref -q HEAD; git diff HEAD --binary --no-ext-diff --no-textconv --no-color; printf '%s\n' "@untracked"; } | pocketdev_hash)"
         gradle_home="@{GRADLE_USER_HOME:-@HOME/.gradle}"
         surroundings="@({
@@ -132,7 +145,7 @@ internal object ApkWorkflowScripts {
         return Fingerprint(sources, surroundings, value(UNKNOWN)
             ?: if (sources == null || surroundings == null) "The project state could not be read" else null,
             // A file hidden from Git could differ from the commit unnoticed.
-            value(COMMIT)?.takeIf { value(UNKNOWN)?.startsWith(HIDDEN) != true }?.let { Revision(it, EDITED !in lines) })
+            value(COMMIT)?.takeIf { value(UNKNOWN)?.startsWith(HIDDEN) != true }?.let { Revision(it, EDITED !in lines, value(EDITS).takeIf { EDITED in lines }) })
     }
 
     /** SHA-256 and project-relative path of every APK that can be chosen. */

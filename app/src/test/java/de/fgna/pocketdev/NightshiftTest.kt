@@ -62,6 +62,7 @@ class NightshiftTest {
         )
         private var active = false
         private var nightly = ""
+        private val models = JSONObject().put("claude", JSONObject().put("model", "").put("review_model", ""))
         private var roles = JSONObject().put("implementer", "auto").put("reviewer", "auto")
         private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
             createContext("/") { exchange ->
@@ -82,7 +83,7 @@ class NightshiftTest {
             fun agent(windows: JSONArray) = JSONObject().put("windows", windows).put("usd", 0).put("max_usd", JSONObject.NULL)
             return JSONObject().put("cards", JSONArray(cards)).put("repos", JSONArray().put("me/app")).put("errors", JSONArray())
                 .put("quota", JSONObject().put("claude", agent(windows)).put("codex", agent(JSONArray())))
-                .put("roles", roles).put("nightly", nightly).put("day", JSONObject().put("merged", 2).put("stopped", 1))
+                .put("roles", roles).put("models", models).put("nightly", nightly).put("day", JSONObject().put("merged", 2).put("stopped", 1))
                 .put("run", JSONObject().put("active", active).put("status", if (active) "me/app issue #1: testing" else ""))
         }
 
@@ -91,6 +92,7 @@ class NightshiftTest {
             when (path) {
                 "/api/run" -> active = body.getBoolean("start")
                 "/api/roles" -> if (body.getString("implementer") == body.getString("reviewer")) return 400 to JSONObject().put("error", "To review its own work, claude needs a review_model.") else roles = body
+                "/api/models" -> models.put(body.getString("agent"), JSONObject().put("model", body.getString("model")).put("review_model", body.getString("review_model")))
                 "/api/queue" -> cards.first { it.getInt("number") == body.getInt("number") }.put("column", if (body.getBoolean("queued")) "queued" else "open").put("question", false)
                 "/api/merge" -> cards.first { it.getInt("number") == body.getInt("number") }.put("column", "merged").put("ready", false)
             }
@@ -128,7 +130,7 @@ class NightshiftTest {
 
                 waitFor("Workspace")
                 compose.onNode(hasText("Nightshift")).assertDoesNotExist()
-                click("Settings"); click("Nightshift")
+                click("More"); click("Nightshift")
                 compose.onNode(hasText("Show Nightshift at the top")).performClick()
                 click("Nightshift")
 
@@ -167,6 +169,22 @@ class NightshiftTest {
                 picture("n2")
                 click("Stop run"); sent(6)
                 assertFalse(board.requests[5].second.getBoolean("start"))
+                waitFor("No run is active")
+
+                // The models are chosen in the settings, and the refusal above leads there.
+                click("Automatic ▾"); click("Codex"); sent(7)
+                click("Choose models")
+                waitFor("Name a model to let Claude review its own work")
+                click("Default ▾"); click("Opus"); sent(8)
+                click("Never ▾"); click("Sonnet"); sent(9)
+                waitFor("Sonnet ▾")
+                picture("n3")
+                assertEquals("""{"agent":"claude","model":"opus","review_model":"sonnet"}""", board.requests[8].second.toString())
+                click("Opus ▾"); click("Other…")
+                compose.onNode(hasSetTextAction()).performTextReplacement("claude-x")
+                click("Save"); sent(10)
+                waitFor("claude-x ▾")
+                click("Nightshift")
                 waitFor("No run is active")
 
                 board.close()

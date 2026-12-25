@@ -273,7 +273,7 @@ class WorkspaceFunctionsTest {
         val tab = restarted.state.value.activeTabId!!
         restarted.openTab(restarted.state.value.project!!.id)
         restarted.getApk()
-        assertEquals("Get APK is already running in another tab of this project.", restarted.state.value.artifact.error)
+        assertEquals("Tests or Get APK are already running in another tab of this project.", restarted.state.value.artifact.error)
         restarted.selectTab(tab)
         val stopped = java.util.concurrent.CompletableFuture.supplyAsync { kotlinx.coroutines.runBlocking { restarted.stopCommand(tab) } }
         restarted.await("stop") { !it.command.running }

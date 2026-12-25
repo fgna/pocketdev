@@ -9,10 +9,12 @@ import android.net.Uri
 import android.provider.Settings
 import android.widget.Toast
 import androidx.core.content.ContextCompat
+import de.fgna.pocketdev.overview.InstalledPackage
 import java.io.File
 
 object ApkInstaller {
     private const val ACTION_INSTALL_RESULT = "de.fgna.pocketdev.APK_INSTALL_RESULT"
+    internal const val EXTRA_PACKAGE = "de.fgna.pocketdev.PACKAGE"
 
     /** Copies the whole APK into an installer session; call from a background thread. */
     fun install(context: Context, file: File) {
@@ -28,6 +30,8 @@ object ApkInstaller {
             return
         }
 
+        val packageName = InstalledPackage.nameOf(context, file)
+        packageName?.let { InstallFailures.set(it, null) }
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setSize(file.length())
@@ -35,7 +39,7 @@ object ApkInstaller {
         val sessionId = installer.createSession(params)
 
         try {
-            writeAndCommit(context, installer, sessionId, file)
+            writeAndCommit(context, installer, sessionId, file, packageName)
         } catch (error: Exception) {
             // An abandoned session would keep its copy of the APK on the device.
             runCatching { installer.abandonSession(sessionId) }
@@ -45,7 +49,7 @@ object ApkInstaller {
         toast(context, "APK verified · starting Android installer…")
     }
 
-    private fun writeAndCommit(context: Context, installer: PackageInstaller, sessionId: Int, file: File) {
+    private fun writeAndCommit(context: Context, installer: PackageInstaller, sessionId: Int, file: File, packageName: String?) {
         installer.openSession(sessionId).use { session ->
             file.inputStream().use { input ->
                 session.openWrite("base.apk", 0, file.length()).use { output ->
@@ -56,6 +60,7 @@ object ApkInstaller {
 
             val resultIntent = Intent(context, ApkInstallResultReceiver::class.java).apply {
                 action = ACTION_INSTALL_RESULT
+                putExtra(EXTRA_PACKAGE, packageName)
             }
             val pendingIntent = PendingIntent.getBroadcast(
                 context,
@@ -79,6 +84,8 @@ class ApkInstallResultReceiver : BroadcastReceiver() {
             PackageInstaller.STATUS_FAILURE,
         )
         val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty()
+        // Android names the package only sometimes, so the session carries it as well.
+        val packageName = intent.getStringExtra(PackageInstaller.EXTRA_PACKAGE_NAME) ?: intent.getStringExtra(ApkInstaller.EXTRA_PACKAGE)
 
         when (status) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
@@ -93,32 +100,15 @@ class ApkInstallResultReceiver : BroadcastReceiver() {
             }
 
             PackageInstaller.STATUS_SUCCESS -> {
+                InstallFailures.finish(packageName, null)
                 Toast.makeText(context, "APK installed successfully.", Toast.LENGTH_LONG).show()
             }
 
             else -> {
-                val reason = statusName(status)
-                val detail = message.trim().takeIf { it.isNotEmpty() }
-                Toast.makeText(
-                    context,
-                    buildString {
-                        append("Install failed · ")
-                        append(reason)
-                        if (detail != null) append(": $detail")
-                    },
-                    Toast.LENGTH_LONG,
-                ).show()
+                val problem = InstallProblem.after(status, message)
+                InstallFailures.finish(packageName, problem)
+                Toast.makeText(context, "Not installed. ${problem.text}", Toast.LENGTH_LONG).show()
             }
         }
-    }
-
-    private fun statusName(status: Int): String = when (status) {
-        PackageInstaller.STATUS_FAILURE_ABORTED -> "aborted"
-        PackageInstaller.STATUS_FAILURE_BLOCKED -> "blocked"
-        PackageInstaller.STATUS_FAILURE_CONFLICT -> "conflict"
-        PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> "incompatible"
-        PackageInstaller.STATUS_FAILURE_INVALID -> "invalid APK"
-        PackageInstaller.STATUS_FAILURE_STORAGE -> "insufficient storage"
-        else -> "Android status $status"
     }
 }
