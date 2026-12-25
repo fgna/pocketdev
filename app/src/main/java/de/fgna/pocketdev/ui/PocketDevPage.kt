@@ -24,6 +24,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
@@ -35,17 +36,21 @@ import de.fgna.pocketdev.R
 /** The same on every page, so that the tabs below do not move. */
 internal val HEADER_HEIGHT = 64.dp
 
-private val mainPages = listOf("Overview", "Workspace", "Settings")
+internal const val NIGHTSHIFT_PAGE = "Nightshift"
+
+/** Nightshift has a main page of its own only if it was turned on in the settings. */
+internal val LocalNightshiftShown = staticCompositionLocalOf { false }
 
 /** The main pages, always one tap away. The host owns destination changes. */
 @Composable
 fun PocketDevTabs(selected: String, onNavigate: (String) -> Unit) {
+    val mainPages = listOfNotNull("Overview", "Workspace", NIGHTSHIFT_PAGE.takeIf { LocalNightshiftShown.current }, "Settings")
     PrimaryTabRow(selectedTabIndex = mainPages.indexOf(selected), containerColor = MaterialTheme.colorScheme.surface, indicator = {
         TabRowDefaults.PrimaryIndicator(Modifier.tabIndicatorOffset(mainPages.indexOf(selected), matchContentSize = true), width = Dp.Unspecified, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }) {
         mainPages.forEach { page ->
             Tab(
-                selected = page == selected, onClick = { onNavigate(page) }, text = { Text(page) },
+                selected = page == selected, onClick = { onNavigate(page) }, text = { Text(page, maxLines = 1, softWrap = false) },
                 selectedContentColor = MaterialTheme.colorScheme.onSurface,
                 unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             )
