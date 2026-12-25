@@ -49,7 +49,7 @@ class DarkCockpitTest {
     }
 
     @Test fun theTerminalSuggestsSendingOnlyATypedReply() {
-        compose.setContent { Column { TerminalInput(true, false, { _, _ -> }, {}, {}, {}) } }
+        compose.setContent { Column { TerminalInput(true, false, { _, _ -> }, {}, { _, _ -> }, {}) } }
         assertSuggested()
         compose.onNode(hasSetTextAction()).performTextInput("ls")
         assertSuggested("Send ↵")

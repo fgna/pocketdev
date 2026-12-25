@@ -223,6 +223,48 @@ class TerminalsTest {
         }
     }
 
+    /** #238: typing straight into the shell. */
+    @Test fun liveTypingReachesTheShell() {
+        val shells = listOf("bash", "zsh", "fish").filter { File("/usr/bin/$it").canExecute() }
+        assumeTrue("no supported shell is installed", shells.isNotEmpty())
+        for (shell in shells) LocalSshd(options = "ForceCommand $shell -l").use { sshd ->
+            File(sshd.home, ".zshrc").writeText("")
+            SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+            val vm = TerminalsViewModel(app)
+            vm.add(TerminalPlace("t", "app", sshd.profile, sshd.home.path))
+            val terminal = vm.state.value.selected!!
+            val live = terminal.controller
+            terminal.reports(ShellActivity.READY)
+            // Text that only looks like a question for a secret.
+            "echo 'fix token:".forEach { live.typeLive(it.toString()) }
+            terminal.shows("fix token:")
+            assertFalse(shell, live.state.value.secretPrompt)
+            live.typeLive(" done' > typed")
+            live.sendLive("\r")
+            await({ live.state.value }) { File(sshd.home, "typed").takeIf(File::exists)?.readText() == "fix token: done\n" }
+            // Two pasted commands stay two, and wait for Enter.
+            live.typeLive("echo one > a\necho two > b")
+            terminal.shows("two > b")
+            live.sendLive("\r")
+            await({ live.state.value }) { File(sshd.home, "b").takeIf(File::exists)?.readText() == "two\n" }
+            assertEquals(shell, "one\n", File(sshd.home, "a").readText())
+
+            // A real question gets nothing that was typed, unless it is none after all.
+            live.sendLive(if (shell == "fish") "printf 'Token: '; cat\r" else "printf 'Token: '; cat; :\r")
+            await({ live.state.value }) { live.state.value.secretPrompt }
+            live.typeLive("lost")
+            repeat(20) { Shadows.shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(10) }
+            live.continueTyping()
+            live.typeLive("kept")
+            terminal.shows("Token: kept")
+            assertFalse(live.state.value.secretPrompt)
+            assertFalse("lost" in live.state.value.output)
+            live.sendLive("\u0003")
+            terminal.reports(ShellActivity.READY)
+            vm.close(terminal.id)
+        }
+    }
+
     @Test fun fishChosenForTheTerminalReportsToo() {
         assumeTrue("fish is not installed", File("/usr/bin/fish").canExecute())
         LocalSshd().use { sshd ->

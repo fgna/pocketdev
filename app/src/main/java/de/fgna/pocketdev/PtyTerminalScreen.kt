@@ -1,5 +1,22 @@
 package de.fgna.pocketdev
 
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalClipboard
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.buildAnnotatedString
+import de.fgna.pocketdev.ssh.TerminalDisplay
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.PaddingValues
@@ -40,7 +57,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -133,7 +149,7 @@ internal fun PtyTerminalScreen(vm: TerminalsViewModel, onNavigate: (String) -> U
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         // Drafts, selections and scroll positions never move to another terminal.
-        key(terminal.id) { TerminalPage(terminal, live) }
+        key(terminal.id) { TerminalPage(terminal, live, state.usePocketDevKeyboard, state.useTextField, vm::setTextField) }
     }
 }
 
@@ -146,63 +162,196 @@ private fun TerminalTab(terminal: OpenTerminal, selected: Boolean, news: Boolean
 }
 
 @Composable
-private fun ColumnScope.TerminalPage(terminal: OpenTerminal, state: PtyTerminalState) {
+private fun ColumnScope.TerminalPage(
+    terminal: OpenTerminal, state: PtyTerminalState, usePocketDevKeyboard: Boolean, useTextField: Boolean, onTextField: (Boolean) -> Unit,
+) {
     val vm = terminal.controller
+    var pocketDevKeyboardOpen by remember(state.session, usePocketDevKeyboard) { mutableStateOf(false) }
+    var systemKeyboardRequested by remember(state.session, usePocketDevKeyboard) { mutableStateOf(false) }
     var selectionSnapshot by remember { mutableStateOf<String?>(null) }
-    val scroll = rememberScrollState()
-    val horizontalScroll = rememberScrollState()
+    // A question for a secret always gets the masked field.
+    val live = state.running && !useTextField && !state.secretPrompt
+    val typing = live && selectionSnapshot == null
+    val focusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    val ime = remember(state.session, typing) { TerminalImeBuffer() }
+    // Letters that the Android keyboard still holds come before the key.
+    fun sendKey(text: String) {
+        ime.flush(vm::sendLive, vm::typeLive)
+        vm.sendLive(text)
+    }
+    fun pressKey(key: TerminalKey, modifier: Int) {
+        ime.flush(vm::sendLive, vm::typeLive)
+        vm.pressLive(key, modifier)
+    }
+    val hardware = remember(ime) { TerminalHardwareKeys(::sendKey, ::pressKey) }
+    val showKeyboard by rememberUpdatedState {
+        focusRequester.requestFocus()
+        when {
+            usePocketDevKeyboard -> pocketDevKeyboardOpen = true
+            systemKeyboardRequested -> keyboard?.show()
+            else -> systemKeyboardRequested = true
+        }
+    }
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val lineHeightPx = with(density) { 14.sp.roundToPx() }.coerceAtLeast(1)
-    val charWidthPx = textMeasurer.measure("M", style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp)).size.width.coerceAtLeast(1)
-    val horizontalPaddingPx = with(density) { 16.dp.roundToPx() }
-    LaunchedEffect(state.output, selectionSnapshot == null) {
-        if (selectionSnapshot == null) scroll.animateScrollTo(scroll.maxValue)
+    val cell = textMeasurer.measure("M\nM", style = TERMINAL_TEXT_STYLE)
+    val lineHeightPx = (cell.getLineTop(1) - cell.getLineTop(0)).coerceAtLeast(1f)
+    val charWidthPx = cell.size.width.coerceAtLeast(1)
+    val viewportPaddingPx = with(density) { (TERMINAL_PADDING * 2).roundToPx() }
+    LaunchedEffect(typing) { if (typing) focusRequester.requestFocus() }
+    BackHandler(enabled = typing && pocketDevKeyboardOpen) { pocketDevKeyboardOpen = false }
+    BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 10.dp)) {
+        // Leaves room for a few lines of output above the keys.
+        val keyboardHeight = (maxHeight - 200.dp).coerceIn(0.dp, TERMINAL_KEYBOARD_HEIGHT)
+        Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (selectionSnapshot != null) PocketDevSectionLabel("Frozen · long-press to select", modifier = Modifier.weight(1f))
+                else Box(modifier = Modifier.weight(1f)) {
+                    if (state.running) QuietButton(onClick = { onTextField(!useTextField) }) { Text(if (useTextField) "Type live" else "Use text field") }
+                }
+                TerminalStatus(state.running, state.activity)
+                if (!state.running) TextButton(onClick = vm::reconnect) { Text("Reconnect") }
+                QuietButton(enabled = selectionSnapshot != null || state.output.isNotEmpty(), onClick = {
+                    selectionSnapshot = if (selectionSnapshot == null) state.output else null
+                    systemKeyboardRequested = false
+                }) { Text(if (selectionSnapshot == null) "Select text" else "Resume live") }
+            }
+            state.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+            val tap = if (typing) Modifier
+                .pointerInput(Unit) { detectTapGestures { showKeyboard() } }
+                .semantics { onClick(label = "Show terminal keyboard") { showKeyboard(); true } }
+            else Modifier
+            val display = state.display
+            val snapshot = selectionSnapshot
+            val text = remember(display, snapshot, state.output, state.running, typing) {
+                if (display != null && snapshot == null && display.text.isNotEmpty()) styledTerminalText(display, typing)
+                else AnnotatedString((snapshot ?: state.output).ifEmpty { if (state.running) "Connecting to terminal..." else "Terminal closed" })
+            }
+            TerminalOutput(
+                text = text,
+                cursorOffset = display?.cursor?.first,
+                follow = snapshot == null,
+                modifier = Modifier.weight(1f).fillMaxWidth()
+                    .background(TERMINAL_BACKGROUND, MaterialTheme.shapes.medium)
+                    .border(1.dp, MaterialTheme.colorScheme.outline, MaterialTheme.shapes.medium)
+                    .then(tap)
+                    .onSizeChanged { size ->
+                        vm.resizeToViewport((size.width - viewportPaddingPx) / charWidthPx, ((size.height - viewportPaddingPx) / lineHeightPx).toInt())
+                    },
+            )
+            key(state.session) {
+                if (live) {
+                    if (typing) TerminalSystemInput(
+                        buffer = ime,
+                        systemKeyboard = systemKeyboardRequested && !usePocketDevKeyboard,
+                        onSend = vm::sendLive,
+                        onType = vm::typeLive,
+                        onEnter = { vm.sendLive("\r") },
+                        modifier = Modifier.focusRequester(focusRequester).onPreviewKeyEvent { hardware.handle(it.nativeKeyEvent) },
+                    )
+                    TerminalKeys(
+                        enabled = typing && state.display != null,
+                        commandRunning = state.activity == ShellActivity.RUNNING,
+                        onSend = ::sendKey,
+                        onArrow = ::pressKey,
+                        onInterrupt = { sendKey("\u0003") },
+                        onPaste = {
+                            scope.launch {
+                                val pasted = clipboard.getClipEntry()?.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
+                                if (!pasted.isNullOrEmpty()) {
+                                    ime.flush(vm::sendLive, vm::typeLive)
+                                    vm.typeLive(pasted)
+                                }
+                            }
+                        },
+                        onEnter = { sendKey("\r") },
+                    )
+                    if (typing && pocketDevKeyboardOpen) TerminalKeyboard(
+                        enabled = state.display != null, maxHeight = keyboardHeight, onHide = { pocketDevKeyboardOpen = false }, onSend = ::sendKey,
+                    )
+                } else TerminalInput(
+                    running = state.running,
+                    secretPrompt = state.secretPrompt,
+                    onSendLine = vm::sendLine,
+                    onSend = vm::send,
+                    onArrow = vm::press,
+                    onInterrupt = vm::interrupt,
+                    // A line that waits in the text field must not end up in the answer to a question.
+                    draft = if (useTextField) vm.draft else remember { mutableStateOf("") },
+                    commandRunning = state.activity == ShellActivity.RUNNING,
+                    onNoSecret = if (useTextField) null else vm::continueTyping,
+                )
+            }
+        }
     }
-    Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp).padding(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            PocketDevSectionLabel(if (selectionSnapshot == null) "Live output" else "Frozen · long-press to select", modifier = Modifier.weight(1f))
-            TerminalStatus(state.running, state.activity)
-            if (!state.running) TextButton(onClick = vm::reconnect) { Text("Reconnect") }
-            QuietButton(enabled = selectionSnapshot != null || state.output.isNotEmpty(), onClick = {
-                selectionSnapshot = if (selectionSnapshot == null) state.output else null
-            }) { Text(if (selectionSnapshot == null) "Select text" else "Resume live") }
-        }
-        state.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()
-            .background(Color(0xFF171A1B), MaterialTheme.shapes.medium)
-            .border(1.dp, MaterialTheme.colorScheme.outline, MaterialTheme.shapes.medium)
-            .onSizeChanged { size ->
-                val columns = ((size.width - horizontalPaddingPx).coerceAtLeast(charWidthPx) / charWidthPx).coerceIn(20, 160)
-                vm.resizeToViewport(columns, (size.height - horizontalPaddingPx) / lineHeightPx)
-            }) {
-            SelectionContainer(modifier = Modifier.fillMaxSize().verticalScroll(scroll).horizontalScroll(horizontalScroll).padding(8.dp)) {
-            val outputContent: @Composable () -> Unit = {
-            Text(
-                text = (selectionSnapshot ?: state.output).ifEmpty { if (state.running) "Connecting to terminal..." else "Terminal closed" },
-                modifier = Modifier.fillMaxSize(),
-                color = Color(0xFFF0F2F2),
-                fontFamily = FontFamily.Monospace,
-                fontSize = 11.sp,
-                lineHeight = 14.sp,
-                softWrap = false,
-            )
+}
+
+@Composable
+internal fun TerminalOutput(text: AnnotatedString, cursorOffset: Int?, follow: Boolean, modifier: Modifier = Modifier) {
+    val scroll = rememberScrollState()
+    val horizontalScroll = rememberScrollState()
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val currentText by rememberUpdatedState(text.text)
+    val currentCursor by rememberUpdatedState(cursorOffset)
+    LaunchedEffect(follow) {
+        if (follow) snapshotFlow {
+            val cursorTop = layout?.takeIf { it.layoutInput.text.text == currentText }?.let { measured ->
+                currentCursor?.takeIf { it in currentText.indices }?.let { offset ->
+                    measured.getLineTop(measured.getLineForOffset(offset)).toInt()
+                }
             }
-            if (selectionSnapshot == null) DisableSelection { outputContent() } else outputContent()
+            // Keyboard toggles change the available height even when the shell prints nothing.
+            Triple(scroll.maxValue, cursorTop, currentText)
+        }.collect { (bottom, cursorTop) ->
+            if (bottom != Int.MAX_VALUE) scroll.scrollTo(minOf(bottom, cursorTop ?: bottom))
+        }
+    }
+    Box(modifier) {
+        SelectionContainer(
+            modifier = Modifier.fillMaxSize().verticalScroll(scroll).horizontalScroll(horizontalScroll).padding(TERMINAL_PADDING),
+        ) {
+            val output: @Composable () -> Unit = {
+                Text(
+                    text = text, modifier = Modifier.fillMaxSize(), color = TERMINAL_FOREGROUND,
+                    style = TERMINAL_TEXT_STYLE, softWrap = false, onTextLayout = { layout = it },
+                )
             }
+            if (follow) DisableSelection { output() } else output()
         }
-        key(state.session) {
-            TerminalInput(
-                running = state.running,
-                secretPrompt = state.secretPrompt,
-                onSendLine = vm::sendLine,
-                onSend = vm::send,
-                onArrow = vm::press,
-                onInterrupt = vm::interrupt,
-                draft = vm.draft,
-                commandRunning = state.activity == ShellActivity.RUNNING,
-            )
-        }
+    }
+}
+
+private val TERMINAL_PADDING = 8.dp
+private val TERMINAL_TEXT_STYLE = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 14.sp)
+
+private val TERMINAL_BACKGROUND = Color(0xFF171A1B)
+private val TERMINAL_FOREGROUND = Color(0xFFF0F2F2)
+
+private fun styledTerminalText(display: TerminalDisplay, showCursor: Boolean) = buildAnnotatedString {
+    append(display.text)
+    display.spans.forEach { span ->
+        val style = span.style
+        fun Int.color() = Color(this or 0xFF000000.toInt())
+        val foreground = style.foreground?.color() ?: TERMINAL_FOREGROUND
+        val background = style.background?.color() ?: TERMINAL_BACKGROUND
+        val ink = if (style.reverse) background else foreground
+        addStyle(
+            SpanStyle(
+                color = if (style.dim) ink.copy(alpha = 0.65f) else ink,
+                background = when {
+                    style.reverse -> foreground
+                    style.background != null -> background
+                    else -> Color.Unspecified
+                },
+            ),
+            span.start, span.end,
+        )
+    }
+    if (showCursor) display.cursor?.let {
+        addStyle(SpanStyle(color = TERMINAL_BACKGROUND, background = TERMINAL_FOREGROUND), it.first, it.last + 1)
     }
 }
 
@@ -237,10 +386,12 @@ internal fun TerminalInput(
     secretPrompt: Boolean,
     onSendLine: (String, onSent: () -> Unit) -> Unit,
     onSend: (String) -> Unit,
-    onArrow: (TerminalKey) -> Unit,
+    onArrow: (TerminalKey, Int) -> Unit,
     onInterrupt: () -> Unit,
     draft: MutableState<String> = remember { mutableStateOf("") },
     commandRunning: Boolean = false,
+    /** Goes back to typing if this is no question for a secret after all. */
+    onNoSecret: (() -> Unit)? = null,
 ) {
     // Deliberately not saveable: a draft may be a password and must not enter Android's saved state.
     var input by draft
@@ -301,30 +452,50 @@ internal fun TerminalInput(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (hideInput && !secretPrompt) QuietButton(onClick = { hideInput = false }) { Text("Discard") }
+            if (secretPrompt && onNoSecret != null) QuietButton(onClick = onNoSecret) { Text("Not a secret") }
         }
     }
-    Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        @Composable
-        fun Key(label: String, description: String, highlighted: Boolean = false, onClick: () -> Unit) = OutlinedButton(
-            enabled = running,
-            onClick = onClick,
-            modifier = Modifier.semantics { contentDescription = description; suggested = highlighted },
-            // Always the same button: replacing it when a command ends would swallow a tap in progress.
-            colors = if (highlighted) ButtonDefaults.buttonColors() else ButtonDefaults.outlinedButtonColors(),
-            contentPadding = PaddingValues(horizontal = 14.dp),
-        ) { Text(label) }
-        Key("Ctrl-C", "Control C", highlighted = running && commandRunning) {
-            if (sensitive) input = ""
-            hideInput = false
-            onInterrupt()
-        }
-        Key("Esc", "Escape") { onSend("\u001b") }
+    TerminalKeys(running, commandRunning, onSend, onArrow, onInterrupt = {
+        if (sensitive) input = ""
+        hideInput = false
+        onInterrupt()
+    })
+}
+
+/** The keys a phone keyboard lacks, the same for every way of typing. [onEnter] stays in reach while the others scroll. */
+@Composable
+internal fun TerminalKeys(
+    enabled: Boolean,
+    commandRunning: Boolean,
+    onSend: (String) -> Unit,
+    onArrow: (TerminalKey, Int) -> Unit,
+    onInterrupt: () -> Unit,
+    onPaste: (() -> Unit)? = null,
+    onEnter: (() -> Unit)? = null,
+) = Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    @Composable
+    fun Key(label: String, description: String, highlighted: Boolean = false, onClick: () -> Unit) = OutlinedButton(
+        enabled = enabled,
+        onClick = onClick,
+        modifier = Modifier.semantics { contentDescription = description; suggested = highlighted },
+        // Always the same button: replacing it when a command ends would swallow a tap in progress.
+        colors = if (highlighted) ButtonDefaults.buttonColors() else ButtonDefaults.outlinedButtonColors(),
+        contentPadding = PaddingValues(horizontal = 14.dp),
+    ) { Text(label) }
+    Row(modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Key("Ctrl-C", "Control C", highlighted = enabled && commandRunning, onClick = onInterrupt)
         Key("Tab", "Tab") { onSend("\t") }
-        Key("↑", "Arrow up") { onArrow(TerminalKey.UP) }
-        Key("↓", "Arrow down") { onArrow(TerminalKey.DOWN) }
-        Key("←", "Arrow left") { onArrow(TerminalKey.LEFT) }
-        Key("→", "Arrow right") { onArrow(TerminalKey.RIGHT) }
+        Key("→", "Arrow right") { onArrow(TerminalKey.RIGHT, 1) }
+        // What fish accepts one word of a suggestion with.
+        Key("Alt →", "Next word") { onArrow(TerminalKey.RIGHT, 3) }
+        Key("↑", "Arrow up") { onArrow(TerminalKey.UP, 1) }
+        Key("↓", "Arrow down") { onArrow(TerminalKey.DOWN, 1) }
+        Key("←", "Arrow left") { onArrow(TerminalKey.LEFT, 1) }
+        onPaste?.let { Key("Paste", "Paste", onClick = it) }
+        Key("Esc", "Escape") { onSend("\u001b") }
         Key("⇧Tab", "Shift Tab") { onSend("\u001b[Z") }
         Key("Ctrl-D", "Control D") { onSend("\u0004") }
+        Key("Ctrl-X", "Control X") { onSend("\u0018") }
     }
+    onEnter?.let { Key("Enter ↵", "Enter", onClick = it) }
 }

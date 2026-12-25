@@ -1,13 +1,14 @@
 package de.fgna.pocketdev
 
 import android.app.Application
+import androidx.compose.runtime.mutableStateOf
 import de.fgna.pocketdev.data.SshProfileRepository
 import de.fgna.pocketdev.ssh.InputPromptDetector
 import de.fgna.pocketdev.ssh.PtyTerminalSession
 import de.fgna.pocketdev.ssh.ShellActivity
 import de.fgna.pocketdev.ssh.SshProfile
+import de.fgna.pocketdev.ssh.TerminalDisplay
 import de.fgna.pocketdev.ssh.TerminalScreen
-import androidx.compose.runtime.mutableStateOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -30,12 +31,15 @@ data class PtyTerminalState(
     val session: Long = 0,
     /** Whether the shell itself reported a foreground command or its prompt. [running] only means the connection. */
     val activity: ShellActivity = ShellActivity.UNKNOWN,
+    /** Text, colors and cursor of the live screen; null while there is none. */
+    val display: TerminalDisplay? = null,
 )
 
 enum class TerminalKey(private val final: Char) {
     UP('A'), DOWN('B'), RIGHT('C'), LEFT('D');
 
-    fun sequence(applicationMode: Boolean): String = (if (applicationMode) "\u001bO" else "\u001b[") + final
+    fun sequence(applicationMode: Boolean, modifier: Int = 1): String =
+        if (modifier != 1) "\u001b[1;$modifier$final" else (if (applicationMode) "\u001bO" else "\u001b[") + final
 }
 
 /** One terminal: its live PTY and screen, and what is typed into it. */
@@ -50,12 +54,14 @@ class TerminalController(private val application: Application, private val scope
     @Volatile private var generation = 0L
     private val _state = MutableStateFlow(PtyTerminalState())
     val state = _state.asStateFlow()
+    /** The unsent reply. Kept in memory only, and never passed on to the next session. */
+    val draft = mutableStateOf("")
+    /** The user said that nothing secret is asked for. Holds until the line is sent. */
+    @Volatile private var noSecret = false
     private data class Target(val profile: SshProfile, val directory: String)
     private var target: Target? = null
     @Volatile private var viewport = 80 to 24
     private var resizeJob: Job? = null
-    /** The unsent reply. Kept in memory only, and never passed on to the next session. */
-    val draft = mutableStateOf("")
 
     fun start(profile: SshProfile, directory: String) {
         if (target != null) return
@@ -85,6 +91,7 @@ class TerminalController(private val application: Application, private val scope
         screen = currentScreen
         val token = ++generation
         draft.value = ""
+        noSecret = false
         _state.value = PtyTerminalState(running = true, session = token)
         scope.launch {
             try {
@@ -93,12 +100,18 @@ class TerminalController(private val application: Application, private val scope
                 } ?: error("No SSH credentials stored")
                 if (token != generation) return@launch
                 current.run(profile, secret, directory, size = { viewport }) { chunk ->
-                    currentScreen.accept(chunk)
+                    currentScreen.consume(chunk)
                     currentScreen.takeReplies().takeIf(String::isNotEmpty)?.let { current.reply(it) }
-                    val rendered = currentScreen.renderWithScrollback()
-                    val secretPrompt = InputPromptDetector.asksForSecret(currentScreen.textBeforeCursor())
+                    val display = currentScreen.display()
+                    val asked = InputPromptDetector.asksForSecret(currentScreen.textBeforeCursor())
                     val activity = current.activity
-                    _state.update { if (it.session == token) it.copy(output = rendered, secretPrompt = secretPrompt, activity = activity) else it }
+                    _state.update {
+                        // At the shell's own prompt the question can only be part of what is being typed.
+                        if (it.session == token) it.copy(
+                            output = display.text.trimEnd(), display = display, activity = activity,
+                            secretPrompt = asked && !noSecret && activity != ShellActivity.READY,
+                        ) else it
+                    }
                 }
                 finish(token, null)
             } catch (error: Exception) {
@@ -109,11 +122,32 @@ class TerminalController(private val application: Application, private val scope
 
     private fun finish(token: Long, error: String?) = _state.update {
         if (it.session != token || !it.running) it
-        else it.copy(running = false, secretPrompt = false, activity = ShellActivity.UNKNOWN, error = error, output = it.output + "\n[SSH terminal closed]")
+        else it.copy(running = false, secretPrompt = false, display = null, activity = ShellActivity.UNKNOWN, error = error, output = it.output + "\n[SSH terminal closed]")
     }
 
     /** All SSH output-stream operations execute away from Compose's main thread. */
     fun send(text: String) = write { it.send(text) }
+
+    fun press(key: TerminalKey, modifier: Int = 1) = send(key.sequence(screen.applicationCursorKeys, modifier))
+
+    /** Keys typed straight into the program. They never answer a question for a secret that has just appeared. */
+    fun sendLive(text: String) {
+        if (text.any { it == '\r' || it == '\u0003' }) noSecret = false
+        write(live = true) { it.send(text) }
+    }
+
+    fun pressLive(key: TerminalKey, modifier: Int = 1) = sendLive(key.sequence(screen.applicationCursorKeys, modifier))
+
+    /** Text from the keyboard or the clipboard. Its line breaks are the Enter key unless the program takes pastes. */
+    fun typeLive(text: String) {
+        val current = screen
+        write(live = true) { it.send(typed(text, current).replace("\r\n", "\r").replace('\n', '\r')) }
+    }
+
+    fun continueTyping() {
+        noSecret = true
+        _state.update { it.copy(secretPrompt = false) }
+    }
 
     /**
      * Submit a line. Enter is a carriage return, as on a real keyboard: programs in raw mode, such as
@@ -121,6 +155,7 @@ class TerminalController(private val application: Application, private val scope
      */
     fun sendLine(text: String, onSent: () -> Unit = {}) {
         val current = screen
+        noSecret = false
         write(onSent) {
             if (text.isEmpty()) it.send(ENTER)
             // Full-screen programs treat text and Enter arriving together as a paste and do not submit it.
@@ -135,16 +170,18 @@ class TerminalController(private val application: Application, private val scope
         return screen.typed(text)
     }
 
-    fun press(key: TerminalKey) = send(key.sequence(screen.applicationCursorKeys))
-
     fun interrupt() = send("\u0003")
 
-    private fun write(onSent: () -> Unit = {}, block: (PtyTerminalSession) -> Boolean) {
+    private fun write(onSent: () -> Unit = {}, live: Boolean = false, block: (PtyTerminalSession) -> Boolean) {
         val current = session
         val token = generation
         scope.launch {
-            val accepted = withContext(writes) { block(current) }
-            if (token != generation) return@launch
+            val accepted = withContext(writes) {
+                val status = _state.value
+                if (live && (token != generation || !status.running || status.secretPrompt || status.display == null)) null
+                else block(current)
+            }
+            if (token != generation || accepted == null) return@launch
             if (accepted) {
                 _state.update { it.copy(error = null) }
                 onSent()
@@ -166,11 +203,12 @@ class TerminalController(private val application: Application, private val scope
             withContext(writes) {
                 val (width, height) = viewport
                 // Still connecting: the PTY is allocated with the latest viewport.
-                current.resize(width, height)
                 currentScreen.resize(width, height)
+                current.resize(width, height)
             }
             if (token == generation && _state.value.running) {
-                _state.update { it.copy(output = currentScreen.renderWithScrollback()) }
+                val display = currentScreen.display()
+                _state.update { if (it.display == null) it else it.copy(output = display.text.trimEnd(), display = display) }
             }
         }
     }
@@ -179,7 +217,7 @@ class TerminalController(private val application: Application, private val scope
         generation++
         val closing = session
         target = null
-        _state.update { it.copy(running = false, secretPrompt = false, activity = ShellActivity.UNKNOWN, session = generation) }
+        _state.update { it.copy(running = false, secretPrompt = false, display = null, activity = ShellActivity.UNKNOWN, session = generation) }
         cleanupScope.launch { closing.close() }
     }
 

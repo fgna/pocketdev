@@ -53,7 +53,16 @@ enum class SettingsPage(val title: String) {
 }
 
 @Composable
-internal fun SettingsMenu(state: PocketDevState, tunnel: LocalPortForwardState, nightshift: NightshiftState, openTerminals: Int, onNavigate: (String) -> Unit, onSetup: () -> Unit) {
+internal fun SettingsMenu(
+    state: PocketDevState,
+    tunnel: LocalPortForwardState,
+    nightshift: NightshiftState,
+    openTerminals: Int,
+    usePocketDevKeyboard: Boolean,
+    onPocketDevKeyboard: (Boolean) -> Unit,
+    onNavigate: (String) -> Unit,
+    onSetup: () -> Unit,
+) {
     PocketDevPage(SettingsPage.MENU.title, onBack = null, onNavigate = onNavigate) {
         fun count(number: Int, name: String) = if (number == 1) "1 $name" else "$number ${name}s"
         val failed = state.servers.count { state.connection(it.id).sshStatus.state == CheckState.FAILED }
@@ -101,12 +110,31 @@ internal fun SettingsMenu(state: PocketDevState, tunnel: LocalPortForwardState, 
             ) { onNavigate(SettingsPage.TUNNEL.title) }
         }
         Group("App") {
+            TerminalKeyboardSetting(usePocketDevKeyboard, onPocketDevKeyboard)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Entry("Nightshift", if (nightshift.enabled) "On" else "Off") { onNavigate(SettingsPage.NIGHTSHIFT.title) }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Entry("Setup wizard", onClick = onSetup)
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Entry(SettingsPage.ABOUT.title) { onNavigate(SettingsPage.ABOUT.title) }
         }
+    }
+}
+
+@Composable
+internal fun TerminalKeyboardSetting(enabled: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().toggleable(enabled, role = Role.Switch, onValueChange = onChange).heightIn(min = 52.dp).padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text("PocketDev terminal keyboard", style = MaterialTheme.typography.bodyLarge)
+            Text(
+                if (enabled) "For typing in the SSH terminal" else "Off: the Android keyboard is used",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(checked = enabled, onCheckedChange = null)
     }
 }
 

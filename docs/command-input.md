@@ -16,17 +16,25 @@ need a different workflow. PocketDev detects a limited set of short, visible, un
 ## Input in the SSH terminal
 
 Up to five terminals can be open. Each workspace tab opens its own, **+** adds another one in the same folder, and the
-row at the top switches between them. They go on while another page is shown; a dot marks one with something new. An
-unsent reply stays with its terminal, a hidden one is dropped when its terminal leaves the screen.
+row at the top switches between them. They go on while another page is shown; a dot marks one with something new.
 
-The terminal has one text field and one button. The button says what it does: **Enter ↵** sends only Enter while the
-field is empty, **Send ↵** sends the text followed by Enter. When the program asks for a password, passphrase, token or
-similar, the field switches to hidden input by itself; the eye button hides or shows a reply at any time. Hidden drafts
-are never saved, are cleared when sent and never carry over to the next prompt or session. The remote program decides
-whether it echoes the reply. The key row sends Ctrl-C, Esc, Tab, arrows, Shift-Tab and Ctrl-D immediately.
+What you type goes straight into the terminal, letter by letter, so that fish can show its suggestions. Tap the terminal
+to open the Android keyboard, or PocketDev's own if **More → PocketDev terminal keyboard** is on. A connected hardware
+keyboard works without either. The key row has what a phone keyboard lacks, such as **Ctrl-C**, **Tab** and the arrows;
+**Alt →** accepts one word of a fish suggestion, **Paste** types the text from the clipboard.
+
+**Use text field** switches to a field in which a whole line is written, corrected or dictated before it is sent; **Type
+live** switches back. PocketDev remembers the choice. **Enter ↵** sends only Enter while the field is empty, **Send ↵**
+sends the text followed by Enter. An unsent line stays with its terminal.
+
+When a program asks for a password, passphrase, token or similar, a hidden reply field opens by itself. **Not a secret**
+goes back to typing if it was a wrong alarm. For a question that PocketDev does not recognize, use the text field and
+its eye button. Hidden replies are never saved, are cleared when sent or when their terminal leaves the screen, and never
+carry over to the next prompt or session. The remote program decides whether it echoes the reply.
 
 Text with several lines or tabs is sent as pasted text if the program asks for that, as Bash, zsh and fish do at their
-prompt. It then arrives unchanged, except for escape characters, and the shell reads it as one input. Other programs get it like typed text. The **Tab** key still completes.
+prompt. It then arrives unchanged, except for escape characters, and the shell reads it as one input. A program that does
+not ask gets the lines as if they were typed, each with Enter if you type live. The **Tab** key still completes.
 
 ### Running or ready
 
