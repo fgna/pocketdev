@@ -33,6 +33,8 @@ If the project also has an app, enter its folder as **App folder**, for example 
 
 PocketDev recognizes an APK by its SHA-256 and remembers the commit when **Get APK** builds it. For installed apps it reads the installed file itself. A download or an opened installer does not count as installed.
 
+If another app on the phone installed the current version, for example an automatic update by Freya Droid, the project says so: **Installed by Freya Droid · 5 minutes ago**. PocketDev notices such an installation at once while it is open, otherwise when you return. Android names the installing app, but not whether you confirmed the update yourself.
+
 The state stays **Unknown** if the APK was built or installed in another way, or was never downloaded with PocketDev. Local edits in the checkout are fine as long as the APK was built with exactly the same ones; the Sync line names an edited file. Results from before this function are unknown as well. Run Get APK once and install the result.
 
 If a check fails, the last known values stay visible and are marked as such, but the project counts as unknown. An app without a launcher icon is reported as not found on the phone, because Android hides it from other apps.

@@ -8,14 +8,18 @@ import de.fgna.pocketdev.workflow.Revision
 
 enum class StepState { CURRENT, PENDING, BLOCKED, UNKNOWN, NOT_APPLICABLE }
 
-data class Step(val state: StepState, val text: String)
+/** [by] is only set for an installation that PocketDev did not make. */
+data class Step(val state: StepState, val text: String, val by: OtherInstaller? = null)
+
+/** Another app on this phone that installs apps, such as Freya Droid. */
+data class OtherInstaller(val name: String, val atMs: Long)
 
 /** The package on this phone. [sha256] is read from the installed file itself, not from what was downloaded. */
 sealed interface InstalledApp {
     /** No APK of the project was downloaded yet, so its package name is unknown. */
     data object NoPackage : InstalledApp
     data object Missing : InstalledApp
-    data class Found(val sha256: String?) : InstalledApp
+    data class Found(val sha256: String?, val by: OtherInstaller? = null) : InstalledApp
 }
 
 /** Ordered by how much attention a project needs. */
@@ -125,8 +129,8 @@ data class ProjectSteps(val sync: Step, val build: Step, val install: Step, val 
         private fun install(probe: ProjectProbe, evidence: ApkEvidence, installed: InstalledApp): Step = when (installed) {
             InstalledApp.NoPackage -> Step(StepState.UNKNOWN, "No APK was downloaded yet")
             InstalledApp.Missing -> Step(StepState.PENDING, "Not found on this phone")
-            is InstalledApp.Found -> evidence.revisions[installed.sha256]?.compared(probe, "Installed from")
-                ?: Step(StepState.UNKNOWN, "The installed version has an unknown origin")
+            is InstalledApp.Found -> (evidence.revisions[installed.sha256]?.compared(probe, "Installed from")
+                ?: Step(StepState.UNKNOWN, "The installed version has an unknown origin")).copy(by = installed.by)
         }
 
         private fun Revision.compared(probe: ProjectProbe, prefix: String): Step {
