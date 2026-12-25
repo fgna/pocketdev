@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import de.fgna.pocketdev.project.ApkApp
 import de.fgna.pocketdev.ui.HEADER_HEIGHT
 import de.fgna.pocketdev.ui.PocketDevHairlineSurface
 import de.fgna.pocketdev.ui.PocketDevTabs
@@ -46,7 +47,7 @@ import de.fgna.pocketdev.ui.QuietButton
 fun OverviewScreen(
     onNavigate: (String) -> Unit,
     onOpen: (projectId: String) -> Unit,
-    onGetApk: (projectId: String) -> Unit,
+    onGetApk: (projectId: String, app: ApkApp?) -> Unit,
     onChecks: (projectId: String) -> Unit,
     vm: OverviewViewModel = viewModel(),
 ) {
@@ -96,7 +97,7 @@ private fun SortMenu(state: OverviewState, onSort: (OverviewSort) -> Unit) {
 }
 
 @Composable
-private fun ProjectCard(project: ProjectOverview, onOpen: (String) -> Unit, onGetApk: (String) -> Unit, onChecks: (String) -> Unit) {
+private fun ProjectCard(project: ProjectOverview, onOpen: (String) -> Unit, onGetApk: (projectId: String, app: ApkApp?) -> Unit, onChecks: (String) -> Unit) {
     val context = LocalContext.current
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth().clickable(onClickLabel = "Open project") { onOpen(project.projectId) }) {
@@ -110,13 +111,14 @@ private fun ProjectCard(project: ProjectOverview, onOpen: (String) -> Unit, onGe
                 style = MaterialTheme.typography.bodySmall, color = quiet,
             )
             StatusSteps(project)
+            project.apps.forEach { AppLine(project, it) { onGetApk(project.projectId, it.app) } }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // A missing number is not zero.
                 project.pullRequestsUrl?.let { url -> QuietButton(onClick = { open(context, url) }) { Text("Pull requests ${project.pullRequests ?: "?"}") } }
                 project.issuesUrl?.let { url -> QuietButton(onClick = { open(context, url) }) { Text("Issues ${project.issues ?: "?"}") } }
                 if ((project.pullRequests ?: 0) > 0) QuietButton(onClick = { onChecks(project.projectId) }) { Text("Checks") }
-                if (project.android && project.suggestion() != Suggestion.NONE) {
-                    TextButton(onClick = { onGetApk(project.projectId) }) { Text("Get APK") }
+                if (project.android && project.apps.isEmpty() && project.suggestion() != Suggestion.NONE) {
+                    TextButton(onClick = { onGetApk(project.projectId, null) }) { Text("Get APK") }
                 }
             }
             project.checkedAtMs?.let { Text("Checked ${age(it)}", style = MaterialTheme.typography.bodySmall, color = quiet) }
@@ -151,8 +153,8 @@ internal fun ProjectStatus(project: ProjectOverview, compact: Boolean, onRefresh
 
 @Composable
 private fun StatusLabel(project: ProjectOverview) = Text(
-    if (project.checking) "Checking…" else project.status.label, style = MaterialTheme.typography.bodyMedium,
-    color = statusColor(project.status),
+    if (project.checking) "Checking…" else project.overall.label, style = MaterialTheme.typography.bodyMedium,
+    color = statusColor(project.overall),
 )
 
 @Composable
@@ -167,12 +169,29 @@ private fun StatusSteps(project: ProjectOverview) {
     if (!project.checking) project.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
     project.steps?.let { steps ->
         StepLine("Sync", steps.sync, project.error != null)
-        if (project.android) {
+        if (project.apps.isNotEmpty()) Unit else if (project.android) {
             StepLine("Build", steps.build, project.error != null)
             StepLine("Install", steps.install, project.error != null)
         } else {
             StepLine("APK", steps.build, false)
         }
+    }
+}
+
+/** One of several apps: only what matters most, and the way to get it. */
+@Composable
+private fun AppLine(project: ProjectOverview, app: AppSteps, onGetApk: () -> Unit) {
+    val own = project.of(app)
+    val suggested = app.used && own.suggestion() != Suggestion.NONE
+    val open = listOf(app.build, app.install).firstOrNull { it.state != StepState.CURRENT }
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(app.app.name, style = MaterialTheme.typography.bodyMedium)
+            if (app.used) StepLine("APK", open ?: app.install, project.error != null)
+            else Text("Not on this phone yet", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (suggested) TextButton(onClick = onGetApk) { Text("Get APK") }
+        else if (!app.used) QuietButton(onClick = onGetApk) { Text("Get APK") }
     }
 }
 

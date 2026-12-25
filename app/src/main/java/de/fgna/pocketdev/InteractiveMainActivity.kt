@@ -299,7 +299,7 @@ private fun PocketDevInteractiveApp(
             OverviewScreen(
                 onNavigate = ::navigate,
                 onOpen = { id -> leaveFor { vm.selectProject(id) } },
-                onGetApk = { id -> leaveFor { vm.getApkFor(id) } },
+                onGetApk = { id, app -> leaveFor { vm.getApkFor(id, app) } },
                 onChecks = { id -> checksFromOverview = true; checksProjectId = id },
             )
         } else {
@@ -313,6 +313,7 @@ private fun PocketDevInteractiveApp(
                 overview = checked.projects,
                 tabsWithNews = news,
                 onRefreshStatus = overview::refresh,
+                onSelectApp = { id, path -> if (vm.selectApp(id, path)) overview.rereadInstalled(id) },
                 vm = vm,
                 onNavigate = ::navigate,
                 settingsPage = settingsPage,

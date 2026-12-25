@@ -108,7 +108,7 @@ class OverviewViewModelTest {
             val store = ApkEvidenceStore(app)
             val server = SshProfileRepository(app).find("default")!!
             val config = projects.load().projects.first { it.id == "phone" }
-            store.save(server, config, store.load(server, config).copy(packageName = "org.example.phone"))
+            store.save(server, config, store.load(server, config).withPackage("build/outputs/apk/app.apk", "org.example.phone"))
             assertEquals(OverviewStatus.INSTALL, phone().status)
             val installed = File(app.filesDir, "base.apk").apply { writeText("one\n") }
             Shadows.shadowOf(app.packageManager).installPackage(PackageInfo().apply {

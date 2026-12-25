@@ -77,7 +77,7 @@ class SuggestionScreenTest {
             val server = SshProfileRepository(app).find("default")!!
             val store = ApkEvidenceStore(app)
             waitFor(button("Get APK", false))
-            store.save(server, config, store.load(server, config).copy(packageName = "org.example.phone"))
+            store.save(server, config, store.load(server, config).withPackage("build/outputs/apk/app.apk", "org.example.phone"))
             refresh()
             waitFor(hasText("Latest APK is not installed yet"))
             waitFor(button("Open APK", true))

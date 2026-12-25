@@ -181,7 +181,10 @@ class NightshiftTest {
         for (shell in listOf("bash", "dash")) {
             val home = java.nio.file.Files.createTempDirectory("pocketdev-nightshift").toFile()
             fun run(script: String): String {
-                val process = ProcessBuilder(shell, "-c", script).redirectErrorStream(true).apply { environment()["HOME"] = home.path }.start()
+                val process = ProcessBuilder(shell, "-c", script).redirectErrorStream(true).apply {
+                    // The machine that runs this test may have Nightshift itself.
+                    environment().putAll(mapOf("HOME" to home.path, "PATH" to "/usr/bin:/bin"))
+                }.start()
                 return process.inputStream.bufferedReader().readText().also { process.waitFor() }
             }
             try {

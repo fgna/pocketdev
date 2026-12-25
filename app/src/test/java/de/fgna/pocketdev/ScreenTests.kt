@@ -1,6 +1,12 @@
 package de.fgna.pocketdev
 
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.waitUntilAtLeastOneExists
 import androidx.lifecycle.ViewModelProvider
 
 /** AndroidX keeps the first application of the process, so later tests would see the settings of earlier ones. */
@@ -14,7 +20,10 @@ internal fun openedTabs(app: android.app.Application): androidx.lifecycle.SavedS
     return androidx.lifecycle.SavedStateHandle(mapOf("tabs.ids" to ids, "tabs.projects" to ids, "tabs.active" to stored.activeProject?.id))
 }
 
-/** Opens a project in the overview. The middle of its card may be covered by a button. */
-internal fun androidx.compose.ui.test.SemanticsNodeInteractionsProvider.openProject(name: String) {
-    onNode(androidx.compose.ui.test.hasText(name).and(androidx.compose.ui.test.hasClickAction())).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+/** Opens a project in the overview once it is listed. The middle of its card may be covered by a button. */
+@OptIn(ExperimentalTestApi::class)
+internal fun ComposeTestRule.openProject(name: String) {
+    val card = hasText(name) and hasClickAction()
+    waitUntilAtLeastOneExists(card, 20_000)
+    onNode(card).performSemanticsAction(SemanticsActions.OnClick)
 }

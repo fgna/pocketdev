@@ -1,6 +1,7 @@
 package de.fgna.pocketdev
 
 import android.app.Application
+import de.fgna.pocketdev.project.ApkApp
 import de.fgna.pocketdev.project.ForgejoTls
 import de.fgna.pocketdev.project.ForgejoConfig
 import de.fgna.pocketdev.project.ForgejoCheck
@@ -217,6 +218,10 @@ data class PocketDevState(
 }
 
 /** The same command field with the results of the previous run removed. */
+/** Get APK leaves its last command in the field. It must not look like one that waits for Run. */
+private fun ProjectSessionState.withoutWorkflowCommand(): CommandUiState =
+    if (workflow != null && command.command.trim() == command.executedCommand) command.copy(command = "") else command
+
 private fun CommandUiState.started() = copy(
     running = true, executedCommand = command.trim(), startedAtMs = null, inputPrompt = null, inputPromptGeneration = 0,
     stdout = "", stderr = "", outputTail = "", outputTruncated = false, discardingCodexLine = false, exitCode = null, connectionError = null,
@@ -849,23 +854,40 @@ class PocketDevViewModel(
         val state = _state.value
         val tabId = state.pendingApkTabId ?: return
         if (tabId != state.activeTabId || path !in state.pendingApkChoices) return
-        val activeProjectId = state.tabSelection.activeTab?.projectId ?: return
-        val project = state.projects.firstOrNull { it.id == activeProjectId } ?: return
-        ApkArtifactPath.validateOptional(path)
-        val collection = runCatching { projectRepository.upsert(project.copy(apkPath = path), makeActive = false) }.getOrElse { error ->
-            // Keep the choices open so the same APK can be chosen again once storage allows it.
-            updateSession(tabId) { it.copy(artifact = it.artifact.copy(error = saveFailureMessage(error))) }
-            return
+        val project = state.tabSelection.activeTab?.projectId ?: return
+        // Keep the choices open so the same APK can be chosen again once storage allows it.
+        if (!selectApp(project, path)) return
+        dismissApkChoices()
+        if (state.pendingApkResumesWorkflow) getApk() else downloadLatestApk()
+    }
+
+    /** Remembers which APK of a project is meant. False if that is not possible now; the active tab then says why. */
+    fun selectApp(projectId: String, path: String): Boolean {
+        val state = _state.value
+        val project = state.projects.firstOrNull { it.id == projectId } ?: return false
+        if (project.apkPath == path) return true
+        fun refuse(message: String): Boolean {
+            state.activeTabId?.let { tabId -> updateSession(tabId) { it.copy(artifact = it.artifact.copy(error = message)) } }
+            return false
         }
+        val tabs = state.tabSelection.tabs.filter { it.projectId == projectId }
+        if (tabs.any { tab -> state.sessions[tab.id]?.let { it.artifact.downloading || it.workflow?.running == true } == true }) {
+            return refuse("Wait until Get APK has finished in this project.")
+        }
+        ApkArtifactPath.validateOptional(path)
+        // Older evidence names only one package, which belongs to the app that was chosen until now.
+        state.servers.firstOrNull { it.id == project.serverId }?.let { server -> apkEvidence.save(server, project, apkEvidence.load(server, project)) }
+        val collection = runCatching { projectRepository.upsert(project.copy(apkPath = path), makeActive = false) }
+            .getOrElse { return refuse(saveFailureMessage(it)) }
         updateState {
             it.copy(
                 projects = collection.projects,
-                project = it.project?.takeIf { current -> current.id == project.id }?.copy(apkPath = path) ?: it.project,
-                pendingApkChoices = emptyList(),
-                pendingApkTabId = null,
+                project = it.project?.takeIf { current -> current.id == projectId }?.copy(apkPath = path) ?: it.project,
             )
         }
-        if (state.pendingApkResumesWorkflow) getApk() else downloadLatestApk()
+        // What was fetched belongs to the other app.
+        tabs.forEach { tab -> updateSession(tab.id) { it.copy(command = it.withoutWorkflowCommand(), artifact = ArtifactDownloadState(), workflow = null) } }
+        return true
     }
 
     private class ApkTarget(val profile: SshProfile, val secret: String, val project: ProjectConfig, val tabId: String)
@@ -920,7 +942,7 @@ class PocketDevViewModel(
             expectedSha256 = expectedSha256,
         )
         withContext(Dispatchers.IO) { InstalledPackage.nameOf(getApplication(), downloaded.localFile) }?.let { name ->
-            apkEvidence.save(target.profile, target.project, apkEvidence.load(target.profile, target.project).copy(packageName = name))
+            apkEvidence.save(target.profile, target.project, apkEvidence.load(target.profile, target.project).withPackage(downloaded.path, name))
         }
         updateSession(target.tabId) {
             it.copy(
@@ -953,7 +975,7 @@ class PocketDevViewModel(
         updateSession(tabId) {
             it.copy(
                 run = it.run + 1, workingDirectory = target.project.remotePath, findsGradle = false, needsAndroidSdk = false, gradleMissing = false,
-                command = it.command.started().copy(executedCommand = null), artifact = ArtifactDownloadState(), workflow = ApkWorkflow(),
+                command = it.withoutWorkflowCommand().started().copy(executedCommand = null), artifact = ArtifactDownloadState(), workflow = ApkWorkflow(),
             )
         }
         val runner = ApkWorkflowRunner(target.project.remotePath, target.project.apkPath, action("test"), action("build"), workflowHost(target))
@@ -1007,8 +1029,9 @@ class PocketDevViewModel(
     }
 
     /** Opens the project and starts Get APK, unless its commands ask for a confirmation in the workspace first. */
-    fun getApkFor(projectId: String) {
+    fun getApkFor(projectId: String, app: ApkApp? = null) {
         selectProject(projectId)
+        if (app != null && !selectApp(projectId, app.path.orEmpty())) return
         val state = _state.value
         val project = state.projects.firstOrNull { it.id == projectId } ?: return
         val steps = runCatching { ProjectCommandBuilder.availableActions(project, state.actionProfiles) }.getOrDefault(emptyList())

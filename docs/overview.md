@@ -18,6 +18,8 @@ A check downloads new commits of main without changing `origin/main`. It never p
 
 Projects without an Android app show this under **APK** and have only the Sync stage. **Get APK** appears once a check has found an Android app: its Gradle files use the Android plugin, an APK exists, or the project has its own Build command. An app that was never built shows **No APK built yet**. The project itself also hides its **Get APK** button then; it stays available under **More**.
 
+If a project has [several apps](get-apk.md#several-apps-in-one-project), each is listed with its own state and its own **Get APK**. An app that you never downloaded with PocketDev says **Not on this phone yet** and does not affect the status of the project.
+
 ## When the state is unknown
 
 PocketDev recognizes an APK by its SHA-256 and remembers the commit when **Get APK** builds it. For installed apps it reads the installed file itself. A download or an opened installer does not count as installed.

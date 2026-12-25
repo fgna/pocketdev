@@ -10,6 +10,7 @@ import de.fgna.pocketdev.data.ApkEvidenceStore
 import de.fgna.pocketdev.data.ProjectConfigRepository
 import de.fgna.pocketdev.data.RepositorySettingsStore
 import de.fgna.pocketdev.data.SshProfileRepository
+import de.fgna.pocketdev.project.ApkApps
 import de.fgna.pocketdev.project.ForgejoApi
 import de.fgna.pocketdev.project.GitProvider
 import de.fgna.pocketdev.project.GradleWrapper
@@ -207,15 +208,19 @@ class OverviewViewModel(application: Application) : AndroidViewModel(application
         val project = entry.project
         val probe = check?.let { ProjectProbeScript.probe(it.report) }
         val hasApp = probe?.let(entry::hasApp) ?: entry.android
+        val known = entry.server?.let { server -> evidence.load(server, project) }
+        val apps = if (!hasApp || probe == null || known == null) emptyList() else
+            ApkApps.of(probe.apks.keys, project.apkPath, project.name).takeIf { it.size > 1 }.orEmpty()
         val steps = probe?.let {
-            val known = entry.server?.let { server -> evidence.load(server, project) } ?: return@let null
-            val installed = if (hasApp) InstalledPackage.read(getApplication(), known.packageName) else InstalledApp.NoPackage
+            if (known == null) return@let null
+            val installed = if (hasApp) InstalledPackage.read(getApplication(), known.packageOf(project.apkPath)) else InstalledApp.NoPackage
             ProjectSteps.of(it, hasApp, project.apkPath, known, installed)
         }
         val web = entry.endpoint?.let { runCatching { it.web(project.githubRepository) }.getOrNull() }
         return ProjectOverview(
             projectId = project.id, name = project.name, server = entry.server?.label ?: "No server", android = hasApp,
-            steps = steps, mainAtMs = probe?.upstreamAtMs,
+            steps = steps, apps = if (apps.isEmpty()) emptyList() else ProjectSteps.apps(probe!!, apps, known!!) { InstalledPackage.read(getApplication(), it) },
+            mainAtMs = probe?.upstreamAtMs,
             pullRequests = check?.pullRequests, issues = check?.issues,
             pullRequestsUrl = web?.let { "$it/pulls" }, issuesUrl = web?.let { "$it/issues" },
             checkedAtMs = check?.atMs, error = problem,

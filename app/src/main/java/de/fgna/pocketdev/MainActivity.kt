@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
@@ -18,6 +19,7 @@ import androidx.compose.ui.text.font.FontWeight
 import de.fgna.pocketdev.nightshift.NightshiftState
 import de.fgna.pocketdev.overview.OverviewStatus
 import de.fgna.pocketdev.overview.Suggestion
+import de.fgna.pocketdev.project.ApkApps
 import de.fgna.pocketdev.ui.HEADER_HEIGHT
 import de.fgna.pocketdev.ui.QuietButton
 import de.fgna.pocketdev.ui.SuggestedButton
@@ -115,6 +117,7 @@ fun PocketDevApp(
     onAcceptance: (projectId: String) -> Unit = {},
     overview: List<ProjectOverview> = emptyList(),
     onRefreshStatus: (projectId: String) -> Unit = {},
+    onSelectApp: (projectId: String, path: String) -> Unit = { _, _ -> },
 ) {
     val state by vm.state.collectAsState()
     val context = LocalContext.current
@@ -232,6 +235,7 @@ fun PocketDevApp(
                 onGetApk = { withLanPermission { vm.getApk() } },
                 overview = overview,
                 onRefreshStatus = onRefreshStatus,
+                onSelectApp = onSelectApp,
                 onUseWithoutAndroid = vm::useWithoutAndroid,
                 onDownloadArtifact = { withLanPermission { vm.downloadLatestApk() } },
                 onOpenArtifact = { path -> scope.launch { openApk(context, path) } },
@@ -263,12 +267,18 @@ fun PocketDevApp(
                         modifier = Modifier.verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text("Multiple APKs were found. Select the one to download and remember for this project.")
+                        Text("Several APKs were found. Choose the one to download. You can change to another app in the project.")
+                        val modules = state.pendingApkChoices.map(ApkApps::module).distinct()
                         state.pendingApkChoices.forEach { path ->
                             TextButton(
                                 onClick = { vm.chooseApk(path) },
                                 modifier = Modifier.fillMaxWidth(),
-                            ) { Text(path) }
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    if (modules.size > 1) Text(ApkApps.name(ApkApps.module(path), state.project?.name.orEmpty()))
+                                    Text(path, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
                         }
                     }
                 },
@@ -398,6 +408,7 @@ private fun PocketDevHome(
     onGetApk: () -> Unit,
     overview: List<ProjectOverview>,
     onRefreshStatus: (projectId: String) -> Unit,
+    onSelectApp: (projectId: String, path: String) -> Unit,
     onUseWithoutAndroid: () -> Unit,
     onDownloadArtifact: () -> Unit,
     onOpenArtifact: (String) -> Unit,
@@ -600,7 +611,13 @@ private fun PocketDevHome(
                                 Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                             }
 
-                            val status = overview.firstOrNull { it.projectId == project.id }
+                            val status = overview.firstOrNull { it.projectId == project.id }?.showing(project.apkPath)
+                            if (status?.apps?.isNotEmpty() == true) Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                status.apps.forEach { (app) ->
+                                    val chosen = project.apkPath.isNotBlank() && app.module == ApkApps.module(project.apkPath)
+                                    FilterChip(chosen, { if (!chosen) onSelectApp(project.id, app.path.orEmpty()) }, { Text(app.name) }, enabled = !busy)
+                                }
+                            }
                             status?.let { ProjectStatus(it, compact = state.workflow != null, onRefresh = { onRefreshStatus(project.id) }) }
 
                             val actionsResult = remember(project, state.actionProfiles) {

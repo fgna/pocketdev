@@ -8,8 +8,12 @@ internal object GradleWrapper {
     /** Whether a Gradle command names the variant of this APK, such as assembleDebug and outputs/apk/debug/app.apk. */
     fun builds(command: String, apkPath: String): Boolean {
         val variant = apkPath.substringAfter("/outputs/apk/", "").substringBeforeLast('/', "").replace("/", "")
-        return variant.isNotEmpty() && "gradle" in command && Regex("(assemble|install)[A-Za-z0-9]*").findAll(command)
-            .any { it.value.endsWith(variant, ignoreCase = true) }
+        val module = ApkApps.module(apkPath)
+        return variant.isNotEmpty() && "gradle" in command && Regex("(?<![A-Za-z0-9_-]):?((?:[A-Za-z0-9_.-]+:)*)((?:assemble|install)[A-Za-z0-9]*)").findAll(command).any {
+            // A task such as :phone:assembleDebug builds only this app.
+            val only = it.groupValues[1].removeSuffix(":").replace(':', '/')
+            it.groupValues[2].endsWith(variant, ignoreCase = true) && (only.isEmpty() || module == only || module.endsWith("/$only"))
+        }
     }
 
     private const val MARKER = "POCKETDEV_GRADLEW:"

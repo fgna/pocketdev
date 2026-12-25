@@ -1,5 +1,7 @@
 package de.fgna.pocketdev.workflow
 
+import de.fgna.pocketdev.project.ApkApps
+
 enum class ApkStage(val label: String) {
     CHECK("Check changes"),
     TEST("Tests"),
@@ -50,9 +52,14 @@ data class ApkEvidence(
     val apks: Map<String, String> = emptyMap(),
     /** Which commit an APK was built from, by its SHA-256. Unlike a reusable result, this stays true. */
     val revisions: Map<String, Revision> = emptyMap(),
-    /** The package name in the latest downloaded APK. */
-    val packageName: String? = null,
+    /** The package name in the latest downloaded APK of each app, by its module. "" stands for the only app. */
+    val packages: Map<String, String> = emptyMap(),
 ) {
+    /** The package behind an APK path. Without a path, the project has to have only one app. */
+    fun packageOf(path: String): String? = if (path.isBlank()) packages.values.singleOrNull() else packages[ApkApps.module(path)]
+
+    fun withPackage(path: String, name: String): ApkEvidence = copy(packages = packages - "" + (ApkApps.module(path) to name))
+
     fun withRevision(apks: Collection<String>, revision: Revision): ApkEvidence {
         val added = apks.associateWith { revision }
         return copy(revisions = ((revisions - added.keys).entries.map { it.toPair() } + added.toList()).takeLast(MAX_REVISIONS).toMap())

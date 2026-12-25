@@ -136,10 +136,29 @@ internal object ApkWorkflowScripts {
     }
 
     /** SHA-256 and project-relative path of every APK that can be chosen. */
-    fun listApks(projectPath: String, configured: String): String = enter(projectPath) +
-        "find . -type f -name '*.apk' -path '*/build/outputs/apk/*' -exec sha256sum {} +\n" +
-        (if (configured.isBlank()) "" else ProjectCommandBuilder.shellQuote(configured).let { "if [ -f $it ]; then sha256sum -- $it; fi\n" }) +
+    fun listApks(projectPath: String, configured: String): String = enter(projectPath) + findApks +
+        "\npocketdev_apks | while IFS= read -r apk; do if [ -n \"\$apk\" ]; then sha256sum \"\$apk\"; fi; done\n" +
+        (if (configured.isBlank()) "" else ProjectCommandBuilder.shellQuote(configured).let {
+            "if [ -f $it ] && { pocketdev_has_module $it || [ -z \"\$(pocketdev_apks)\" ]; }; then sha256sum -- $it; fi\n"
+        }) +
         "exit 0"
+
+    /**
+     * Defines pocketdev_apks. After changing to a branch without some app, Git leaves the build folder of that app
+     * behind. Its APK is not offered as long as there is another one, because no build renews it.
+     */
+    val findApks = shell(
+        """
+        pocketdev_has_module() {
+          case "@1" in */build/outputs/apk/*) ls -A "./@{1%%/build/outputs/apk/*}" | grep -qvxE 'build|[.]gradle|[.]kotlin|[.]cxx' ;; *) true ;; esac
+        }
+        pocketdev_apks() {
+          found="@(find . -type f -name '*.apk' -path '*/build/outputs/apk/*' -print | sort)"
+          kept="@(printf '%s\n' "@found" | while IFS= read -r apk; do if [ -n "@apk" ] && pocketdev_has_module "@apk"; then printf '%s\n' "@apk"; fi; done)"
+          printf '%s\n' "@{kept:-@found}"
+        }
+        """,
+    )
 
     /** When a file was written, in the time zone of the server. */
     fun modified(projectPath: String, path: String): String = enter(projectPath) +

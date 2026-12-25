@@ -110,7 +110,7 @@ internal fun ProjectEditorPage(
                 value = state.apkPath,
                 onValueChange = { value -> onChange { it.copy(apkPath = value) } },
                 label = { Text("APK path relative to project (optional)") },
-                supportingText = { Text("Example: android/app/build/outputs/apk/debug/app-debug.apk. Leave blank only when the project produces one APK.") },
+                supportingText = { Text("Example: android/app/build/outputs/apk/debug/app-debug.apk. Leave blank to choose in the project if there are several.") },
                 isError = !apkPathValid,
             )
         }
