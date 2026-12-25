@@ -427,6 +427,10 @@ class WorkspaceFlowTest {
             // The dot depends on whether the other terminal has already said something.
             fun terminal(name: String) = compose.onNode((hasText(name) or hasText("● $name")) and hasClickAction())
             fun input() = compose.onNode(hasSetTextAction() and hasText("Command or reply"))
+            // Typing goes straight into the terminal unless the text field is chosen.
+            waitFor("Use text field")
+            input().assertDoesNotExist()
+            click("Use text field")
             input().performTextInput("draft")
             compose.onNodeWithContentDescription("New terminal").performClick()
             waitFor("app 2")

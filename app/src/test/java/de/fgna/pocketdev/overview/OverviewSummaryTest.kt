@@ -110,7 +110,7 @@ class OverviewSummaryTest {
             servers = listOf(SshProfile("devbox", username = "dev"), SshProfile("testbox", username = "dev", id = "two")),
             connections = mapOf("two" to ServerConnection(sshStatus = ServiceStatus(CheckState.FAILED))),
         )
-        compose.setContent { PocketDevTheme { Surface(color = MaterialTheme.colorScheme.background) { SettingsMenu(state, LocalPortForwardState.Stopped, NightshiftState(), 2, { opened += it }, {}) } } }
+        compose.setContent { PocketDevTheme { Surface(color = MaterialTheme.colorScheme.background) { SettingsMenu(state, LocalPortForwardState.Stopped, NightshiftState(), 2, false, {}, { opened += it }, {}) } } }
         picture("more-new")
         compose.onNodeWithText("2 open").assertExists()
         compose.onNodeWithText("1 of 2 not connected").performClick()

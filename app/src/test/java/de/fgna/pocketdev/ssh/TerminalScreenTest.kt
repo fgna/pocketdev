@@ -18,6 +18,21 @@ class TerminalScreenTest {
         assertEquals("reset", block, screen.typed(block))
     }
 
+    @Test fun fishSuggestionCanBeStyledBeyondTheCursor() {
+        val screen = TerminalScreen(32, 5)
+        screen.consume("> git sw\u001b[38;5;245mitch main\u001b[0m\u001b[9D")
+        val frame = screen.display()
+        assertEquals("> git switch main", frame.text)
+        assertEquals(8..8, frame.cursor)
+        assertEquals(TerminalSpan(8, 17, TerminalStyle(foreground = 0x8A8A8A)), frame.spans.single())
+        assertEquals("> git sw", screen.textBeforeCursor())
+
+        screen.consume("\u001b[K\u001b[?25l")
+        assertEquals("> git sw", screen.display().text)
+        assertTrue(screen.display().spans.isEmpty())
+        assertNull(screen.display().cursor)
+    }
+
     @Test fun cursorAddressingAndErase() {
         val screen = TerminalScreen(20, 5)
         screen.accept("hello\u001b[2;3Hworld")

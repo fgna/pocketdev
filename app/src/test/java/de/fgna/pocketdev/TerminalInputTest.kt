@@ -1,5 +1,22 @@
 package de.fgna.pocketdev
 
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.InterceptPlatformTextInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.awaitCancellation
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.key
@@ -33,7 +50,7 @@ class TerminalInputTest {
     private fun show() = compose.setContent {
         key(session) {
             androidx.compose.foundation.layout.Column {
-                TerminalInput(true, secret, { line, done -> sent += line; if (accept) done() }, { sent += it }, {}, { sent += "^C" })
+                TerminalInput(true, secret, { line, done -> sent += line; if (accept) done() }, { sent += it }, { _, _ -> }, { sent += "^C" }, onNoSecret = { secret = false })
             }
         }
     }
@@ -42,6 +59,167 @@ class TerminalInputTest {
         .or(SemanticsMatcher("editable text is '$shown'") {
             it.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.EditableText) { null }?.text == shown
         }))
+
+    @Test fun keysAreTheSameWithAndWithoutTheTextField() {
+        compose.setContent {
+            Column(Modifier.width(360.dp)) {
+                TerminalKeys(
+                    true, false, { sent += it }, { key, modifier -> sent += key.sequence(false, modifier) },
+                    onInterrupt = { sent += "^C" }, onPaste = { sent += "paste" }, onEnter = { sent += "\r" },
+                )
+            }
+        }
+        // In reach without scrolling, also on a narrow phone.
+        for (key in listOf("Ctrl-C", "Tab", "→", "Enter ↵")) compose.onNodeWithText(key).assertIsDisplayed().performClick()
+        assertEquals(listOf("^C", "\t", "\u001b[C", "\r"), sent)
+        sent.clear()
+        for (key in listOf("Alt →", "Paste", "⇧Tab", "Ctrl-X")) compose.onNodeWithText(key).performScrollTo().performClick()
+        assertEquals(listOf("\u001b[1;3C", "paste", "\u001b[Z", "\u0018"), sent)
+    }
+
+    @Test fun pocketDevKeyboardTypesAndKeepsItsKeysLargeEnough() {
+        var height by mutableStateOf(TERMINAL_KEYBOARD_HEIGHT)
+        var hidden = false
+        compose.setContent { Column(Modifier.width(360.dp)) { TerminalKeyboard(true, height, { hidden = true }) { sent += it } } }
+        for (key in listOf("g", "Shift", "G", "g", "Space", "Backspace")) compose.onNodeWithContentDescription(key).assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals(listOf("g", "G", "g", " ", "\u007f"), sent)
+        compose.onNodeWithText("123").performClick()
+        for (key in listOf("ä", "1")) compose.onNodeWithText(key).performClick()
+        assertEquals(listOf("ä", "1"), sent.takeLast(2))
+        compose.onNodeWithText("ABC").performClick()
+        // On a low screen the letters scroll, and Hide stays visible.
+        height = 120.dp
+        compose.waitForIdle()
+        compose.onNodeWithText("m").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals("m", sent.last())
+        compose.onNodeWithText("Hide").assertIsDisplayed().performClick()
+        assertTrue(hidden)
+    }
+
+    /** A question for a secret that is none must not end the typing. */
+    @Test fun aWrongAlarmCanBeDismissed() {
+        secret = true
+        show()
+        compose.onNodeWithText("Not a secret").performClick()
+        compose.waitForIdle()
+        assertFalse(secret)
+        compose.onNodeWithText("Not a secret").assertDoesNotExist()
+    }
+
+    @Test fun resizingForKeyboardKeepsThePromptInTheViewportWithoutNewOutput() {
+        val history = (1..45).joinToString("\n") { "History line $it" } + "\n"
+        val transcript = history + "fish> git sw" + (1..22).joinToString("") { "\nSuggestion $it" }
+        var expanded by mutableStateOf(false)
+        var systemKeyboardShown by mutableStateOf(false)
+        compose.setContent {
+            Column(Modifier.height(if (systemKeyboardShown) 250.dp else 440.dp)) {
+                TerminalOutput(
+                    text = AnnotatedString(transcript), cursorOffset = history.length + 10, follow = true,
+                    modifier = Modifier.weight(1f).testTag("terminal-viewport"),
+                )
+                if (expanded) TerminalKeyboard(true, 240.dp, { expanded = false }) {}
+            }
+        }
+        fun promptViewportHeight(): Dp {
+            val viewport = compose.onNodeWithTag("terminal-viewport").getUnclippedBoundsInRoot()
+            val output = compose.onNodeWithText(transcript)
+            val layout = mutableListOf<TextLayoutResult>()
+            output.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layout) }
+            val top = output.getUnclippedBoundsInRoot().top
+            val line = layout.single().getLineForOffset(history.length)
+            with(compose.density) {
+                val promptTop = top + layout.single().getLineTop(line).toDp()
+                val promptBottom = top + layout.single().getLineBottom(line).toDp()
+                assertTrue("Prompt is above the visible area", promptTop >= viewport.top)
+                assertTrue("Prompt is below the visible area", promptBottom <= viewport.bottom)
+            }
+            return viewport.bottom - viewport.top
+        }
+
+        val initialHeight = promptViewportHeight()
+        compose.runOnIdle { expanded = true }
+        assertTrue(promptViewportHeight() < initialHeight)
+        compose.onNodeWithText("Hide").performClick()
+        assertEquals(initialHeight, promptViewportHeight())
+        compose.runOnIdle { systemKeyboardShown = true }
+        compose.onNodeWithText("Hide").assertDoesNotExist()
+        assertTrue(promptViewportHeight() < initialHeight)
+        compose.runOnIdle { systemKeyboardShown = false }
+        assertEquals(initialHeight, promptViewportHeight())
+    }
+
+    @Test fun systemKeyboardStartsOnRequestAndSendsTextLive() {
+        var requested by mutableStateOf(false)
+        var connection: InputConnection? = null
+        compose.setContent {
+            InterceptPlatformTextInput(interceptor = { request, _ ->
+                connection = request.createInputConnection(EditorInfo())
+                try {
+                    awaitCancellation()
+                } finally {
+                    connection = null
+                }
+            }) {
+                val focus = androidx.compose.runtime.remember { FocusRequester() }
+                TerminalSystemInput(
+                    buffer = androidx.compose.runtime.remember { TerminalImeBuffer() },
+                    systemKeyboard = requested,
+                    onSend = { sent += it },
+                    onType = { sent += it },
+                    onEnter = { sent += "\r" },
+                    modifier = Modifier.focusRequester(focus),
+                )
+                androidx.compose.runtime.LaunchedEffect(Unit) { focus.requestFocus() }
+            }
+        }
+        compose.runOnIdle {
+            assertNull(connection)
+            requested = true
+        }
+        compose.runOnIdle { checkNotNull(connection).commitText("git ", 1) }
+        compose.runOnIdle { checkNotNull(connection).setComposingText("st", 1) }
+        compose.runOnIdle {
+            assertEquals("each letter is sent at once", listOf("git ", "st"), sent)
+            checkNotNull(connection).setComposingText("sta😀", 1)
+        }
+        // The keyboard replaces the word by its suggestion.
+        compose.runOnIdle { checkNotNull(connection).commitText("status", 1) }
+        compose.runOnIdle { checkNotNull(connection).deleteSurroundingText(1, 0) }
+        compose.runOnIdle { checkNotNull(connection).commitText("a\n\tb", 1) }
+        compose.runOnIdle { checkNotNull(connection).performEditorAction(EditorInfo.IME_ACTION_SEND) }
+        compose.runOnIdle {
+            assertEquals(listOf("git ", "st", "a😀", "\u007f", "tus", "\u007f", "a\n\tb", "\r"), sent)
+            requested = false
+        }
+        compose.runOnIdle { assertNull(connection) }
+    }
+
+    @Test fun hardwareKeysUseTerminalSequences() {
+        val hardware = TerminalHardwareKeys({ sent += it }, { key, modifier -> sent += key.sequence(true, modifier) })
+        fun press(keyCode: Int, modifiers: Int = 0) = hardware.handle(
+            android.view.KeyEvent(0, 0, android.view.KeyEvent.ACTION_DOWN, keyCode, 0, modifiers),
+        )
+        assertTrue(press(android.view.KeyEvent.KEYCODE_DPAD_RIGHT))
+        assertTrue(press(android.view.KeyEvent.KEYCODE_DPAD_RIGHT, android.view.KeyEvent.META_ALT_ON))
+        assertTrue(press(android.view.KeyEvent.KEYCODE_TAB, android.view.KeyEvent.META_SHIFT_ON))
+        assertTrue(press(android.view.KeyEvent.KEYCODE_ENTER))
+        assertEquals(listOf("\u001bOC", "\u001b[1;3C", "\u001b[Z", "\r"), sent)
+    }
+
+    @Test fun settingsSwitchShowsTheActiveKeyboardAndPersistsTheChoice() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val vm = TerminalsViewModel(app)
+        compose.setContent {
+            val state by vm.state.collectAsState()
+            TerminalKeyboardSetting(state.usePocketDevKeyboard, vm::setPocketDevKeyboard)
+        }
+        compose.onNodeWithText("Off: the Android keyboard is used", substring = false).assertExists()
+        compose.onNodeWithText("PocketDev terminal keyboard").assertIsOff().performClick()
+        compose.onNodeWithText("PocketDev terminal keyboard").assertIsOn()
+        assertTrue(TerminalsViewModel(app).state.value.usePocketDevKeyboard)
+        compose.onNodeWithText("PocketDev terminal keyboard").performClick()
+        assertFalse(TerminalsViewModel(app).state.value.usePocketDevKeyboard)
+    }
 
     @Test fun buttonNamesWhatIsSent() {
         show()
@@ -110,7 +288,7 @@ class TerminalInputTest {
         compose.setContent {
             androidx.compose.foundation.layout.Column {
                 TerminalStatus(connected, activity)
-                TerminalInput(connected, false, { _, _ -> }, {}, {}, { sent += "^C" }, commandRunning = activity == ShellActivity.RUNNING)
+                TerminalInput(connected, false, { _, _ -> }, {}, { _, _ -> }, { sent += "^C" }, commandRunning = activity == ShellActivity.RUNNING)
             }
         }
         fun shows(status: String, highlighted: Boolean) {
