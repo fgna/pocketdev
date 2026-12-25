@@ -6,7 +6,7 @@ Install Nightshift on the server first. Then open **More → Nightshift** and tu
 
 | Part | What you can do |
 |---|---|
-| **Run** | See the current step and the log, start or stop a run, and set a time for every night. A run belongs to the server and goes on without PocketDev. |
+| **Run** | See the current step and the log, start or stop a run, and set a time for every night. A run belongs to the server and goes on without PocketDev. If a chosen agent has used up its limit, PocketDev says until when and suggests another one. It also says if an agent has to log in again on the server. |
 | **Agents** | Choose who implements and who reviews, or leave it to Nightshift. See what is left of each subscription. |
 | **Models** | Under **More → Nightshift**, choose the models of Claude and Codex. With a second model, an agent may review its own work if no other subscription is free. |
 | **Repositories** | Choose from the GitHub projects in PocketDev what Nightshift works on. Nightshift finds the test command of Android, Node and Python projects itself. Removing a repository leaves its issues, branches and folders alone. |
