@@ -21,6 +21,7 @@ The line **Tests before the build** below **Get APK** opens the list of tests th
 
 - **Project tests**: the project's Test command. Only this one is on at first.
 - The checks from `.pocketdev/checks.json`, see [Checks before merge](checks-before-merge.md).
+- **npm test**, also with pnpm or yarn, for each `package.json` with a `test` script, if there is no `.pocketdev/checks.json`.
 - **Playwright**, if there is a Playwright configuration and no `.pocketdev/checks.json`.
 - **Android emulator**, if the repository has a script `scripts/emulator-test.sh`.
 
