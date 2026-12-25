@@ -4,7 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -18,6 +17,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -49,8 +49,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -58,9 +56,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -141,7 +137,7 @@ internal fun PtyTerminalScreen(vm: TerminalsViewModel, onNavigate: (String) -> U
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         // Drafts, selections and scroll positions never move to another terminal.
-        key(terminal.id) { TerminalPage(terminal, live) }
+        key(terminal.id) { TerminalPage(terminal, live, state.usePocketDevKeyboard) }
     }
 }
 
@@ -154,14 +150,14 @@ private fun TerminalTab(terminal: OpenTerminal, selected: Boolean, news: Boolean
 }
 
 @Composable
-private fun ColumnScope.TerminalPage(terminal: OpenTerminal, state: PtyTerminalState) {
+private fun ColumnScope.TerminalPage(terminal: OpenTerminal, state: PtyTerminalState, usePocketDevKeyboard: Boolean) {
     val vm = terminal.controller
-    var liveInput by vm.liveInput
-    var pocketDevKeyboardOpen by remember(state.session) { mutableStateOf(false) }
-    var systemKeyboardRequested by remember(state.session) { mutableStateOf(false) }
+    var pocketDevKeyboardOpen by remember(state.session, usePocketDevKeyboard) { mutableStateOf(false) }
+    var systemKeyboardRequested by remember(state.session, usePocketDevKeyboard) { mutableStateOf(false) }
     var selectionSnapshot by remember { mutableStateOf<String?>(null) }
-    val live = liveInput && !state.secretPrompt
-    val focused = live && state.running && selectionSnapshot == null
+    var manualSecretReply by remember(state.session) { mutableStateOf(false) }
+    val secretReply = state.running && (state.secretPrompt || manualSecretReply)
+    val focused = !secretReply && state.running && selectionSnapshot == null
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val ime = remember(state.session, focused) { TerminalImeBuffer() }
@@ -174,11 +170,14 @@ private fun ColumnScope.TerminalPage(terminal: OpenTerminal, state: PtyTerminalS
         vm.pressLive(arrow, modifiers)
     }
     val hardware = remember(ime) { TerminalHardwareKeys(::sendFromTerminal, ::pressFromTerminal) }
-    val showSystemKeyboard: () -> Unit = {
+    val showKeyboard: () -> Unit = {
         focusRequester.requestFocus()
-        if (systemKeyboardRequested) keyboard?.show() else systemKeyboardRequested = true
+        when {
+            usePocketDevKeyboard -> pocketDevKeyboardOpen = true
+            systemKeyboardRequested -> keyboard?.show()
+            else -> systemKeyboardRequested = true
+        }
     }
-    val secretDraft = remember(state.session) { mutableStateOf("") }
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val cell = textMeasurer.measure("M\nM", style = TERMINAL_TEXT_STYLE)
@@ -188,13 +187,14 @@ private fun ColumnScope.TerminalPage(terminal: OpenTerminal, state: PtyTerminalS
     LaunchedEffect(focused) {
         if (focused) focusRequester.requestFocus() else systemKeyboardRequested = false
     }
-    LaunchedEffect(state.secretPrompt) {
-        if (state.secretPrompt) {
+    LaunchedEffect(secretReply) {
+        if (secretReply) {
+            keyboard?.hide()
             pocketDevKeyboardOpen = false
             selectionSnapshot = null
         }
     }
-    BackHandler(enabled = live && pocketDevKeyboardOpen) { pocketDevKeyboardOpen = false }
+    BackHandler(enabled = !secretReply && pocketDevKeyboardOpen) { pocketDevKeyboardOpen = false }
     BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 6.dp)) {
         val keyboardHeight = (maxHeight - 164.dp).coerceIn(0.dp, 270.dp)
         Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -204,22 +204,22 @@ private fun ColumnScope.TerminalPage(terminal: OpenTerminal, state: PtyTerminalS
                     modifier = Modifier.weight(1f),
                 )
                 if (!state.running) TextButton(onClick = vm::reconnect) { Text("Reconnect") }
-                if (!state.secretPrompt) QuietButton(onClick = {
-                    keyboard?.hide()
-                    liveInput = !liveInput
-                    pocketDevKeyboardOpen = false
-                }) { Text(if (liveInput) "Draft" else "Live input") }
+                if (focused) QuietButton(onClick = { manualSecretReply = true }) { Text("Secret reply") }
                 QuietButton(enabled = selectionSnapshot != null || state.output.isNotEmpty(), onClick = {
                     selectionSnapshot = if (selectionSnapshot == null) state.output else null
                 }) { Text(if (selectionSnapshot == null) "Select text" else "Resume live") }
             }
             state.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-            val showOnTap by rememberUpdatedState(showSystemKeyboard)
-            val liveTap = if (focused) Modifier.pointerInput(pocketDevKeyboardOpen) {
-                detectTapGestures {
-                    if (pocketDevKeyboardOpen) focusRequester.requestFocus() else showOnTap()
+            val showOnTap by rememberUpdatedState(showKeyboard)
+            val liveTap = if (focused) Modifier
+                .pointerInput(Unit) { detectTapGestures { showOnTap() } }
+                .semantics {
+                    onClick(label = "Show terminal keyboard") {
+                        showOnTap()
+                        true
+                    }
                 }
-            } else Modifier
+            else Modifier
             val display = state.display
             val snapshot = selectionSnapshot
             val text = remember(display, snapshot, state.output, state.running, focused) {
@@ -243,10 +243,24 @@ private fun ColumnScope.TerminalPage(terminal: OpenTerminal, state: PtyTerminalS
                     },
             )
             key(state.session) {
-                if (live) {
+                if (secretReply) {
+                    TerminalSecretInput(
+                        onReply = { reply ->
+                            manualSecretReply = false
+                            vm.sendLine(reply)
+                        },
+                        onInterrupt = {
+                            manualSecretReply = false
+                            vm.interrupt()
+                        },
+                        onDiscard = if (manualSecretReply && !state.secretPrompt) {
+                            { manualSecretReply = false }
+                        } else null,
+                    )
+                } else {
                     if (focused) TerminalSystemInput(
                         buffer = ime,
-                        systemKeyboard = systemKeyboardRequested && !pocketDevKeyboardOpen,
+                        systemKeyboard = systemKeyboardRequested && !usePocketDevKeyboard,
                         onSend = vm::sendLive,
                         onEnter = vm::enterLive,
                         modifier = Modifier.focusRequester(focusRequester)
@@ -256,30 +270,14 @@ private fun ColumnScope.TerminalPage(terminal: OpenTerminal, state: PtyTerminalS
                         enabled = focused && state.display != null,
                         keyboardOpen = pocketDevKeyboardOpen,
                         maxKeyboardHeight = keyboardHeight,
-                        onShowSystemKeyboard = showSystemKeyboard,
-                        onToggleKeyboard = {
-                            ime.flush(vm::sendLive)
-                            keyboard?.hide()
-                            systemKeyboardRequested = false
-                            pocketDevKeyboardOpen = !pocketDevKeyboardOpen
-                            if (focused) focusRequester.requestFocus()
-                        },
+                        onHideKeyboard = { pocketDevKeyboardOpen = false },
                         onSend = ::sendFromTerminal,
                         onArrow = ::pressFromTerminal,
                         onEnter = {
                             ime.flush(vm::sendLive)
                             vm.enterLive()
                         },
-                    )
-                } else key(state.secretPrompt) {
-                    TerminalInput(
-                        running = state.running,
-                        secretPrompt = state.secretPrompt,
-                        onSendLine = vm::sendLine,
-                        onSend = vm::send,
-                        onArrow = vm::press,
-                        onInterrupt = vm::interrupt,
-                        draft = if (state.secretPrompt) secretDraft else vm.draft,
+                        showInterrupt = !usePocketDevKeyboard,
                     )
                 }
             }
@@ -353,101 +351,66 @@ private fun styledTerminalText(display: TerminalDisplay, showCursor: Boolean) = 
     }
 }
 
-/**
- * Reply field and keys of one terminal session. A new session composes a new instance, so a draft
- * can never be sent to another program than the one it was written for.
- */
+/** Only shown for protected replies. The text is dropped as soon as the field leaves the session. */
 @Composable
-internal fun TerminalInput(
-    running: Boolean,
-    secretPrompt: Boolean,
-    onSendLine: (String, onSent: () -> Unit) -> Unit,
-    onSend: (String) -> Unit,
-    onArrow: (TerminalKey) -> Unit,
+internal fun TerminalSecretInput(
+    onReply: (String) -> Unit,
     onInterrupt: () -> Unit,
-    draft: MutableState<String> = remember { mutableStateOf("") },
+    onDiscard: (() -> Unit)? = null,
 ) {
-    // Deliberately not saveable: a draft may be a password and must not enter Android's saved state.
-    var input by draft
-    var hideInput by remember { mutableStateOf(false) }
+    var input by remember { mutableStateOf("") }
     var revealed by remember { mutableStateOf(false) }
-    val sensitive = hideInput || secretPrompt
-    // A draft typed while input was hidden must never reappear in plain text on its own.
-    var wasSensitive by remember { mutableStateOf(false) }
-    LaunchedEffect(sensitive) {
+    fun clear() {
+        input = ""
         revealed = false
-        if (wasSensitive && !sensitive) input = ""
-        wasSensitive = sensitive
     }
-    val currentlySensitive by rememberUpdatedState(sensitive)
-    // A hidden reply is gone once it leaves the screen; other drafts wait for the return to this terminal.
-    DisposableEffect(draft) { onDispose { if (currentlySensitive) draft.value = "" } }
     val submit = {
-        val line = input
-        if (sensitive) {
-            input = ""
-            hideInput = false
-            onSendLine(line) {}
-        } else onSendLine(line) { if (input == line) input = "" }
+        val reply = input
+        clear()
+        onReply(reply)
     }
-    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         OutlinedTextField(
             value = input,
             onValueChange = { input = it },
-            enabled = running,
-            label = { Text(if (sensitive) "Hidden reply" else "Command or reply") },
+            label = { Text("Hidden reply") },
             modifier = Modifier.weight(1f),
             singleLine = true,
-            visualTransformation = if (sensitive && !revealed) PasswordVisualTransformation() else VisualTransformation.None,
-            keyboardOptions = if (sensitive) KeyboardOptions(
+            visualTransformation = if (revealed) VisualTransformation.None else PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(
                 autoCorrectEnabled = false, keyboardType = KeyboardType.Password, imeAction = ImeAction.Send,
-            ) else KeyboardOptions(imeAction = ImeAction.Send),
+            ),
             keyboardActions = KeyboardActions(onSend = { submit() }),
             trailingIcon = {
-                IconButton(enabled = running, onClick = {
-                    if (sensitive) revealed = !revealed else hideInput = true
-                }) {
+                IconButton(onClick = { revealed = !revealed }) {
                     Icon(
-                        painter = painterResource(if (sensitive && !revealed) R.drawable.ic_visibility else R.drawable.ic_visibility_off),
-                        contentDescription = if (sensitive && !revealed) "Show reply" else "Hide reply",
+                        painter = painterResource(if (revealed) R.drawable.ic_visibility_off else R.drawable.ic_visibility),
+                        contentDescription = if (revealed) "Hide reply" else "Show reply",
                     )
                 }
             },
         )
-        // One button, one meaning: the label always says exactly what is sent.
-        SuggestedButton(running && input.isNotEmpty(), enabled = running, onClick = submit) { Text(if (input.isEmpty()) "Enter ↵" else "Send ↵") }
+        SuggestedButton(input.isNotEmpty(), onClick = submit) { Text(if (input.isEmpty()) "Enter ↵" else "Send ↵") }
     }
-    if (sensitive) {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "Hidden on this phone and never saved. The remote program decides whether it echoes the reply.",
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (hideInput && !secretPrompt) QuietButton(onClick = { hideInput = false }) { Text("Discard") }
-        }
-    }
-    Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        @Composable
-        fun Key(label: String, description: String, onClick: () -> Unit) = OutlinedButton(
-            enabled = running,
-            onClick = onClick,
-            modifier = Modifier.semantics { contentDescription = description },
-            contentPadding = PaddingValues(horizontal = 14.dp),
-        ) { Text(label) }
-        Key("Ctrl-C", "Control C") {
-            if (sensitive) input = ""
-            hideInput = false
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        QuietButton(onClick = {
+            clear()
             onInterrupt()
+        }) { Text("Ctrl-C") }
+        Text(
+            "Hidden on this phone. The remote program can still echo the reply.",
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        onDiscard?.let { discard ->
+            QuietButton(onClick = {
+                clear()
+                discard()
+            }) { Text("Discard") }
         }
-        Key("Esc", "Escape") { onSend("\u001b") }
-        Key("Tab", "Tab") { onSend("\t") }
-        Key("↑", "Arrow up") { onArrow(TerminalKey.UP) }
-        Key("↓", "Arrow down") { onArrow(TerminalKey.DOWN) }
-        Key("←", "Arrow left") { onArrow(TerminalKey.LEFT) }
-        Key("→", "Arrow right") { onArrow(TerminalKey.RIGHT) }
-        Key("⇧Tab", "Shift Tab") { onSend("\u001b[Z") }
-        Key("Ctrl-D", "Control D") { onSend("\u0004") }
     }
 }

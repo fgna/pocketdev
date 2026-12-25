@@ -336,6 +336,8 @@ private fun PocketDevInteractiveApp(
                 onNavigate = ::navigate,
                 settingsPage = settingsPage,
                 openTerminals = terminalsState.open.size,
+                usePocketDevKeyboard = terminalsState.usePocketDevKeyboard,
+                onPocketDevKeyboard = terminals::setPocketDevKeyboard,
                 nightshift = nightshiftState,
                 onNightshiftEnabled = nightshift::setEnabled,
                 onNightshiftServer = nightshift::setServer,

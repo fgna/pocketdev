@@ -4,6 +4,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -37,16 +38,15 @@ import org.robolectric.annotation.ConscryptMode
 class TerminalInputTest {
     @get:Rule val compose = createComposeRule()
 
-    private var secret by mutableStateOf(false)
+    private var secret by mutableStateOf(true)
     private var session by mutableIntStateOf(0)
     private val sent = mutableListOf<String>()
-    private var accept = true
     private val field get() = compose.onNode(hasSetTextAction())
 
     private fun show() = compose.setContent {
         key(session) {
-            androidx.compose.foundation.layout.Column {
-                TerminalInput(true, secret, { line, done -> sent += line; if (accept) done() }, { sent += it }, {}, { sent += "^C" })
+            if (secret) Column {
+                TerminalSecretInput(onReply = { sent += it }, onInterrupt = { sent += "^C" }, onDiscard = {})
             }
         }
     }
@@ -57,13 +57,12 @@ class TerminalInputTest {
         }))
 
     @Test fun touchKeyboardSendsCompletionKeysWithoutSubmitting() {
+        var expanded by mutableStateOf(false)
         compose.setContent {
-            var expanded by androidx.compose.runtime.remember { mutableStateOf(false) }
             Column {
                 TerminalLiveInput(
                     enabled = true, keyboardOpen = expanded, maxKeyboardHeight = 270.dp,
-                    onShowSystemKeyboard = {},
-                    onToggleKeyboard = { expanded = !expanded },
+                    onHideKeyboard = { expanded = false },
                     onSend = { sent += it },
                     onArrow = { key, modifier -> sent += key.sequence(false, modifier) },
                     onEnter = { sent += "\r" },
@@ -71,7 +70,7 @@ class TerminalInputTest {
             }
         }
         compose.onNodeWithText("g").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Show PocketDev keyboard").performClick()
+        compose.runOnIdle { expanded = true }
         val arrows = listOf("Arrow left", "Arrow up", "Arrow down", "Arrow right").map {
             compose.onNodeWithContentDescription(it).getUnclippedBoundsInRoot()
         }
@@ -94,8 +93,7 @@ class TerminalInputTest {
             Column {
                 TerminalLiveInput(
                     enabled = true, keyboardOpen = expanded, maxKeyboardHeight = 270.dp,
-                    onShowSystemKeyboard = {},
-                    onToggleKeyboard = { expanded = !expanded },
+                    onHideKeyboard = { expanded = false },
                     onSend = { sent += it }, onArrow = { _, _ -> }, onEnter = {},
                 )
             }
@@ -116,15 +114,15 @@ class TerminalInputTest {
         compose.onNodeWithText("ABC").performClick()
         (accents + controls).forEach { compose.onNodeWithText(it).assertDoesNotExist() }
         compose.onNodeWithText("Hide").performClick()
-        compose.onNodeWithText("PocketDev").assertExists()
+        compose.onNodeWithText("Hide").assertDoesNotExist()
     }
 
     @Test fun resizingForKeyboardKeepsThePromptInTheViewportWithoutNewOutput() {
         val history = (1..45).joinToString("\n") { "History line $it" } + "\n"
         val transcript = history + "fish> git sw" + (1..22).joinToString("") { "\nSuggestion $it" }
+        var expanded by mutableStateOf(false)
+        var systemKeyboardShown by mutableStateOf(false)
         compose.setContent {
-            var expanded by androidx.compose.runtime.remember { mutableStateOf(false) }
-            var systemKeyboardShown by androidx.compose.runtime.remember { mutableStateOf(false) }
             Column(Modifier.height(if (systemKeyboardShown) 250.dp else 440.dp)) {
                 TerminalOutput(
                     text = AnnotatedString(transcript), cursorOffset = history.length + 10, follow = true,
@@ -132,8 +130,7 @@ class TerminalInputTest {
                 )
                 TerminalLiveInput(
                     enabled = true, keyboardOpen = expanded, maxKeyboardHeight = 240.dp,
-                    onShowSystemKeyboard = { systemKeyboardShown = !systemKeyboardShown },
-                    onToggleKeyboard = { expanded = !expanded },
+                    onHideKeyboard = { expanded = false },
                     onSend = {}, onArrow = { _, _ -> }, onEnter = {},
                 )
             }
@@ -155,14 +152,14 @@ class TerminalInputTest {
         }
 
         val initialHeight = promptViewportHeight()
-        compose.onNodeWithText("PocketDev").performClick()
+        compose.runOnIdle { expanded = true }
         assertTrue(promptViewportHeight() < initialHeight)
         compose.onNodeWithText("Hide").performClick()
         assertEquals(initialHeight, promptViewportHeight())
-        compose.onNodeWithContentDescription("Show system keyboard").performClick()
+        compose.runOnIdle { systemKeyboardShown = true }
         compose.onNodeWithText("Hide").assertDoesNotExist()
         assertTrue(promptViewportHeight() < initialHeight)
-        compose.onNodeWithContentDescription("Show system keyboard").performClick()
+        compose.runOnIdle { systemKeyboardShown = false }
         assertEquals(initialHeight, promptViewportHeight())
     }
 
@@ -231,16 +228,22 @@ class TerminalInputTest {
         assertDraft("")
     }
 
-    @Test fun unsentOrdinaryDraftIsKept() {
-        accept = false
-        show()
-        field.performTextInput("git status")
-        compose.onNodeWithText("Send ↵").performClick()
-        assertDraft("git status")
+    @Test fun settingsSwitchShowsTheActiveKeyboardAndPersistsTheChoice() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val vm = TerminalsViewModel(app)
+        compose.setContent {
+            val state by vm.state.collectAsState()
+            TerminalKeyboardSetting(state.usePocketDevKeyboard, vm::setPocketDevKeyboard)
+        }
+        compose.onNodeWithText("Android system keyboard", substring = false).assertExists()
+        compose.onNodeWithText("PocketDev terminal keyboard").assertIsOff().performClick()
+        compose.onNodeWithText("PocketDev terminal keyboard").assertIsOn()
+        assertTrue(TerminalsViewModel(app).state.value.usePocketDevKeyboard)
+        compose.onNodeWithText("PocketDev terminal keyboard").performClick()
+        assertFalse(TerminalsViewModel(app).state.value.usePocketDevKeyboard)
     }
 
     @Test fun secretPromptMasksAndForgetsTheReply() {
-        accept = false
         secret = true
         show()
         field.performTextInput("hunter2")
@@ -258,8 +261,7 @@ class TerminalInputTest {
         field.performTextInput("one")
         compose.onNodeWithContentDescription("Show reply").performClick()
         secret = false
-        compose.waitForIdle()
-        assertDraft("")
+        field.assertDoesNotExist()
         secret = true
         compose.waitForIdle()
         field.performTextInput("two")
@@ -268,19 +270,17 @@ class TerminalInputTest {
 
     @Test fun interruptAndDiscardClearAHiddenDraft() {
         show()
-        compose.onNodeWithContentDescription("Hide reply").performClick()
         field.performTextInput("secret")
         assertDraft("••••••")
         compose.onNodeWithText("Discard").performClick()
         assertDraft("")
-        compose.onNodeWithContentDescription("Hide reply").performClick()
         field.performTextInput("secret")
         compose.onNodeWithText("Ctrl-C").performClick()
         assertDraft("")
         assertEquals(listOf("^C"), sent)
     }
 
-    @Test fun draftNeverReachesAnotherSession() {
+    @Test fun secretReplyNeverReachesAnotherSession() {
         show()
         field.performTextInput("for the first program")
         session = 1

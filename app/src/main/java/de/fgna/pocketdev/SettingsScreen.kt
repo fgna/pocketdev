@@ -47,7 +47,16 @@ enum class SettingsPage(val title: String) {
 }
 
 @Composable
-internal fun SettingsMenu(state: PocketDevState, tunnel: LocalPortForwardState, nightshift: NightshiftState, openTerminals: Int, onNavigate: (String) -> Unit, onSetup: () -> Unit) {
+internal fun SettingsMenu(
+    state: PocketDevState,
+    tunnel: LocalPortForwardState,
+    nightshift: NightshiftState,
+    openTerminals: Int,
+    usePocketDevKeyboard: Boolean,
+    onPocketDevKeyboard: (Boolean) -> Unit,
+    onNavigate: (String) -> Unit,
+    onSetup: () -> Unit,
+) {
     PocketDevPage(SettingsPage.MENU.title, onBack = null, onNavigate = onNavigate) {
         Entry("Files", "Move files between phone and server") { onNavigate("Files") }
         Entry(
@@ -85,9 +94,31 @@ internal fun SettingsMenu(state: PocketDevState, tunnel: LocalPortForwardState, 
             },
             attention = tunnel is LocalPortForwardState.Failed,
         ) { onNavigate(SettingsPage.TUNNEL.title) }
+        TerminalKeyboardSetting(usePocketDevKeyboard, onPocketDevKeyboard)
         Entry("Nightshift", if (nightshift.enabled) "On" else "Off") { onNavigate(SettingsPage.NIGHTSHIFT.title) }
         Entry("Setup wizard", "Server and Forgejo step by step", onClick = onSetup)
         Entry(SettingsPage.ABOUT.title, "Version and what it was built from") { onNavigate(SettingsPage.ABOUT.title) }
+    }
+}
+
+@Composable
+internal fun TerminalKeyboardSetting(enabled: Boolean, onChange: (Boolean) -> Unit) {
+    PocketDevHairlineSurface(
+        modifier = Modifier.fillMaxWidth().toggleable(enabled, role = Role.Switch, onValueChange = onChange),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("PocketDev terminal keyboard", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    if (enabled) "PocketDev keyboard" else "Android system keyboard",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(checked = enabled, onCheckedChange = null)
+        }
     }
 }
 

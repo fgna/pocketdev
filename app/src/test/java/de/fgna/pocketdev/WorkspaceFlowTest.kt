@@ -106,7 +106,7 @@ class WorkspaceFlowTest {
             compose.onNodeWithText("Open SSH terminal").performScrollTo().performClick()
             waitFor("Select text")
             try {
-                compose.waitUntil(90_000) { compose.onAllNodes(hasText("Enter ↵") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+                compose.waitUntil(90_000) { compose.onAllNodes(hasText("Enter") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
             } catch (timeout: ComposeTimeoutException) {
                 // The screen and the server log say why the terminal ended.
                 val shown = screen()
@@ -413,20 +413,16 @@ class WorkspaceFlowTest {
             waitFor("Select text")
             // The dot depends on whether the other terminal has already said something.
             fun terminal(name: String) = compose.onNode((hasText(name) or hasText("● $name")) and hasClickAction())
-            fun input() = compose.onNode(hasSetTextAction() and hasText("Command or reply"))
-            input().performTextInput("draft")
+            waitFor("Secret reply")
+            click("Secret reply")
+            compose.onNode(hasSetTextAction() and hasText("Hidden reply")).performTextInput("secret")
             compose.onNodeWithContentDescription("New terminal").performClick()
             waitFor("app 2")
-            // A draft stays with its terminal.
-            assertTrue(compose.onAllNodesWithText("draft").fetchSemanticsNodes().isEmpty())
+            compose.onNode(hasSetTextAction() and hasText("Hidden reply")).assertDoesNotExist()
             terminal("app").performClick()
-            waitFor("draft")
-            // A hidden reply does not wait.
-            compose.onNodeWithContentDescription("Hide reply").performClick()
-            terminal("app 2").performClick()
-            terminal("app").performClick()
-            waitFor("Command or reply")
-            assertTrue(compose.onAllNodes(hasText("draft") or hasText("•••••")).fetchSemanticsNodes().isEmpty())
+            waitFor("Select text")
+            compose.onNode(hasSetTextAction() and hasText("Hidden reply")).assertDoesNotExist()
+            compose.onNodeWithText("Command or reply").assertDoesNotExist()
             // Leaving asks nothing and ends nothing.
             back()
             waitFor("Pull main")

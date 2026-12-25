@@ -1,6 +1,7 @@
 package de.fgna.pocketdev
 
 import android.app.Application
+import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import de.fgna.pocketdev.ssh.SshProfile
@@ -22,6 +23,7 @@ data class TerminalsState(
     val selectedId: Int? = null,
     /** Terminals in which something happened while they were not on the screen. */
     val news: Set<Int> = emptySet(),
+    val usePocketDevKeyboard: Boolean = false,
 ) {
     val selected: OpenTerminal? get() = open.firstOrNull { it.id == selectedId }
     val full: Boolean get() = open.size >= MAXIMUM
@@ -34,10 +36,18 @@ data class TerminalsState(
 
 /** All open terminals. They go on while another page is shown, and survive Activity recreation. */
 class TerminalsViewModel(application: Application) : AndroidViewModel(application) {
-    private val _state = MutableStateFlow(TerminalsState())
+    private val preferences = application.getSharedPreferences("pocketdev-terminal", Context.MODE_PRIVATE)
+    private val _state = MutableStateFlow(
+        TerminalsState(usePocketDevKeyboard = preferences.getBoolean(POCKETDEV_KEYBOARD, false)),
+    )
     val state = _state.asStateFlow()
     private var lastId = 0
     @Volatile private var onScreen: Int? = null
+
+    fun setPocketDevKeyboard(enabled: Boolean) {
+        preferences.edit().putBoolean(POCKETDEV_KEYBOARD, enabled).apply()
+        _state.update { it.copy(usePocketDevKeyboard = enabled) }
+    }
 
     /** Returns to the terminal of this tab, or opens one. */
     fun show(place: TerminalPlace) {
@@ -81,5 +91,8 @@ class TerminalsViewModel(application: Application) : AndroidViewModel(applicatio
     override fun onCleared() {
         _state.value.open.forEach { it.controller.close() }
         super.onCleared()
+    }
+    private companion object {
+        const val POCKETDEV_KEYBOARD = "use-pocketdev-keyboard"
     }
 }

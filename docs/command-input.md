@@ -16,14 +16,16 @@ need a different workflow. PocketDev detects a limited set of short, visible, un
 ## Input in the SSH terminal
 
 Up to five terminals can be open. Each workspace tab opens its own, **+** adds another one in the same folder, and the
-row at the top switches between them. They go on while another page is shown; a dot marks one with something new. An
-unsent reply stays with its terminal, a hidden one is dropped when its terminal leaves the screen.
+row at the top switches between them. They go on while another page is shown; a dot marks one with something new.
 
-The terminal has one text field and one button. The button says what it does: **Enter ↵** sends only Enter while the
-field is empty, **Send ↵** sends the text followed by Enter. When the program asks for a password, passphrase, token or
-similar, the field switches to hidden input by itself; the eye button hides or shows a reply at any time. Hidden drafts
-are never saved, are cleared when sent and never carry over to the next prompt or session. The remote program decides
-whether it echoes the reply. The key row sends Ctrl-C, Esc, Tab, arrows, Shift-Tab and Ctrl-D immediately.
+Tap the terminal to open the selected keyboard. Android's system keyboard is the default. Enable **PocketDev terminal
+keyboard** under **More → Settings** to use the compact keyboard. Both send live input to the shell, so fish can show
+suggestions as you type. Open or close either keyboard to change the available terminal height while keeping the prompt
+in view. A connected hardware keyboard works with the on-screen keyboard closed.
+
+A recognizable password, passphrase or token prompt opens a masked reply field. Use **Secret reply** for a prompt the
+app did not recognize. The reply is cleared after sending or leaving the terminal. The remote program decides whether
+it echoes the reply.
 
 ## Device acceptance for #97
 

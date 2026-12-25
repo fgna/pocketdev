@@ -33,23 +33,20 @@ internal fun TerminalLiveInput(
     enabled: Boolean,
     keyboardOpen: Boolean,
     maxKeyboardHeight: Dp,
-    onShowSystemKeyboard: () -> Unit,
-    onToggleKeyboard: () -> Unit,
+    onHideKeyboard: () -> Unit,
     onSend: (String) -> Unit,
     onArrow: (TerminalKey, Int) -> Unit,
     onEnter: () -> Unit,
+    showInterrupt: Boolean = false,
 ) {
     KeyRow {
         if (keyboardOpen) Key("Esc", "Escape", 42.dp, enabled) { onSend("\u001b") }
-        else {
-            Key("Keyboard", "Show system keyboard", 42.dp, enabled, weight = 1.4f, onClick = onShowSystemKeyboard)
-            Key("PocketDev", "Show PocketDev keyboard", 42.dp, enabled, weight = 1.4f, onClick = onToggleKeyboard)
-        }
         Key("Tab", "Complete with Tab", 42.dp, enabled) { onSend("\t") }
         if (keyboardOpen) {
             Key("⇧Tab", "Shift Tab", 42.dp, enabled) { onSend("\u001b[Z") }
             Key("Alt+→", "Accept one word or move by word", 42.dp, enabled) { onArrow(TerminalKey.RIGHT, 3) }
         } else Key("→", "Arrow right", 42.dp, enabled) { onArrow(TerminalKey.RIGHT, 1) }
+        if (showInterrupt) Key("Ctrl-C", "Control C", 42.dp, enabled) { onSend("\u0003") }
         Key("Enter", "Enter", 42.dp, enabled, weight = 1.15f, onClick = onEnter)
     }
     if (!keyboardOpen) return
@@ -93,7 +90,7 @@ internal fun TerminalLiveInput(
             }
         }
         KeyRow {
-            Key("Hide", "Hide keyboard", keyHeight, true, onClick = onToggleKeyboard)
+            Key("Hide", "Hide keyboard", keyHeight, true, onClick = onHideKeyboard)
             Key(if (symbols) "ABC" else "123", if (symbols) "Letters keyboard" else "Numbers and symbols keyboard", keyHeight, true) {
                 symbols = !symbols
                 shifted = false

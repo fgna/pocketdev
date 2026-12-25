@@ -110,6 +110,8 @@ fun PocketDevApp(
     onNavigate: (String) -> Unit = {},
     settingsPage: SettingsPage? = null,
     openTerminals: Int = 0,
+    usePocketDevKeyboard: Boolean = false,
+    onPocketDevKeyboard: (Boolean) -> Unit = {},
     nightshift: NightshiftState = NightshiftState(),
     onNightshiftEnabled: (Boolean) -> Unit = {},
     onNightshiftServer: (String) -> Unit = {},
@@ -193,7 +195,10 @@ fun PocketDevApp(
             ) else if (settingsPage != null) {
                 if (settingsPage == SettingsPage.MENU) BackHandler { onNavigate("Workspace") }
                 when (settingsPage) {
-                    SettingsPage.MENU -> SettingsMenu(state, tunnelState, nightshift, openTerminals, onNavigate, onSetup = vm::openSetup)
+                    SettingsPage.MENU -> SettingsMenu(
+                        state, tunnelState, nightshift, openTerminals, usePocketDevKeyboard,
+                        onPocketDevKeyboard, onNavigate, onSetup = vm::openSetup,
+                    )
                     SettingsPage.PROJECTS -> ProjectsPage(
                         state = state, onNavigate = onNavigate, onBack = onSettingsBack,
                         onSelect = { projectId ->

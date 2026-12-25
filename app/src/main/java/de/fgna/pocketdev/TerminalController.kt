@@ -7,7 +7,6 @@ import de.fgna.pocketdev.ssh.PtyTerminalSession
 import de.fgna.pocketdev.ssh.SshProfile
 import de.fgna.pocketdev.ssh.TerminalDisplay
 import de.fgna.pocketdev.ssh.TerminalScreen
-import androidx.compose.runtime.mutableStateOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -54,9 +53,6 @@ class TerminalController(private val application: Application, private val scope
     private var target: Target? = null
     @Volatile private var viewport = 80 to 24
     private var resizeJob: Job? = null
-    /** The unsent reply. Kept in memory only, and never passed on to the next session. */
-    val draft = mutableStateOf("")
-    val liveInput = mutableStateOf(false)
 
     fun start(profile: SshProfile, directory: String) {
         if (target != null) return
@@ -84,7 +80,6 @@ class TerminalController(private val application: Application, private val scope
         session = current
         screen = currentScreen
         val token = ++generation
-        draft.value = ""
         _state.value = PtyTerminalState(running = true, session = token)
         scope.launch {
             try {
@@ -131,8 +126,6 @@ class TerminalController(private val application: Application, private val scope
         // Full-screen programs treat text and Enter arriving together as a paste and do not submit it.
         else it.send(text) && run { Thread.sleep(PASTE_GAP_MS); it.send(ENTER) }
     }
-
-    fun press(key: TerminalKey) = send(key.sequence(screen.applicationCursorKeys))
 
     fun interrupt() = send("\u0003")
 
