@@ -61,7 +61,9 @@ import de.fgna.pocketdev.ssh.CommandUiState
 import de.fgna.pocketdev.ssh.CodexProgress
 import de.fgna.pocketdev.ssh.GitSshAgent
 import de.fgna.pocketdev.ssh.OutputStreamKind
+import de.fgna.pocketdev.ssh.SshConnectException
 import de.fgna.pocketdev.ssh.SshConnectionFactory
+import de.fgna.pocketdev.ssh.SshProbeResult
 import de.fgna.pocketdev.ssh.SshProfile
 import de.fgna.pocketdev.ssh.sshFailureKind
 import de.fgna.pocketdev.ssh.SshjCommandExecutor
@@ -295,7 +297,7 @@ class PocketDevViewModel(
             CommandEvent.Connected -> ServiceStatus(CheckState.OK, checkedAtMs = System.currentTimeMillis())
             is CommandEvent.HostKeyTrustRequired -> ServiceStatus(CheckState.UNCHECKED, "Confirm the server fingerprint to continue.")
             is CommandEvent.ConnectionFailed ->
-                sshFailureStatus(event.kind, isVpnActive(getApplication()), System.currentTimeMillis())
+                sshFailureStatus(event.kind, isVpnActive(getApplication()), System.currentTimeMillis(), event.publicKeyFingerprint)
             else -> return@onEach
         }
         // A late result for edited settings says nothing about the current ones.
@@ -331,7 +333,7 @@ class PocketDevViewModel(
         if (secret.isNullOrBlank()) {
             updateState {
                 it.withConnection(profile.id) {
-                    copy(hasSecret = false, sshStatus = ServiceStatus(CheckState.FAILED, "Enter the password or private key."))
+                    copy(hasSecret = false, sshStatus = missingSshSecret(profile.authMode))
                 }
             }
             return
@@ -534,28 +536,41 @@ class PocketDevViewModel(
         ) return
         val profile = state.validatedEditorProfile() ?: return
         val enteredSecret = state.editor.secret
+        val keySource = if (enteredSecret.isBlank()) "the saved private key" else "the private key entered here"
         updateState { it.copy(editor = it.editor.copy(error = null), editorTestStatus = ServiceStatus(CheckState.CHECKING)) }
         editorTest = viewModelScope.launch {
             try {
                 val secret = enteredSecret.ifBlank { repository.loadSecret(profile.id).orEmpty() }
                 if (secret.isBlank()) {
                     updateState {
-                        it.copy(editorTestStatus = ServiceStatus(CheckState.FAILED, "Enter the password or private key."))
+                        it.copy(editorTestStatus = missingSshSecret(profile.authMode))
                     }
                     return@launch
                 }
-                val fingerprint = withContext(Dispatchers.IO) { SshConnectionFactory.probe(profile, secret) }
+                val result = withContext(Dispatchers.IO) { SshConnectionFactory.probe(profile, secret) }
                 updateState {
-                    it.copy(
-                        editorPendingFingerprint = fingerprint,
-                        editorTestStatus = if (fingerprint == null) ServiceStatus(CheckState.OK, checkedAtMs = System.currentTimeMillis())
-                            else ServiceStatus(CheckState.UNCHECKED, "Confirm the server fingerprint to continue."),
-                    )
+                    when (result) {
+                        is SshProbeResult.HostKey -> it.copy(
+                            editorPendingFingerprint = result.fingerprint,
+                            editorTestStatus = ServiceStatus(CheckState.UNCHECKED, "Confirm the server fingerprint to continue."),
+                        )
+                        is SshProbeResult.Authenticated -> it.copy(
+                            editorTestStatus = ServiceStatus(
+                                CheckState.OK,
+                                detail = result.publicKeyFingerprint?.let { "Signed in using $keySource." },
+                                checkedAtMs = System.currentTimeMillis(),
+                                publicKeyFingerprint = result.publicKeyFingerprint,
+                            ),
+                        )
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                val status = sshFailureStatus(sshFailureKind(error), isVpnActive(getApplication()), System.currentTimeMillis())
+                val status = sshFailureStatus(
+                    sshFailureKind(error), isVpnActive(getApplication()), System.currentTimeMillis(),
+                    (error as? SshConnectException)?.publicKeyFingerprint, keySource,
+                )
                 updateState { it.copy(editorTestStatus = status) }
             }
         }

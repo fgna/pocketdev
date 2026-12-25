@@ -5,6 +5,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.concurrent.TimeUnit
 import org.junit.Assume.assumeTrue
 
@@ -60,6 +61,15 @@ internal class LocalSshd(hostKeyType: String = "ed25519", clientKeyType: String 
 
     private fun keygen(type: String, name: String) =
         run("ssh-keygen", "-q", "-t", type, "-N", "", "-f", "$dir/$name")
+
+    fun clientFingerprint(): String = run("ssh-keygen", "-lf", "$dir/client.pub").split(' ')[1]
+
+    fun clientKeyWithPassphrase(): String {
+        val encrypted = File(dir, "client-encrypted")
+        Files.copy(File(dir, "client").toPath(), encrypted.toPath(), StandardCopyOption.COPY_ATTRIBUTES)
+        run("ssh-keygen", "-p", "-P", "", "-N", "fixture only", "-f", encrypted.path)
+        return encrypted.readText()
+    }
 
     fun fingerprint(hash: String = "sha256"): String = run("ssh-keygen", "-l", "-E", hash, "-f", "$dir/host.pub").split(' ')[1]
 

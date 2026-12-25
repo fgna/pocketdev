@@ -167,6 +167,7 @@ class SshjCommandExecutor : SshCommandExecutor {
             } else {
                 completion = CommandEvent.ConnectionFailed(
                     error.message ?: error::class.java.simpleName, sshFailureKind(error),
+                    (error as? SshConnectException)?.publicKeyFingerprint,
                 )
             }
         } finally {

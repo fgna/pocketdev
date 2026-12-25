@@ -119,6 +119,8 @@ class ServersTest {
         assertNull(vm.state.value.editorTestStatus)
         vm.testEditor()
         await("draft success") { vm.state.value.editorTestStatus?.state == CheckState.OK }
+        assertEquals(sshd.clientFingerprint(), vm.state.value.editorTestStatus?.publicKeyFingerprint)
+        assertTrue(vm.state.value.editorTestStatus?.detail.orEmpty().contains("entered here"))
         assertTrue(repository.load().servers.isEmpty())
         assertTrue(vm.saveEditor())
         assertEquals(sshd.profile.hostKeySha256, repository.find(sshd.profile.id)?.hostKeySha256)
@@ -131,6 +133,16 @@ class ServersTest {
         assertTrue(reopened.state.value.editor.secret.isEmpty())
         reopened.testEditor()
         await("saved key authentication") { reopened.state.value.editorTestStatus?.state == CheckState.OK }
+        assertEquals(sshd.clientFingerprint(), reopened.state.value.editorTestStatus?.publicKeyFingerprint)
+        assertTrue(reopened.state.value.editorTestStatus?.detail.orEmpty().contains("saved private key"))
+
+        // A regular check must load the key belonging to the persisted profile, too.
+        reopened.updateEditor { it.copy(username = "nonexistent-user") }
+        assertTrue(reopened.saveEditor())
+        await("saved key rejection") { reopened.state.value.connection(sshd.profile.id).sshStatus.state == CheckState.FAILED }
+        val failed = reopened.state.value.connection(sshd.profile.id).sshStatus
+        assertEquals(sshd.clientFingerprint(), failed.publicKeyFingerprint)
+        assertTrue(failed.detail.orEmpty().contains("saved private key"))
     }
 
     @Test fun everyTabUsesTheServerOfItsProject() = withTwoServers { first, second, vm ->
