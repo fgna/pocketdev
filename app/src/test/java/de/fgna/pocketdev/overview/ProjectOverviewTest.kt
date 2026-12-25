@@ -239,6 +239,10 @@ class ProjectOverviewTest {
         assertSteps(StepState.CURRENT, StepState.PENDING, OverviewStatus.INSTALL, steps(ok, InstalledApp.Missing, *both))
         assertSteps(StepState.PENDING, StepState.PENDING, OverviewStatus.BUILD, steps(ok.copy(apks = mapOf("app.apk" to "old")), InstalledApp.Found("old"), *both))
         assertSteps(StepState.PENDING, StepState.CURRENT, OverviewStatus.BUILD, steps(ok.copy(apks = emptyMap()), InstalledApp.Found("new"), *both))
+        // Who installed the app is named, but does not change what is compared.
+        val store = OtherInstaller("Freya Droid", 5)
+        steps(ok, InstalledApp.Found("new", store), *both).let { assertEquals(OverviewStatus.CURRENT to store, it.status to it.install.by) }
+        steps(ok, InstalledApp.Found("foreign", store), *both).let { assertEquals(OverviewStatus.UNKNOWN to store, it.status to it.install.by) }
         // Installed or built elsewhere, never downloaded, unreadable, built with local edits.
         assertSteps(StepState.CURRENT, StepState.UNKNOWN, OverviewStatus.UNKNOWN, steps(ok, InstalledApp.Found("foreign"), *both))
         assertSteps(StepState.CURRENT, StepState.UNKNOWN, OverviewStatus.UNKNOWN, steps(ok, InstalledApp.Found(null), *both))

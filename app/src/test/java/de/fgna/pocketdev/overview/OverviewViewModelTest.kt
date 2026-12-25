@@ -2,8 +2,10 @@ package de.fgna.pocketdev.overview
 
 import de.fgna.pocketdev.openedTabs
 import android.Manifest
+import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
+import android.net.Uri
 import android.os.Looper
 import de.fgna.pocketdev.FakeAndroidKeyStore
 import de.fgna.pocketdev.PocketDevViewModel
@@ -132,6 +134,26 @@ class OverviewViewModelTest {
             installed.writeText("two\n")
             overview.rereadInstalled("phone")
             await("installed app") { shown().status == OverviewStatus.CURRENT }
+            assertEquals(checkedAt, shown().checkedAtMs)
+            // Another app replaces the installed one while PocketDev is open.
+            val packages = Shadows.shadowOf(app.packageManager)
+            packages.installPackage(PackageInfo().apply {
+                packageName = "org.example.store"
+                applicationInfo = ApplicationInfo().apply { packageName = "org.example.store"; nonLocalizedLabel = "Freya Droid" }
+            })
+            fun replaced(content: String, installer: String) {
+                installed.writeText(content)
+                packages.setInstallSourceInfo("org.example.phone", installer, installer)
+                app.sendBroadcast(Intent(Intent.ACTION_PACKAGE_REPLACED, Uri.parse("package:org.example.phone")))
+            }
+            replaced("one\n", "org.example.store")
+            await("other installer") { shown().status == OverviewStatus.INSTALL }
+            assertEquals("Freya Droid", shown().steps!!.install.by?.name)
+            replaced("two\n", "org.example.store")
+            await("update by the other installer") { shown().status == OverviewStatus.CURRENT }
+            assertEquals("Freya Droid", shown().steps!!.install.by?.name)
+            replaced("two\n", app.packageName)
+            await("own installation") { shown().steps!!.install.by == null }
             assertEquals(checkedAt, shown().checkedAtMs)
             // A single project can be checked alone.
             val service = overview.state.value.projects.first { it.projectId == "service" }

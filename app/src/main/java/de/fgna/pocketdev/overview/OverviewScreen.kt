@@ -146,6 +146,10 @@ internal fun ProjectStatus(project: ProjectOverview, compact: Boolean, onRefresh
                     if (project.checking) "Checking…" else project.checkedAtMs?.let { "Checked ${age(it)}" } ?: "Not checked yet",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                // Without the steps below, nothing else would tell that the app was updated in the meantime.
+                if (project.status == OverviewStatus.CURRENT) project.steps?.install?.by?.let {
+                    Text("Installed by ${it.text()}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
             QuietButton(onClick = onRefresh, enabled = !project.checking) { Text("Refresh") }
         }
@@ -209,9 +213,11 @@ private fun StepLine(name: String, step: Step, outdated: Boolean) {
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(if (outdated) "?" else symbol, style = MaterialTheme.typography.bodySmall, color = if (outdated) MaterialTheme.colorScheme.onSurfaceVariant else color)
-        Text("$name · ${step.text}" + if (outdated) " (last known)" else "", style = MaterialTheme.typography.bodySmall)
+        Text("$name · ${step.text}" + (step.by?.let { " · by ${it.text()}" } ?: "") + if (outdated) " (last known)" else "", style = MaterialTheme.typography.bodySmall)
     }
 }
+
+internal fun OtherInstaller.text() = "$name · ${age(atMs)}"
 
 private fun age(atMs: Long): String {
     val now = System.currentTimeMillis()

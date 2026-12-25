@@ -68,7 +68,7 @@ object InstallFailures {
     private val _byPackage = MutableStateFlow(emptyMap<String, InstallProblem>())
     val byPackage = _byPackage.asStateFlow()
     private val _finished = MutableStateFlow(0)
-    /** Counts the answers. Android's dialog closes before the installation has finished, so the installed version is read again then. */
+    /** Counts the answers and the changes by other apps. Android's dialog closes before the installation has finished, so the installed version is read again then. */
     val finished = _finished.asStateFlow()
 
     /** The final answer to an installation. [packageName] is null if it could not be read. */
@@ -76,6 +76,9 @@ object InstallFailures {
         packageName?.let { set(it, problem) }
         _finished.update { it + 1 }
     }
+
+    /** Another app may have installed something, so the installed version is read again. */
+    fun packagesChanged() = _finished.update { it + 1 }
 
     fun set(packageName: String, problem: InstallProblem?) =
         _byPackage.update { if (problem == null) it - packageName else it + (packageName to problem) }

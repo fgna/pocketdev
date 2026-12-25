@@ -1,10 +1,15 @@
 package de.fgna.pocketdev.overview
 
 import android.app.Application
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.SystemClock
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import de.fgna.pocketdev.artifact.InstallFailures
 import de.fgna.pocketdev.data.ActionProfileRepository
 import de.fgna.pocketdev.data.ApkEvidenceStore
 import de.fgna.pocketdev.data.ServerUpdateStore
@@ -80,6 +85,33 @@ class OverviewViewModel(application: Application) : AndroidViewModel(application
         val descending = if (current.sort == sort) !current.descending else sort.descendingFirst
         prefs.edit().putString(KEY_SORT, sort.name).putBoolean(KEY_DESCENDING, descending).apply()
         _state.update { it.copy(sort = sort, descending = descending, projects = it.projects.sorted(sort, descending)) }
+    }
+
+    /** Notices installations by other apps, such as automatic updates by Freya Droid. */
+    private val packageChanges = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            InstallFailures.packagesChanged()
+            intent.data?.schemeSpecificPart?.let(::rereadPackage)
+        }
+    }
+
+    init {
+        val changes = IntentFilter(Intent.ACTION_PACKAGE_ADDED).apply {
+            addAction(Intent.ACTION_PACKAGE_REPLACED)
+            addAction(Intent.ACTION_PACKAGE_FULLY_REMOVED)
+            addDataScheme("package")
+        }
+        ContextCompat.registerReceiver(application, packageChanges, changes, ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+
+    override fun onCleared() = getApplication<Application>().unregisterReceiver(packageChanges)
+
+    private fun rereadPackage(packageName: String) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                entries().filter { entry -> entry.server?.let { packageName in evidence.load(it, entry.project).packages.values } == true }
+            }.forEach { rereadInstalled(it.project.id) }
+        }
     }
 
     private var finishedAtMs: Long? = null

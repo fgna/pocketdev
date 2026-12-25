@@ -31,6 +31,7 @@ import de.fgna.pocketdev.artifact.InstallFailures
 import de.fgna.pocketdev.artifact.InstallProblem
 import de.fgna.pocketdev.overview.InstalledApp
 import de.fgna.pocketdev.overview.InstalledPackage
+import de.fgna.pocketdev.overview.text
 import de.fgna.pocketdev.workflow.StageStatus
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -67,7 +68,7 @@ internal fun InstallStatusView(localPath: String, sha256: String?, onInstalled: 
         InstalledApp.Missing -> "Not installed yet" to false
         is InstalledApp.Found -> when {
             app.sha256 == null || sha256 == null -> "Installed, but the build cannot be compared" to false
-            app.sha256.equals(sha256, ignoreCase = true) -> "This APK is installed" to true
+            app.sha256.equals(sha256, ignoreCase = true) -> ("This APK is installed" + (app.by?.let { " · by ${it.text()}" } ?: "")) to true
             else -> "Not installed yet, tap Open APK" to false
         }
     }

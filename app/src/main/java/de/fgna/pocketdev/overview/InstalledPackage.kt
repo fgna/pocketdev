@@ -2,6 +2,7 @@ package de.fgna.pocketdev.overview
 
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Build
 import de.fgna.pocketdev.artifact.SshArtifactRetriever
 import java.io.File
 
@@ -19,7 +20,21 @@ internal object InstalledPackage {
             return InstalledApp.Missing
         }
         // A split installation was assembled from other files than the APK of the project.
-        if (!info.splitSourceDirs.isNullOrEmpty()) return InstalledApp.Found(null)
-        return InstalledApp.Found(runCatching { SshArtifactRetriever.localSha256(File(info.sourceDir)) }.getOrNull())
+        val by = otherInstaller(context, packageName)
+        if (!info.splitSourceDirs.isNullOrEmpty()) return InstalledApp.Found(null, by)
+        return InstalledApp.Found(runCatching { SshArtifactRetriever.localSha256(File(info.sourceDir)) }.getOrNull(), by)
     }
+
+    /** Null if PocketDev installed the app, or if Android does not name a visible installer, for example after adb. */
+    private fun otherInstaller(context: Context, packageName: String): OtherInstaller? = runCatching {
+        val packages = context.packageManager
+        @Suppress("DEPRECATION")
+        val installer = if (Build.VERSION.SDK_INT >= 30) packages.getInstallSourceInfo(packageName).installingPackageName
+        else packages.getInstallerPackageName(packageName)
+        if (installer == null || installer == context.packageName) return null
+        OtherInstaller(
+            packages.getApplicationLabel(packages.getApplicationInfo(installer, 0)).toString(),
+            packages.getPackageInfo(packageName, 0).lastUpdateTime,
+        )
+    }.getOrNull()
 }
