@@ -4,6 +4,8 @@ Open **Overview** in the menu to see which projects have changes on main that ar
 
 Tap a project to open its tab, and use Back to return. **Get APK** opens the project and starts the [Get APK](get-apk.md) workflow. Installing always needs your confirmation. If a Test or Build command asks for confirmation, start it in the project.
 
+The project tab always says the same in one sentence, for example **Latest APK is installed** or **2 new commits on main**. The stages follow below it if something is to be done; while those of [Get APK](get-apk.md) are visible, only if the project is blocked or its status is unknown. The status is checked again after each command, download or Get APK in that project, when you tap **Refresh** there, and when you change the project after more than five minutes.
+
 ## What is checked
 
 | Stage | Meaning |

@@ -103,30 +103,13 @@ private fun ProjectCard(project: ProjectOverview, onOpen: (String) -> Unit, onGe
         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(project.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                Text(
-                    if (project.checking) "Checking…" else project.status.label, style = MaterialTheme.typography.bodyMedium,
-                    color = when (project.status) {
-                        OverviewStatus.CURRENT -> MaterialTheme.colorScheme.tertiary
-                        OverviewStatus.BLOCKED -> MaterialTheme.colorScheme.error
-                        OverviewStatus.UNKNOWN -> quiet
-                        else -> MaterialTheme.colorScheme.primary
-                    },
-                )
+                StatusLabel(project)
             }
             Text(
                 project.server + (project.mainAtMs?.let { " · main changed ${age(it)}" } ?: ""),
                 style = MaterialTheme.typography.bodySmall, color = quiet,
             )
-            if (!project.checking) project.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-            project.steps?.let { steps ->
-                StepLine("Sync", steps.sync, project.error != null)
-                if (project.android) {
-                    StepLine("Build", steps.build, project.error != null)
-                    StepLine("Install", steps.install, project.error != null)
-                } else {
-                    StepLine("APK", steps.build, false)
-                }
-            }
+            StatusSteps(project)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // A missing number is not zero.
                 project.pullRequestsUrl?.let { url -> TextButton(onClick = { open(context, url) }) { Text("Pull requests ${project.pullRequests ?: "?"}") } }
@@ -137,6 +120,59 @@ private fun ProjectCard(project: ProjectOverview, onOpen: (String) -> Unit, onGe
                 }
             }
             project.checkedAtMs?.let { Text("Checked ${age(it)}", style = MaterialTheme.typography.bodySmall, color = quiet) }
+        }
+    }
+}
+
+/**
+ * The same status in the project itself. The steps only appear if something is to be done.
+ * [compact] also leaves them out while Get APK shows its own, unless the headline does not say enough.
+ */
+@Composable
+internal fun ProjectStatus(project: ProjectOverview, compact: Boolean, onRefresh: () -> Unit) {
+    val unclear = project.status == OverviewStatus.BLOCKED || project.status == OverviewStatus.UNKNOWN
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    (if (project.status == OverviewStatus.CURRENT) "✓ " else "") + project.headline,
+                    style = MaterialTheme.typography.titleMedium, color = statusColor(project.status),
+                )
+                Text(
+                    if (project.checking) "Checking…" else project.checkedAtMs?.let { "Checked ${age(it)}" } ?: "Not checked yet",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            TextButton(onClick = onRefresh, enabled = !project.checking) { Text("Refresh") }
+        }
+        if (unclear || !compact && project.status != OverviewStatus.CURRENT) StatusSteps(project)
+    }
+}
+
+@Composable
+private fun StatusLabel(project: ProjectOverview) = Text(
+    if (project.checking) "Checking…" else project.status.label, style = MaterialTheme.typography.bodyMedium,
+    color = statusColor(project.status),
+)
+
+@Composable
+private fun statusColor(status: OverviewStatus) = when (status) {
+    OverviewStatus.CURRENT -> MaterialTheme.colorScheme.tertiary
+    OverviewStatus.BLOCKED -> MaterialTheme.colorScheme.error
+    OverviewStatus.UNKNOWN -> MaterialTheme.colorScheme.onSurfaceVariant
+    else -> MaterialTheme.colorScheme.primary
+}
+
+@Composable
+private fun StatusSteps(project: ProjectOverview) {
+    if (!project.checking) project.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+    project.steps?.let { steps ->
+        StepLine("Sync", steps.sync, project.error != null)
+        if (project.android) {
+            StepLine("Build", steps.build, project.error != null)
+            StepLine("Install", steps.install, project.error != null)
+        } else {
+            StepLine("APK", steps.build, false)
         }
     }
 }

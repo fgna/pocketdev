@@ -26,7 +26,8 @@ enum class OverviewStatus(val label: String) {
     CURRENT("Up to date"),
 }
 
-data class ProjectSteps(val sync: Step, val build: Step, val install: Step) {
+/** [missing] counts the commits of main that the checkout does not have. */
+data class ProjectSteps(val sync: Step, val build: Step, val install: Step, val missing: Int = 0) {
     val status: OverviewStatus
         get() = when {
             sync.state == StepState.BLOCKED -> OverviewStatus.BLOCKED
@@ -44,12 +45,12 @@ data class ProjectSteps(val sync: Step, val build: Step, val install: Step) {
         fun of(probe: ProjectProbe, android: Boolean, apkPath: String, evidence: ApkEvidence, installed: InstalledApp): ProjectSteps {
             val none = Step(StepState.NOT_APPLICABLE, "No Android app found")
             val sync = sync(probe)
-            if (!android) return ProjectSteps(sync, none, none)
+            if (!android) return ProjectSteps(sync, none, none, probe.behind)
             if (probe.state != ProjectProbe.State.OK) {
                 val unknown = Step(StepState.UNKNOWN, "Not compared")
                 return ProjectSteps(sync, unknown, unknown)
             }
-            return ProjectSteps(sync, build(probe, apkPath, evidence), install(probe, evidence, installed))
+            return ProjectSteps(sync, build(probe, apkPath, evidence), install(probe, evidence, installed), probe.behind)
         }
 
         private fun sync(probe: ProjectProbe): Step = when (probe.state) {
@@ -124,6 +125,16 @@ data class ProjectOverview(
 ) {
     /** Older values are shown, but never counted as the current state. */
     val status: OverviewStatus get() = if (error != null || steps == null) OverviewStatus.UNKNOWN else steps.status
+
+    /** The status as a sentence, for the project itself. */
+    val headline: String get() = when (status) {
+        OverviewStatus.CURRENT -> if (android) "Latest APK is installed" else "No new commits on main"
+        OverviewStatus.SYNC -> steps!!.missing.let { if (it == 1) "1 new commit on main" else "$it new commits on main" }
+        OverviewStatus.BUILD -> "Latest APK is not built yet"
+        OverviewStatus.INSTALL -> "Latest APK is not installed yet"
+        OverviewStatus.BLOCKED -> "Blocked"
+        OverviewStatus.UNKNOWN -> "Status unknown"
+    }
 }
 
 enum class OverviewSort(val label: String, val descendingFirst: Boolean) {

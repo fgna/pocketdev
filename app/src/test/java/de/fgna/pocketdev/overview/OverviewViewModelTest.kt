@@ -115,18 +115,31 @@ class OverviewViewModelTest {
                 packageName = "org.example.phone"
                 applicationInfo = ApplicationInfo().apply { packageName = "org.example.phone"; sourceDir = installed.path }
             })
-            assertEquals(OverviewStatus.CURRENT, phone().status)
+            assertEquals("Latest APK is installed", phone().headline)
 
             publish(sshd, "phone")
-            assertEquals(OverviewStatus.SYNC, phone().status)
+            assertEquals("1 new commit on main", phone().headline)
             vm.closeTab(vm.state.value.activeTabId!!)
             getApk()
-            assertEquals(OverviewStatus.INSTALL, phone().status)
+            assertEquals("Latest APK is not installed yet", phone().headline)
             installed.writeText("two\n")
             assertEquals(OverviewStatus.CURRENT, phone().status)
             installed.writeText("someone else's build")
             assertEquals(OverviewStatus.UNKNOWN, phone().status)
+            fun shown() = overview.state.value.projects.first { it.projectId == "phone" }
+            // Returning from the installer needs no server.
+            val checkedAt = shown().checkedAtMs
             installed.writeText("two\n")
+            overview.rereadInstalled("phone")
+            await("installed app") { shown().status == OverviewStatus.CURRENT }
+            assertEquals(checkedAt, shown().checkedAtMs)
+            // A single project can be checked alone.
+            val service = overview.state.value.projects.first { it.projectId == "service" }
+            sshd.shell("echo edit > phone/source")
+            overview.refresh("phone")
+            await("one project") { shown().let { !it.checking && "local edits" in it.steps!!.sync.text } }
+            assertSame(service, overview.state.value.projects.first { it.projectId == "service" })
+            sshd.shell("cd phone && git checkout -q source")
 
             sshd.shell("mv phone.git gone")
             val offline = phone()
