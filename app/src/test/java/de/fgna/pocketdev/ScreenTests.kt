@@ -1,7 +1,10 @@
 package de.fgna.pocketdev
 
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -33,6 +36,15 @@ internal fun ComposeTestRule.openProject(name: String) {
         }
     }
     onNode(card).performSemanticsAction(SemanticsActions.OnClick)
+}
+
+/** Opens or closes the details of the project in the workspace. */
+internal fun ComposeTestRule.toggleDetails() {
+    fun label(node: SemanticsNode) = node.config.getOrNull(SemanticsActions.OnClick)?.label
+    val header = SemanticsMatcher("header") { label(it) == "Show details" || label(it) == "Hide details" }
+    val before = label(onNode(header).fetchSemanticsNode())
+    onNode(header).performSemanticsAction(SemanticsActions.OnClick)
+    waitUntil(90_000) { label(onNode(header).fetchSemanticsNode()) != before }
 }
 
 @OptIn(ExperimentalTestApi::class)

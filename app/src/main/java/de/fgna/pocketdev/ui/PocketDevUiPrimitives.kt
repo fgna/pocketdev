@@ -1,14 +1,10 @@
 package de.fgna.pocketdev.ui
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -46,37 +42,6 @@ fun PocketDevSectionLabel(text: String, modifier: Modifier = Modifier) {
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
-}
-
-enum class PocketDevIndicatorState {
-    Neutral,
-    Active,
-    Warning,
-}
-
-@Composable
-fun PocketDevContextStrip(
-    label: String,
-    modifier: Modifier = Modifier,
-    state: PocketDevIndicatorState = PocketDevIndicatorState.Neutral,
-) {
-    Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        val color = when (state) {
-            PocketDevIndicatorState.Neutral -> MaterialTheme.colorScheme.onSurfaceVariant
-            PocketDevIndicatorState.Active -> MaterialTheme.colorScheme.primary
-            PocketDevIndicatorState.Warning -> MaterialTheme.colorScheme.error
-        }
-        Box(
-            modifier = Modifier
-                .size(7.dp)
-                .background(color, CircleShape),
-        )
-        PocketDevSectionLabel(label)
-    }
 }
 
 /** For what is always possible. The accent color is left to what makes sense right now. */

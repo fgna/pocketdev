@@ -88,7 +88,7 @@ class SeveralAppsTest {
             click(hasText(path("app"), substring = true) and hasClickAction())
             waitFor(hasText("Retrieve APK — APK ready"))
             install("app", "one\n")
-            click(hasText("Refresh") and hasClickAction() and isEnabled())
+            compose.toggleDetails(); click(hasText("Refresh") and hasClickAction() and isEnabled()); compose.toggleDetails()
             waitFor(hasText("Latest APK is installed", substring = true))
             waitFor(chip("LightScenes", true)); waitFor(chip("Saugi", false))
             compose.onAllNodes(SemanticsMatcher.expectValue(SuggestedKey, true)).assertCountEquals(0)
@@ -106,7 +106,7 @@ class SeveralAppsTest {
             assertEquals(path("saugi"), config().apkPath)
             assertEquals("both apps came from one build", 1, File(sshd.home, "builds").readLines().size)
             install("saugi", "old\n")
-            click(hasText("Refresh") and hasClickAction() and isEnabled())
+            compose.toggleDetails(); click(hasText("Refresh") and hasClickAction() and isEnabled()); compose.toggleDetails()
             waitFor(hasText("Status unknown"))
 
             // Changing back shows the other app at once and never offers the wrong download.

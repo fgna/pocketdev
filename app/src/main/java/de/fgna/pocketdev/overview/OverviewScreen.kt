@@ -225,11 +225,9 @@ private fun ProjectDetails(project: ProjectOverview, onGetApk: (projectId: Strin
 
 /**
  * The same status in the project itself. The steps only appear if something is to be done.
- * [compact] also leaves them out while Get APK shows its own, unless the headline does not say enough.
  */
 @Composable
-internal fun ProjectStatus(project: ProjectOverview, compact: Boolean, onRefresh: () -> Unit) {
-    val unclear = project.status == OverviewStatus.BLOCKED || project.status == OverviewStatus.UNKNOWN
+internal fun ProjectStatus(project: ProjectOverview, onRefresh: () -> Unit) {
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(modifier = Modifier.weight(1f)) {
@@ -248,7 +246,7 @@ internal fun ProjectStatus(project: ProjectOverview, compact: Boolean, onRefresh
             }
             QuietButton(onClick = onRefresh, enabled = !project.checking) { Text("Refresh") }
         }
-        if (unclear || !compact && project.status != OverviewStatus.CURRENT) StatusSteps(project)
+        if (project.status != OverviewStatus.CURRENT) StatusSteps(project)
     }
 }
 
@@ -259,8 +257,11 @@ private fun statusColor(status: OverviewStatus) = when (status) {
     else -> MaterialTheme.colorScheme.primary
 }
 
+/** Nothing can be done before the reason is known. */
+internal val ProjectOverview.unclear get() = status == OverviewStatus.BLOCKED || status == OverviewStatus.UNKNOWN
+
 @Composable
-private fun StatusSteps(project: ProjectOverview) {
+internal fun StatusSteps(project: ProjectOverview) {
     if (!project.checking) project.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
     project.steps?.let { steps ->
         StepLine("Sync", steps.sync, project.error != null)

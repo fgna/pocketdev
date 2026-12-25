@@ -7,17 +7,17 @@
 3. **Build** runs the project's Build command.
 4. **Retrieve APK** downloads the APK that belongs to this build and verifies its SHA-256. Only then is the APK offered for installation.
 
-Below the stages, **Install** shows whether exactly this APK is already installed on the phone. PocketDev compares the SHA-256 of the installed app, also after you return from Android's installer. If the phone has a different build, it says "Not installed yet, tap Open APK". The path, SHA-256 and size of the APK are under **APK details**.
+Below the stages, **Install** shows whether exactly this APK is already installed on the phone. PocketDev compares the SHA-256 of the installed app, also after you return from Android's installer. If the phone has a different build, it says "Not installed yet, tap Open APK". The path, SHA-256 and size of the APK are under the project name; tap it to see them.
 
 If Android would refuse the APK, PocketDev says why and what helps, for example when the installed app was signed with another key or has a higher version number.
 
-Tap **Output** next to a stage to see what it printed. **Stop** ends the running stage. The next Get APK continues with what is still valid. The single steps remain available under **Steps**, where **Download existing APK** fetches what is on the server without checking or building.
+Tap **Output** next to a stage to see what it printed. **Stop · Ctrl-C** ends the running stage. The next Get APK continues with what is still valid. The single steps remain available in the **⋮** menu, where **Download existing APK** fetches what is on the server without checking or building.
 
 Some projects build their app with a script or in an embedded project and have no Gradle wrapper of their own. Get APK then skips the project tests and Build and fetches the APK that is already on the server. The Build stage says when it was written. To build it as well, enter the script as the project's own Build command.
 
 ## Choose the tests
 
-The line **Tests before the build** below **Get APK** opens the list of tests this project has:
+**⋮ → Tests before the build** opens the list of tests this project has:
 
 - **Project tests**: the project's Test command. Only this one is on at first.
 - The checks from `.pocketdev/checks.json`, see [Checks before merge](checks-before-merge.md).
@@ -59,7 +59,7 @@ This needs `setsid` from util-linux, which Linux servers normally have. Without 
 ## Limits
 
 - PocketDev only attaches again while it is running. If Android ends the app, the command goes on, but its result is not used.
-- Services, databases or files outside the project that tests use are not compared. Use **Steps → Test** or **Steps → Build** to run a step in any case.
+- Services, databases or files outside the project that tests use are not compared. Use **⋮ → Test** or **⋮ → Build** to run a step in any case.
 - All apps are compared with the same main branch. An app that lives on a branch of its own needs its own project folder.
 - An APK path in the project settings must name a file that the Build command creates.
 - The stage list is kept while the app runs. After a restart the list is empty, but earlier results still count.

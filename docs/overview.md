@@ -8,7 +8,11 @@ The arrow next to a project shows everything that is known about it: server, sta
 
 Tap a project to open its tab, and use Back to return. Tabs stay open until PocketDev is restarted. A bold name means that something finished there since you last looked. **Get APK** opens the project and starts the [Get APK](get-apk.md) workflow. Installing always needs your confirmation. If a Test or Build command asks for confirmation, start it in the project.
 
-The project tab always says the same in one sentence, for example **Latest APK is installed** or **2 new commits on main**. Only the next useful action stands out: **Get APK**, **Open APK**, **Update server** or **Pull main**. If everything is current, none does, and the stages of the last Get APK are under **APK details**. The stages follow below the sentence if something is to be done; while those of [Get APK](get-apk.md) are visible, only if the project is blocked or its status is unknown. The status is checked again after each command, download or Get APK in that project, when you tap **Refresh** there, and when you change the project after more than five minutes.
+The project says the same in one sentence below its name, for example **Latest APK is installed** or **2 new commits on main**. While something runs or after a failure, it says that instead. Tap it to see the server, the branch, the stages, the APK and **Refresh**. If the project is blocked or its status is unknown, the stages are shown without that.
+
+The output fills the page. What is used often is at the bottom, together with the command field: **Get APK**, **Pull main**, **Git status**, the project's own buttons and favorites. Swipe them sideways if there are more. The rest is in the **⋮** menu. Only the next useful action stands out: **Get APK**, **Open APK**, **Update server** or **Pull main**. If everything is current, none does.
+
+The status is checked again after each command, download or Get APK in that project, when you tap **Refresh** there, and when you change the project after more than five minutes.
 
 ## What is checked
 
