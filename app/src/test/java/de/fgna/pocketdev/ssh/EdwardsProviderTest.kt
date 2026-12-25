@@ -8,9 +8,9 @@ import java.security.spec.X509EncodedKeySpec
 import org.junit.Assert.*
 import org.junit.Test
 
-/** The fallback for Android versions without Edwards curves must interoperate with a standard implementation. */
+/** The bundled services must interoperate with a standard implementation. */
 class EdwardsProviderTest {
-    private val provider = EdwardsProvider.standalone()
+    private val provider = EdwardsProvider.providers().first()
 
     @Test fun ed25519SignaturesInteroperate() {
         val pair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
@@ -29,14 +29,17 @@ class EdwardsProviderTest {
 
     @Test fun everyRegisteredServiceExistsInTheBundledLibrary() {
         // The JVM only allows signed jars to provide key agreement, so its class is loaded directly.
-        assertEquals(6, provider.services.size)
-        provider.services.forEach { assertNotNull(Class.forName(it.className).getDeclaredConstructor().newInstance()) }
+        val services = EdwardsProvider.providers().flatMap { it.services }
+        assertEquals(6, services.size)
+        services.forEach { assertNotNull(Class.forName(it.className).getDeclaredConstructor().newInstance()) }
     }
 
-    @Test fun installsOnceAndNeverReplacesThePlatform() {
+    @Test fun installsOnceAndTakesOnlyEd25519FromThePlatform() {
         EdwardsProvider.install()
         EdwardsProvider.install()
-        assertEquals(1, java.security.Security.getProviders().count { it.name == provider.name })
-        assertNotEquals(provider.name, KeyFactory.getInstance("Ed25519").provider.name)
+        val ours = EdwardsProvider.providers().map { it.name }
+        assertEquals(ours, java.security.Security.getProviders().map { it.name }.filter { it in ours })
+        assertEquals(ours.first(), KeyFactory.getInstance("Ed25519").provider.name)
+        assertFalse(KeyFactory.getInstance("X25519").provider.name in ours)
     }
 }
