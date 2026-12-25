@@ -25,7 +25,9 @@ In PocketDev, choose **Android emulator** in the test list of the project. The m
 
 The script starts its own emulator and SSH server and ends both, also when it is stopped. It uses no other device and none of your keys. The first run also builds the last release for the update test and keeps it in `~/.cache/pocketdev/emulator`.
 
-On GitHub, the workflow **Emulator tests** does the same. It can be started by hand, runs when a release is published, and for pull requests that change these tests.
+Android 15 is used unless `POCKETDEV_TEST_API` names another version, for example `POCKETDEV_TEST_API=26` for Android 8, the oldest supported one. There `update` is left out, because version 1.2.0 could not connect on Android 8.
+
+On GitHub, the workflow **Emulator tests** does the same on both. It can be started by hand, runs when a release is published, and for pull requests that change these tests.
 
 After a failure, `build/emulator-tests` contains the screen, its texts and Android's log. The workflow keeps them for 7 days.
 

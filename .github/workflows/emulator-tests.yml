@@ -19,6 +19,13 @@ jobs:
   emulator:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # A recent Android version and the oldest supported one.
+        api: [35, 26]
+    env:
+      POCKETDEV_TEST_API: ${{ matrix.api }}
     steps:
       - name: Check out repository with tags
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -39,13 +46,13 @@ jobs:
       - name: Install the emulator
         run: |
           set +o pipefail
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" emulator "system-images;android-35;default;x86_64" >/dev/null
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" emulator "system-images;android-$POCKETDEV_TEST_API;default;x86_64" >/dev/null
       - name: Use PocketDev on the emulator
         run: bash scripts/emulator-test.sh
       - name: Keep screens and logs of a failed run
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: emulator-tests
+          name: emulator-tests-${{ matrix.api }}
           path: build/emulator-tests
           retention-days: 7

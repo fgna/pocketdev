@@ -465,15 +465,26 @@ class Scenarios:
         phone.tap("More")
         phone.tap("Files")
         phone.tap("Choose folder")
-        # Android opens the phone's storage or its last used place.
-        wait("the folder choice opens", lambda: phone.find("Use this folder", enabled=False), 30)
+        # Android opens the phone's storage, its last used place or, in old versions, an empty list.
+        wait("the folder choice opens", lambda: phone.find("Use this folder", enabled=False) or phone.find("Show roots"), 30)
         time.sleep(2)
         if not phone.find("0-files") and phone.find("Show roots"):
+            if not phone.find("Use this folder", enabled=False):  # Android 8 hides the phone's storage at first
+                phone.tap("More options")
+                wait("the menu opens", lambda: phone.find("internal storage", exact=False), 10)
+                if phone.find("Show internal storage"):
+                    phone.tap("Show internal storage")
+                else:
+                    phone.shell("input keyevent KEYCODE_BACK")
             phone.tap("Show roots")
             phone.tap(phone.shell("getprop ro.product.model").strip(), exact=False)
         phone.tap("0-files")
-        phone.tap("Use this folder")
-        phone.tap("Allow")
+        time.sleep(1)
+        if phone.find("Use this folder"):
+            phone.tap("Use this folder")
+            phone.tap("Allow")
+        else:  # Android 8 calls it differently and asks nothing more
+            phone.tap("Select")
         phone.tap("[ ] hello.txt", exact=False)
         phone.tap("Phone → Server")
         target = folder / "hello.txt"

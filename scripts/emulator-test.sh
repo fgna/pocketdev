@@ -4,7 +4,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-IMAGE="system-images;android-35;default;x86_64"
+# The Android version as an API level. 26 (Android 8) is the oldest supported one.
+API="${POCKETDEV_TEST_API:-35}"
+IMAGE="system-images;android-$API;default;x86_64"
+# The last release cannot connect on Android 8, so an update from it cannot be tested there.
+[ "$API" -ge 35 ] || set -- --without-update "$@"
 
 sdk_from_properties() { sed -n 's/^sdk\.dir=//p' local.properties 2>/dev/null || true; }
 SDK=""
