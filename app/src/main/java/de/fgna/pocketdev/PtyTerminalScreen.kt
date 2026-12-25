@@ -2,6 +2,9 @@ package de.fgna.pocketdev
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -10,6 +13,10 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -29,7 +36,9 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -67,6 +76,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.awaitCancellation
+import de.fgna.pocketdev.ssh.TerminalDisplay
 import de.fgna.pocketdev.ui.PocketDevSectionLabel
 import de.fgna.pocketdev.ui.QuietButton
 import de.fgna.pocketdev.ui.SuggestedButton
@@ -143,7 +153,14 @@ private fun TerminalTab(terminal: OpenTerminal, selected: Boolean, news: Boolean
 @Composable
 private fun ColumnScope.TerminalPage(terminal: OpenTerminal, state: PtyTerminalState) {
     val vm = terminal.controller
+    var liveInput by vm.liveInput
+    var keyboardOpen by remember(state.session) { mutableStateOf(false) }
     var selectionSnapshot by remember { mutableStateOf<String?>(null) }
+    val live = liveInput && !state.secretPrompt
+    val focused = live && state.running && selectionSnapshot == null
+    val focusRequester = remember { FocusRequester() }
+    val hardware = remember(state.session, focused) { TerminalHardwareKeys(vm::sendLive, vm::pressLive) }
+    val secretDraft = remember(state.session) { mutableStateOf("") }
     val scroll = rememberScrollState()
     val horizontalScroll = rememberScrollState()
     val textMeasurer = rememberTextMeasurer()
@@ -152,50 +169,118 @@ private fun ColumnScope.TerminalPage(terminal: OpenTerminal, state: PtyTerminalS
     val charWidthPx = textMeasurer.measure("M", style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp)).size.width.coerceAtLeast(1)
     val horizontalPaddingPx = with(density) { 16.dp.roundToPx() }
     LaunchedEffect(state.output, selectionSnapshot == null) {
-        if (selectionSnapshot == null) scroll.animateScrollTo(scroll.maxValue)
+        if (selectionSnapshot == null) scroll.scrollTo(scroll.maxValue)
     }
-    Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp).padding(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            PocketDevSectionLabel(if (selectionSnapshot == null) "Live output" else "Frozen · long-press to select", modifier = Modifier.weight(1f))
-            if (!state.running) TextButton(onClick = vm::reconnect) { Text("Reconnect") }
-            QuietButton(enabled = selectionSnapshot != null || state.output.isNotEmpty(), onClick = {
-                selectionSnapshot = if (selectionSnapshot == null) state.output else null
-            }) { Text(if (selectionSnapshot == null) "Select text" else "Resume live") }
+    LaunchedEffect(focused) { if (focused) focusRequester.requestFocus() }
+    LaunchedEffect(state.secretPrompt) {
+        if (state.secretPrompt) {
+            keyboardOpen = false
+            selectionSnapshot = null
         }
-        state.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()
-            .background(Color(0xFF171A1B), MaterialTheme.shapes.medium)
-            .border(1.dp, MaterialTheme.colorScheme.outline, MaterialTheme.shapes.medium)
-            .onSizeChanged { size ->
-                val columns = ((size.width - horizontalPaddingPx).coerceAtLeast(charWidthPx) / charWidthPx).coerceIn(20, 160)
-                vm.resizeToViewport(columns, (size.height - horizontalPaddingPx) / lineHeightPx)
-            }) {
-            SelectionContainer(modifier = Modifier.fillMaxSize().verticalScroll(scroll).horizontalScroll(horizontalScroll).padding(8.dp)) {
-            val outputContent: @Composable () -> Unit = {
-            Text(
-                text = (selectionSnapshot ?: state.output).ifEmpty { if (state.running) "Connecting to terminal..." else "Terminal closed" },
-                modifier = Modifier.fillMaxSize(),
-                color = Color(0xFFF0F2F2),
-                fontFamily = FontFamily.Monospace,
-                fontSize = 11.sp,
-                lineHeight = 14.sp,
-                softWrap = false,
-            )
+    }
+    BackHandler(enabled = live && keyboardOpen) { keyboardOpen = false }
+    BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 6.dp)) {
+        val keyboardHeight = (maxHeight - 164.dp).coerceIn(56.dp, 270.dp)
+        Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                PocketDevSectionLabel(
+                    if (selectionSnapshot == null) "Live output" else "Frozen · long-press to select",
+                    modifier = Modifier.weight(1f),
+                )
+                if (!state.running) TextButton(onClick = vm::reconnect) { Text("Reconnect") }
+                if (!state.secretPrompt) QuietButton(onClick = {
+                    liveInput = !liveInput
+                    keyboardOpen = false
+                }) { Text(if (liveInput) "Draft" else "Live input") }
+                QuietButton(enabled = selectionSnapshot != null || state.output.isNotEmpty(), onClick = {
+                    selectionSnapshot = if (selectionSnapshot == null) state.output else null
+                }) { Text(if (selectionSnapshot == null) "Select text" else "Resume live") }
             }
-            if (selectionSnapshot == null) DisableSelection { outputContent() } else outputContent()
+            state.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+            val liveFocus = if (focused) Modifier
+                .focusRequester(focusRequester)
+                .onPreviewKeyEvent { hardware.handle(it.nativeKeyEvent) }
+                .focusable()
+                .pointerInput(focusRequester) { detectTapGestures { focusRequester.requestFocus() } }
+            else Modifier
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()
+                .background(TERMINAL_BACKGROUND, MaterialTheme.shapes.medium)
+                .border(1.dp, MaterialTheme.colorScheme.outline, MaterialTheme.shapes.medium)
+                .then(liveFocus)
+                .onSizeChanged { size ->
+                    val columns = ((size.width - horizontalPaddingPx).coerceAtLeast(charWidthPx) / charWidthPx).coerceIn(20, 160)
+                    vm.resizeToViewport(columns, (size.height - horizontalPaddingPx) / lineHeightPx)
+                }) {
+                SelectionContainer(modifier = Modifier.fillMaxSize().verticalScroll(scroll).horizontalScroll(horizontalScroll).padding(8.dp)) {
+                    val display = state.display
+                    val snapshot = selectionSnapshot
+                    val text = remember(display, snapshot, state.output, state.running, focused) {
+                        if (display != null && snapshot == null && display.text.isNotEmpty()) styledTerminalText(display, focused)
+                        else buildAnnotatedString {
+                            append((snapshot ?: state.output).ifEmpty { if (state.running) "Connecting to terminal..." else "Terminal closed" })
+                        }
+                    }
+                    val outputContent: @Composable () -> Unit = {
+                        Text(
+                            text = text, modifier = Modifier.fillMaxSize(), color = TERMINAL_FOREGROUND,
+                            fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 14.sp, softWrap = false,
+                        )
+                    }
+                    if (snapshot == null) DisableSelection { outputContent() } else outputContent()
+                }
+            }
+            key(state.session) {
+                if (live) {
+                    TerminalLiveInput(
+                        enabled = focused && state.display != null,
+                        keyboardOpen = keyboardOpen,
+                        maxKeyboardHeight = keyboardHeight,
+                        onToggleKeyboard = { keyboardOpen = !keyboardOpen },
+                        onSend = vm::sendLive,
+                        onArrow = vm::pressLive,
+                        onEnter = vm::enterLive,
+                    )
+                } else key(state.secretPrompt) {
+                    TerminalInput(
+                        running = state.running,
+                        secretPrompt = state.secretPrompt,
+                        onSendLine = vm::sendLine,
+                        onSend = vm::send,
+                        onArrow = vm::press,
+                        onInterrupt = vm::interrupt,
+                        draft = if (state.secretPrompt) secretDraft else vm.draft,
+                    )
+                }
             }
         }
-        key(state.session) {
-            TerminalInput(
-                running = state.running,
-                secretPrompt = state.secretPrompt,
-                onSendLine = vm::sendLine,
-                onSend = vm::send,
-                onArrow = vm::press,
-                onInterrupt = vm::interrupt,
-                draft = vm.draft,
-            )
-        }
+    }
+}
+
+private val TERMINAL_BACKGROUND = Color(0xFF171A1B)
+private val TERMINAL_FOREGROUND = Color(0xFFF0F2F2)
+
+private fun styledTerminalText(display: TerminalDisplay, showCursor: Boolean) = buildAnnotatedString {
+    append(display.text)
+    display.spans.forEach { span ->
+        val style = span.style
+        fun Int.color() = Color(this or 0xFF000000.toInt())
+        val foreground = style.foreground?.color() ?: TERMINAL_FOREGROUND
+        val background = style.background?.color() ?: TERMINAL_BACKGROUND
+        val ink = if (style.reverse) background else foreground
+        addStyle(
+            SpanStyle(
+                color = if (style.dim) ink.copy(alpha = 0.65f) else ink,
+                background = when {
+                    style.reverse -> foreground
+                    style.background != null -> background
+                    else -> Color.Unspecified
+                },
+            ),
+            span.start, span.end,
+        )
+    }
+    if (showCursor) display.cursor?.let {
+        addStyle(SpanStyle(color = TERMINAL_BACKGROUND, background = TERMINAL_FOREGROUND), it.first, it.last + 1)
     }
 }
 

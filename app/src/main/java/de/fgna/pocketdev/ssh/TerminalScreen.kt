@@ -1,11 +1,25 @@
 package de.fgna.pocketdev.ssh
 
+data class TerminalStyle(
+    val foreground: Int? = null,
+    val background: Int? = null,
+    val dim: Boolean = false,
+    val reverse: Boolean = false,
+)
+
+data class TerminalSpan(val start: Int, val end: Int, val style: TerminalStyle)
+data class TerminalDisplay(val text: String, val spans: List<TerminalSpan>, val cursor: IntRange?)
+
 /**
  * Bounded xterm-style screen for interactive SSH PTYs. Handles the display primitives used by common
  * terminal programs, including full-screen ones; unsupported controls are consumed instead of displayed.
- * Colors are intentionally omitted. Pure Kotlin, so rendering is testable without an Android device.
+ * Pure Kotlin, so rendering is testable without an Android device.
  */
 class TerminalScreen(columns: Int = 80, rows: Int = 24) {
+    private data class Cell(val glyph: String = " ", val style: TerminalStyle = TerminalStyle())
+    private var style = TerminalStyle()
+    private var cursorVisible = true
+
     private enum class Mode { TEXT, ESCAPE, CHARSET, CSI, STRING, STRING_ESCAPE }
 
     private var columns = columns
@@ -16,7 +30,7 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
     // half of a wide character, so columns keep matching the remote program's idea of the screen.
     private var cells = Array(rows) { blankRow() }
     private val scrollback = ArrayDeque<String>()
-    private var savedMain: Array<Array<String>>? = null
+    private var savedMain: Array<Array<Cell>>? = null
     private var row = 0
     private var col = 0
     private var savedRow = 0
@@ -41,8 +55,12 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
     @Synchronized fun takeReplies(): String = replies.toString().also { replies.clear() }
 
     @Synchronized fun accept(chunk: String): String {
-        for (ch in chunk) step(ch)
+        consume(chunk)
         return render()
+    }
+
+    @Synchronized fun consume(chunk: String) {
+        for (ch in chunk) step(ch)
     }
 
     private fun step(ch: Char) {
@@ -92,9 +110,12 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
         val width = width(codePoint)
         if (width == 0) {
             var target = if (wrapPending) col else col - 1
-            if (target > 0 && cells[row][target].isEmpty()) target--
+            if (target > 0 && cells[row][target].glyph.isEmpty()) target--
             // Bounded: a hostile stream must not grow one cell without limit.
-            if (target >= 0 && cells[row][target].length < 16) cells[row][target] += glyph
+            if (target >= 0) {
+                val cell = cells[row][target]
+                if (cell.glyph.length < 16) cells[row][target] = cell.copy(glyph = cell.glyph + glyph)
+            }
             return
         }
         if (wrapPending || (width == 2 && col == columns - 1)) {
@@ -104,8 +125,8 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
         }
         clearWide(row, col)
         if (width == 2) clearWide(row, col + 1)
-        cells[row][col] = glyph
-        if (width == 2) cells[row][col + 1] = ""
+        cells[row][col] = Cell(glyph, style)
+        if (width == 2) cells[row][col + 1] = Cell("", style)
         if (col + width > columns - 1) {
             col = columns - 1
             wrapPending = true
@@ -115,8 +136,8 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
     /** Overwriting half of a wide character removes the other half as well. */
     private fun clearWide(r: Int, c: Int) {
         val line = cells[r]
-        if (line[c].isEmpty() && c > 0) { line[c - 1] = " "; line[c] = " " }
-        if (c + 1 < columns && line[c + 1].isEmpty()) line[c + 1] = " "
+        if (line[c].glyph.isEmpty() && c > 0) { line[c - 1] = Cell(); line[c] = Cell() }
+        if (c + 1 < columns && line[c + 1].glyph.isEmpty()) line[c + 1] = Cell()
     }
 
     private fun escape(ch: Char) {
@@ -160,10 +181,10 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
         return render()
     }
 
-    private fun resizeBuffer(source: Array<Array<String>>, newColumns: Int, newRows: Int): Array<Array<String>> =
-        Array(newRows) { r -> Array(newColumns) { c -> source.getOrNull(r)?.getOrNull(c) ?: " " } }
+    private fun resizeBuffer(source: Array<Array<Cell>>, newColumns: Int, newRows: Int): Array<Array<Cell>> =
+        Array(newRows) { r -> Array(newColumns) { c -> source.getOrNull(r)?.getOrNull(c) ?: Cell() } }
 
-    private fun blankRow(): Array<String> = Array(columns) { " " }
+    private fun blankRow(): Array<Cell> = Array(columns) { Cell() }
 
     private fun lineFeed() {
         when {
@@ -172,9 +193,9 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
         }
     }
 
-    private fun remember(line: Array<String>) {
+    private fun remember(line: Array<Cell>) {
         if (scrollback.size >= MAX_SCROLLBACK) scrollback.removeFirst()
-        scrollback.addLast(line.joinToString("").trimEnd())
+        scrollback.addLast(line.joinToString("") { it.glyph }.trimEnd())
     }
 
     /** Lines leaving the top of the full main screen become history; partial regions discard them. */
@@ -206,6 +227,8 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
         regionTop = 0
         regionBottom = rows - 1
         applicationCursorKeys = false
+        cursorVisible = true
+        style = TerminalStyle()
         clear()
     }
 
@@ -246,8 +269,8 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
             'J', 'K' -> erase(command, value())
             'L' -> if (row in regionTop..regionBottom) { scrollDown(row, count()); col = 0 }
             'M' -> if (row in regionTop..regionBottom) { deleteLines(row, count()); col = 0 }
-            'P' -> editRow { line -> repeat(count().coerceAtMost(columns - col)) { line.removeAt(col); line.add(" ") } }
-            '@' -> editRow { line -> repeat(count().coerceAtMost(columns - col)) { line.add(col, " "); line.removeAt(columns) } }
+            'P' -> editRow { line -> repeat(count().coerceAtMost(columns - col)) { line.removeAt(col); line.add(Cell()) } }
+            '@' -> editRow { line -> repeat(count().coerceAtMost(columns - col)) { line.add(col, Cell()); line.removeAt(columns) } }
             'X' -> blank(row, col, (col + count()).coerceAtMost(columns))
             'S' -> scrollUp(regionTop, count())
             'T' -> scrollDown(regionTop, count())
@@ -264,11 +287,48 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
             }
             's' -> { savedRow = row; savedCol = col }
             'u' -> { row = savedRow; col = savedCol }
+            'm' -> rendition(body)
             'n' -> when (value()) {
                 5 -> reply("\u001b[0n")
                 6 -> reply("\u001b[${row + 1};${col + 1}R")
             }
             'c' -> if (value() == 0) reply("\u001b[?1;2c")
+        }
+    }
+
+    private fun rendition(parameters: String) {
+        val codes = parameters.split(';').map { if (it.isEmpty()) 0 else it.toIntOrNull() ?: -1 }
+        var index = 0
+        while (index < codes.size) {
+            when (val code = codes[index++]) {
+                0 -> style = TerminalStyle()
+                2 -> style = style.copy(dim = true)
+                22 -> style = style.copy(dim = false)
+                7 -> style = style.copy(reverse = true)
+                27 -> style = style.copy(reverse = false)
+                in 30..37 -> style = style.copy(foreground = palette(code - 30))
+                in 90..97 -> style = style.copy(foreground = palette(code - 90 + 8))
+                in 40..47 -> style = style.copy(background = palette(code - 40))
+                in 100..107 -> style = style.copy(background = palette(code - 100 + 8))
+                39 -> style = style.copy(foreground = null)
+                49 -> style = style.copy(background = null)
+                38, 48 -> {
+                    val color = when (codes.getOrNull(index++)) {
+                        5 -> codes.getOrNull(index++)?.takeIf { it in 0..255 }?.let(::palette)
+                        2 -> {
+                            val rgb = codes.drop(index).take(3)
+                            index += 3
+                            if (rgb.size == 3 && rgb.all { it in 0..255 }) {
+                                (rgb[0] shl 16) or (rgb[1] shl 8) or rgb[2]
+                            } else null
+                        }
+                        else -> null
+                    }
+                    if (color != null) {
+                        style = if (code == 38) style.copy(foreground = color) else style.copy(background = color)
+                    }
+                }
+            }
         }
     }
 
@@ -279,6 +339,7 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
     private fun privateMode(code: Int, enabled: Boolean) {
         when (code) {
             1 -> applicationCursorKeys = enabled
+            25 -> cursorVisible = enabled
             47, 1047, 1049 -> if (enabled && savedMain == null) {
                 savedMain = cells
                 mainRow = row
@@ -315,27 +376,73 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
         if (from >= until) return
         clearWide(r, from)
         clearWide(r, until - 1)
-        for (c in from until until) cells[r][c] = " "
+        for (c in from until until) cells[r][c] = Cell()
     }
 
-    private fun editRow(change: (MutableList<String>) -> Unit) {
+    private fun editRow(change: (MutableList<Cell>) -> Unit) {
         clearWide(row, col)
         cells[row] = cells[row].toMutableList().also(change).toTypedArray()
     }
 
     /** The text in front of the cursor, where a waiting program has printed its question. */
     @Synchronized fun textBeforeCursor(): String =
-        cells[row].take(if (wrapPending) columns else col).joinToString("")
+        cells[row].take(if (wrapPending) columns else col).joinToString("") { it.glyph }
 
     /** History belongs to the main screen, never to an alternate-screen application. */
     @Synchronized fun renderWithScrollback(): String =
         if (savedMain != null || scrollback.isEmpty()) render()
         else scrollback.joinToString("\n") + "\n" + render()
 
-    @Synchronized fun render(): String = cells.joinToString("\n") { it.joinToString("").trimEnd() }.trimEnd()
+    @Synchronized fun render(): String = cells.joinToString("\n") { it.joinToString("") { cell -> cell.glyph }.trimEnd() }.trimEnd()
+
+    /** Styled viewport. Keep plain output available for copying and existing consumers. */
+    @Synchronized fun display(): TerminalDisplay {
+        val text = StringBuilder()
+        val spans = mutableListOf<TerminalSpan>()
+        val plain = TerminalStyle()
+        var cursor: IntRange? = null
+        if (savedMain == null) scrollback.forEach { text.append(it).append('\n') }
+        val lastTextRow = cells.indexOfLast { line -> line.any { it.glyph != " " || it.style.background != null || it.style.reverse } }
+        val lastRow = maxOf(lastTextRow, if (cursorVisible) row else -1)
+        for (r in 0..lastRow) {
+            val line = cells[r]
+            val cursorColumn = if (cursorVisible && r == row) {
+                if (line[col].glyph.isEmpty()) col - 1 else col
+            } else -1
+            val lastCell = maxOf(cursorColumn, line.indexOfLast { it.glyph != " " || it.style.background != null || it.style.reverse })
+            for (c in 0..lastCell) {
+                val cell = line[c]
+                if (cell.glyph.isEmpty()) continue
+                val start = text.length
+                text.append(cell.glyph)
+                val end = text.length
+                if (c == cursorColumn) cursor = start until end
+                if (cell.style == plain) continue
+                val previous = spans.lastOrNull()
+                if (previous != null && previous.end == start && previous.style == cell.style) {
+                    spans[spans.lastIndex] = previous.copy(end = end)
+                } else spans += TerminalSpan(start, end, cell.style)
+            }
+            if (r < lastRow) text.append('\n')
+        }
+        return TerminalDisplay(text.toString(), spans, cursor)
+    }
 
     private companion object {
         const val MAX_SCROLLBACK = 1000
+
+        private val BASIC_COLORS = intArrayOf(
+            0x171A1B, 0xE07073, 0x81BD84, 0xDBC174, 0x7EACF3, 0xC69AD8, 0x76BEBF, 0xD5DADB,
+            0x8B9699, 0xFF9698, 0xAFF0AB, 0xF9DD99, 0xA7C6FF, 0xE9BAF8, 0x9DE7E7, 0xFFFFFF,
+        )
+
+        fun palette(index: Int): Int {
+            if (index < 16) return BASIC_COLORS[index]
+            if (index >= 232) return (8 + 10 * (index - 232)) * 0x010101
+            val cube = index - 16
+            fun level(value: Int) = if (value == 0) 0 else 55 + value * 40
+            return (level(cube / 36) shl 16) or (level(cube / 6 % 6) shl 8) or level(cube % 6)
+        }
 
         /** Terminal column width: 0 for combining marks, 2 for East Asian wide characters and emoji. */
         fun width(codePoint: Int): Int {

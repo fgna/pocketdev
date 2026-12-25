@@ -1,6 +1,8 @@
 package de.fgna.pocketdev
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +42,44 @@ class TerminalInputTest {
         .or(SemanticsMatcher("editable text is '$shown'") {
             it.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.EditableText) { null }?.text == shown
         }))
+
+    @Test fun touchKeyboardSendsCompletionKeysWithoutSubmitting() {
+        compose.setContent {
+            var expanded by androidx.compose.runtime.remember { mutableStateOf(false) }
+            Column {
+                TerminalLiveInput(
+                    enabled = true, keyboardOpen = expanded, maxKeyboardHeight = 270.dp,
+                    onToggleKeyboard = { expanded = !expanded },
+                    onSend = { sent += it },
+                    onArrow = { key, modifier -> sent += key.sequence(false, modifier) },
+                    onEnter = { sent += "\r" },
+                )
+            }
+        }
+        compose.onNodeWithText("g").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Show keyboard").performClick()
+        compose.onNodeWithText("g").performClick()
+        compose.onNodeWithContentDescription("Complete with Tab").performClick()
+        compose.onNodeWithContentDescription("Accept one word or move by word").performClick()
+        compose.onNodeWithContentDescription("Arrow right").performClick()
+        assertEquals(listOf("g", "\t", "\u001b[1;3C", "\u001b[C"), sent)
+        compose.onNodeWithContentDescription("Hide keyboard").performClick()
+        compose.onNodeWithText("g").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Enter").performClick()
+        assertEquals("\r", sent.last())
+    }
+
+    @Test fun hardwareKeysUseTerminalSequences() {
+        val hardware = TerminalHardwareKeys({ sent += it }, { key, modifier -> sent += key.sequence(true, modifier) })
+        fun press(keyCode: Int, modifiers: Int = 0) = hardware.handle(
+            android.view.KeyEvent(0, 0, android.view.KeyEvent.ACTION_DOWN, keyCode, 0, modifiers),
+        )
+        assertTrue(press(android.view.KeyEvent.KEYCODE_DPAD_RIGHT))
+        assertTrue(press(android.view.KeyEvent.KEYCODE_DPAD_RIGHT, android.view.KeyEvent.META_ALT_ON))
+        assertTrue(press(android.view.KeyEvent.KEYCODE_TAB, android.view.KeyEvent.META_SHIFT_ON))
+        assertTrue(press(android.view.KeyEvent.KEYCODE_ENTER))
+        assertEquals(listOf("\u001bOC", "\u001b[1;3C", "\u001b[Z", "\r"), sent)
+    }
 
     @Test fun buttonNamesWhatIsSent() {
         show()
