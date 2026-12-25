@@ -1,6 +1,7 @@
 package de.fgna.pocketdev.acceptance
 
 import de.fgna.pocketdev.openProject
+import de.fgna.pocketdev.waitForOverview
 import android.Manifest
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -238,7 +239,7 @@ class AcceptanceTest {
                     File(folder, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
                 }
             }
-            waitFor("Sort: Date of main ↓")
+            compose.waitForOverview()
             compose.openProject("app")
             waitFor("Pull main")
             compose.onNode(hasContentDescription("Tab options")).performClick()

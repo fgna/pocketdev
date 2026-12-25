@@ -71,7 +71,8 @@ class SuggestionScreenTest {
             fun button(text: String, suggested: Boolean) = hasText(text) and isEnabled() and SemanticsMatcher.expectValue(SuggestedKey, suggested)
             fun refresh() = compose.onNode(hasText("Refresh") and hasClickAction()).performScrollTo().performClick()
 
-            waitFor(hasText("Build pending"))
+            waitFor(hasText("Latest APK is not built yet"))
+            waitFor(button("Get APK", true))
             picture("1-overview")
             compose.openProject("phone")
             waitFor(button("Get APK", true))
@@ -163,6 +164,7 @@ class SuggestionScreenTest {
         ActivityScenario.launch(InteractiveMainActivity::class.java).use {
             fun waitFor(matcher: SemanticsMatcher) = compose.waitUntilAtLeastOneExists(matcher, 90_000)
             waitFor(hasText("Update server") and hasClickAction())
+            compose.onNodeWithContentDescription("Details of game").performClick()
             waitFor(hasText("Not updated with PocketDev yet", substring = true))
             compose.openProject("game")
             val button = hasText("Update server") and hasClickAction() and isEnabled()
