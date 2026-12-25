@@ -33,7 +33,7 @@ class Failed(Exception):
 def run(*command, timeout=120, check=True, **kwargs) -> str:
     done = subprocess.run([str(c) for c in command], capture_output=True, text=True, errors="replace", timeout=timeout, **kwargs)
     if check and done.returncode:
-        raise Failed(f"{Path(str(command[0])).name} failed: {(done.stderr or done.stdout).strip()[-800:]}")
+        raise Failed(f"{Path(str(command[0])).name} failed: {(done.stderr or done.stdout).strip()[-2500:]}")
     return done.stdout
 
 
@@ -510,7 +510,16 @@ def old_apk(sdk: Path, new: Path) -> Path:
             archive = Path(folder) / "source.tar"
             run("git", "-C", ROOT, "archive", "-o", archive, OLD_RELEASE)
             run("tar", "-xf", archive, "-C", folder)
-            run("bash", "./gradlew", "assembleDebug", "--quiet", cwd=folder, timeout=1800)
+            for pause in (60, 180, None):
+                try:
+                    run("bash", "./gradlew", "assembleDebug", "--quiet", cwd=folder, timeout=1800)
+                    break
+                except Failed as error:
+                    # The public repositories limit how fast they answer. Any other failure is final.
+                    if pause is None or not re.search(r"status code (429|5\d\d)", str(error)):
+                        raise
+                    print(f"A download was refused for now, next try in {pause} s", flush=True)
+                    time.sleep(pause)
             part = apk.with_suffix(".part")
             shutil.copy(Path(folder) / "app/build/outputs/apk/debug/app-debug.apk", part)
             part.replace(apk)

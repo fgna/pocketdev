@@ -24,7 +24,7 @@ If a project has [several apps](get-apk.md#several-apps-in-one-project), each is
 
 PocketDev recognizes an APK by its SHA-256 and remembers the commit when **Get APK** builds it. For installed apps it reads the installed file itself. A download or an opened installer does not count as installed.
 
-The state stays **Unknown** if the APK was built or installed in another way, was built with local edits, or was never downloaded with PocketDev. Results from before this function are unknown as well. Run Get APK once and install the result.
+The state stays **Unknown** if the APK was built or installed in another way, or was never downloaded with PocketDev. Local edits in the checkout are fine as long as the APK was built with exactly the same ones; the Sync line names an edited file. Results from before this function are unknown as well. Run Get APK once and install the result.
 
 If a check fails, the last known values stay visible and are marked as such, but the project counts as unknown. An app without a launcher icon is reported as not found on the phone, because Android hides it from other apps.
 
