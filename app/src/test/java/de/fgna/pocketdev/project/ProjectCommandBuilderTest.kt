@@ -7,8 +7,8 @@ import org.junit.Test
 
 class ProjectCommandBuilderTest {
     private val project = ProjectConfig(
-        name = "TaskOS",
-        remotePath = "/home/freya/Projects/my task's OS",
+        name = "Notes",
+        remotePath = "/home/dev/Projects/my task's OS",
         testCommand = "./gradlew test",
         buildCommand = "./gradlew assembleDebug",
     )
@@ -23,7 +23,7 @@ class ProjectCommandBuilderTest {
     @Test
     fun arbitraryCommandRunsInsideSafelyQuotedDirectory() {
         assertEquals(
-            "cd '/home/freya/Projects/my task'\"'\"'s OS' && pwd",
+            "cd '/home/dev/Projects/my task'\"'\"'s OS' && pwd",
             ProjectCommandBuilder.inProject(project, "pwd"),
         )
         assertEquals(
@@ -34,8 +34,8 @@ class ProjectCommandBuilderTest {
 
     @Test
     fun trackedCommandReportsFinalPwdWithoutChangingExitCode() {
-        val command = ProjectCommandBuilder.trackedInDirectory("/home/freya/Projects/taskos", "cd android", "project-1")
-        assertTrue(command.contains("cd '/home/freya/Projects/taskos'"))
+        val command = ProjectCommandBuilder.trackedInDirectory("/home/dev/Projects/notes", "cd android", "project-1")
+        assertTrue(command.contains("cd '/home/dev/Projects/notes'"))
         assertTrue(command.contains("__POCKETDEV_CWD__project-1:"))
         assertTrue(command.contains("rc=\$?"))
         assertTrue(command.contains("\$PWD"))
@@ -44,9 +44,9 @@ class ProjectCommandBuilderTest {
 
     @Test
     fun trackedOutputExtractsAndRemovesWorkingDirectoryMarker() {
-        val stdout = "hello\n__POCKETDEV_CWD__project-1:/home/freya/Projects/taskos/android\n"
+        val stdout = "hello\n__POCKETDEV_CWD__project-1:/home/dev/Projects/notes/android\n"
         assertEquals(
-            "/home/freya/Projects/taskos/android",
+            "/home/dev/Projects/notes/android",
             ProjectCommandBuilder.extractWorkingDirectory(stdout, "project-1"),
         )
         assertEquals("hello", ProjectCommandBuilder.stripWorkingDirectoryMarker(stdout, "project-1"))
@@ -62,10 +62,10 @@ class ProjectCommandBuilderTest {
     @Test
     fun relativeWorkingDirectoryIsRejected() {
         assertThrows(IllegalArgumentException::class.java) {
-            ProjectCommandBuilder.inDirectory("Projects/taskos", "pwd")
+            ProjectCommandBuilder.inDirectory("Projects/notes", "pwd")
         }
         assertThrows(IllegalArgumentException::class.java) {
-            ProjectCommandBuilder.trackedInDirectory("Projects/taskos", "pwd", "project-1")
+            ProjectCommandBuilder.trackedInDirectory("Projects/notes", "pwd", "project-1")
         }
     }
 }

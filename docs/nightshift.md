@@ -1,6 +1,8 @@
 # Nightshift
 
-[Nightshift](https://github.com/fgna/nightshift) lets coding agents work through queued issues and pull requests on your server. PocketDev can show its board and control it.
+Nightshift lets coding agents work through queued issues and pull requests on your server. PocketDev can show its board and control it.
+
+It is optional, and PocketDev works fully without it. Nightshift is still in development and not public yet.
 
 Install Nightshift on the server first. Then open **More → Nightshift** and turn on **Show Nightshift at the top**. With several servers, choose the one it runs on.
 

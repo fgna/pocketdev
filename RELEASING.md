@@ -1,6 +1,6 @@
 # Releasing PocketDev
 
-PocketDev uses a simple Semantic Versioning release process. The public repository is self-contained: release rules, build instructions, tags and F-Droid metadata do not depend on the private project tracker.
+PocketDev uses a simple Semantic Versioning release process. The public repository is self-contained: release rules, build instructions, tags and F-Droid metadata need nothing outside it.
 
 ## Version format
 

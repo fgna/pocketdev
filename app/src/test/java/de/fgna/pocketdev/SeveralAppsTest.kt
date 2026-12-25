@@ -28,7 +28,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.ConscryptMode
 import org.robolectric.annotation.GraphicsMode
 
-/** A repository with two apps, such as LightScenes and Saugi. */
+/** A repository with two apps, such as Weather and Radar. */
 @OptIn(ExperimentalTestApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w411dp-h914dp-night-420dpi")
@@ -47,14 +47,14 @@ class SeveralAppsTest {
     @Test fun everyAppHasItsOwnStateAndIsOneTapAway(): Unit = LocalSshd().use { sshd ->
         val process = ProcessBuilder("bash", "-c", """
             git init -q --bare -b main lights.git; git clone -q lights.git lights 2>/dev/null; cd lights
-            git config user.name t; git config user.email t@example.org; mkdir app saugi; touch app/build.gradle saugi/build.gradle
-            echo build/ > .gitignore; echo one > app/source; echo two > saugi/source; git add .; git commit -q -m one; git push -q -u origin HEAD
+            git config user.name t; git config user.email t@example.org; mkdir app radar; touch app/build.gradle radar/build.gradle
+            echo build/ > .gitignore; echo one > app/source; echo two > radar/source; git add .; git commit -q -m one; git push -q -u origin HEAD
         """.trimIndent()).directory(sshd.home).start()
         check(process.waitFor() == 0)
         SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
-        val build = "echo x >> ../builds; for m in app saugi; do mkdir -p ${'$'}m/build/outputs/apk/debug; cp ${'$'}m/source ${'$'}m/build/outputs/apk/debug/${'$'}m-debug.apk; done"
+        val build = "echo x >> ../builds; for m in app radar; do mkdir -p ${'$'}m/build/outputs/apk/debug; cp ${'$'}m/source ${'$'}m/build/outputs/apk/debug/${'$'}m-debug.apk; done"
         fun config() = ProjectConfigRepository(app).load().projects.single()
-        ProjectConfigRepository(app).upsert(ProjectConfig("LightScenes", File(sshd.home, "lights").path, "true", build, id = "lights", actionProfileId = "android-gradle"))
+        ProjectConfigRepository(app).upsert(ProjectConfig("Weather", File(sshd.home, "lights").path, "true", build, id = "lights", actionProfileId = "android-gradle"))
         fun path(module: String) = "$module/build/outputs/apk/debug/$module-debug.apk"
         ActivityScenario.launch(InteractiveMainActivity::class.java).use { scenario ->
             fun picture(name: String) = System.getenv("POCKETDEV_SCREENSHOTS")?.let { folder ->
@@ -81,7 +81,7 @@ class SeveralAppsTest {
                 })
             }
 
-            compose.openProject("LightScenes")
+            compose.openProject("Weather")
             getApk()
             waitFor(hasText("Choose APK"))
             picture("a1-choose")
@@ -90,32 +90,32 @@ class SeveralAppsTest {
             install("app", "one\n")
             compose.toggleDetails(); click(hasText("Refresh") and hasClickAction() and isEnabled()); compose.toggleDetails()
             waitFor(hasText("Latest APK is installed", substring = true))
-            waitFor(chip("LightScenes", true)); waitFor(chip("Saugi", false))
+            waitFor(chip("Weather", true)); waitFor(chip("Radar", false))
             compose.onAllNodes(SemanticsMatcher.expectValue(SuggestedKey, true)).assertCountEquals(0)
             picture("a2-first")
 
             // An app that was never used is offered, but does not count as outdated.
             click(hasText("Overview") and hasClickAction())
             waitFor(hasText("Everything is up to date"))
-            click(hasContentDescription("Details of LightScenes"))
+            click(hasContentDescription("Details of Weather"))
             waitFor(hasText("Not on this phone yet"))
             picture("a3-overview")
             click(hasText("Get APK") and hasClickAction())
             waitFor(hasText("Retrieve APK — APK ready"))
-            waitFor(chip("Saugi", true))
-            assertEquals(path("saugi"), config().apkPath)
+            waitFor(chip("Radar", true))
+            assertEquals(path("radar"), config().apkPath)
             assertEquals("both apps came from one build", 1, File(sshd.home, "builds").readLines().size)
-            install("saugi", "old\n")
+            install("radar", "old\n")
             compose.toggleDetails(); click(hasText("Refresh") and hasClickAction() and isEnabled()); compose.toggleDetails()
             waitFor(hasText("Status unknown"))
 
             // Changing back shows the other app at once and never offers the wrong download.
-            click(chip("LightScenes", false))
+            click(chip("Weather", false))
             waitFor(hasText("Latest APK is installed", substring = true))
             compose.onNode(hasText("Open APK")).assertDoesNotExist()
             click(hasText("Overview") and hasClickAction())
             waitFor(hasText("1 project is unclear"))
-            waitFor(hasText("Saugi: The installed version has an unknown origin"))
+            waitFor(hasText("Radar: The installed version has an unknown origin"))
             picture("a4-overview")
         }
     }

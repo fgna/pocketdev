@@ -32,7 +32,7 @@ class Issue155ProjectEditorTest {
     private val project = ProjectConfig(
         id = "existing-project", name = "Scenes", remotePath = "/srv/scenes",
         testCommand = "./gradlew customTest", buildCommand = "./gradlew assembleRelease",
-        githubRepository = "fgna/lightscenes", commandFavorites = listOf("pwd"),
+        githubRepository = "example/weather", commandFavorites = listOf("pwd"),
         apkPath = "app/build/outputs/apk/debug/app-debug.apk", webPage = "8790",
     )
     private val other = project.copy(

@@ -148,12 +148,12 @@ class SuggestionScreenTest {
             compose.onNode(hasText("Installed by", substring = true)).assertDoesNotExist()
             packages.installPackage(PackageInfo().apply {
                 packageName = "org.example.store"
-                applicationInfo = ApplicationInfo().apply { packageName = "org.example.store"; nonLocalizedLabel = "Freya Droid" }
+                applicationInfo = ApplicationInfo().apply { packageName = "org.example.store"; nonLocalizedLabel = "Example Store" }
             })
             packages.setInstallSourceInfo("org.example.phone", "org.example.store", "org.example.store")
             app.sendBroadcast(Intent(Intent.ACTION_PACKAGE_REPLACED, Uri.parse("package:org.example.phone")))
-            waitFor(hasText("Installed by Freya Droid", substring = true))
-            waitFor(hasText("This APK is installed · by Freya Droid", substring = true))
+            waitFor(hasText("Installed by Example Store", substring = true))
+            waitFor(hasText("This APK is installed · by Example Store", substring = true))
             picture("6-other-installer")
         }
     }

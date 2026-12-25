@@ -14,7 +14,7 @@ import org.junit.Test
 
 class PocketDevTabStateTest {
     private val project = ProjectConfig(
-        name = "LightScenes", id = "lightscenes", remotePath = "/srv/light scenes",
+        name = "Weather", id = "weather", remotePath = "/srv/weather app",
         testCommand = "./gradlew test", buildCommand = "./gradlew assembleDebug",
         actionProfileId = ActionProfileTemplates.android.id,
     )
@@ -30,7 +30,7 @@ class PocketDevTabStateTest {
         ),
         "tab-second" to ProjectSessionState(
             command = CommandUiState(command = "echo second", stdout = "second output"),
-            workingDirectory = "/srv/light scenes/android",
+            workingDirectory = "/srv/weather app/android",
             gitBranch = "feature",
         ),
     )
@@ -46,7 +46,7 @@ class PocketDevTabStateTest {
         assertEquals("echo first", first.command.command)
         assertEquals("echo second", second.command.command)
         assertEquals(project.remotePath, first.currentWorkingDirectory)
-        assertEquals("/srv/light scenes/android", second.currentWorkingDirectory)
+        assertEquals("/srv/weather app/android", second.currentWorkingDirectory)
         assertEquals("main", first.currentGitBranch)
         assertEquals("feature", second.currentGitBranch)
         assertTrue(first.command.running)
@@ -64,8 +64,8 @@ class PocketDevTabStateTest {
         assertTrue(first.contains("__POCKETDEV_CWD__tab-first:"))
         assertTrue(second.contains("__POCKETDEV_CWD__tab-second:"))
         assertFalse(first.contains("__POCKETDEV_CWD__tab-second:"))
-        assertTrue(first.contains("cd '/srv/light scenes'"))
-        assertTrue(second.contains("cd '/srv/light scenes'"))
+        assertTrue(first.contains("cd '/srv/weather app'"))
+        assertTrue(second.contains("cd '/srv/weather app'"))
     }
 
     @Test fun closedActiveTabCannotReadAnotherTabsSession() {

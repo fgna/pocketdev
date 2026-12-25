@@ -8,13 +8,13 @@ class ApkArtifactPathTest {
     @Test fun multipleCandidatesExposeAllSafePathsForSelection() {
         val candidates = listOf(
             "./app/build/outputs/apk/debug/app-debug.apk",
-            "./saugi/build/outputs/apk/debug/saugi-debug.apk",
+            "./radar/build/outputs/apk/debug/radar-debug.apk",
         )
         val failure = assertThrows(MultipleApkCandidatesException::class.java) {
             ApkArtifactPath.select("", candidates)
         }
         assertEquals(
-            listOf("app/build/outputs/apk/debug/app-debug.apk", "saugi/build/outputs/apk/debug/saugi-debug.apk"),
+            listOf("app/build/outputs/apk/debug/app-debug.apk", "radar/build/outputs/apk/debug/radar-debug.apk"),
             failure.candidates,
         )
     }

@@ -284,7 +284,7 @@ fun PocketDevApp(
                             value = repositoryInput,
                             onValueChange = { repositoryInput = it },
                             label = { Text("$provider repository") },
-                            placeholder = { Text("fgna/ae") },
+                            placeholder = { Text("example/app") },
                             singleLine = true,
                             enabled = !state.quickImportBusy,
                             modifier = Modifier.fillMaxWidth(),

@@ -87,7 +87,7 @@ class OverviewViewModel(application: Application) : AndroidViewModel(application
         _state.update { it.copy(sort = sort, descending = descending, projects = it.projects.sorted(sort, descending)) }
     }
 
-    /** Notices installations by other apps, such as automatic updates by Freya Droid. */
+    /** Notices installations by other apps, such as automatic updates by an app store. */
     private val packageChanges = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             InstallFailures.packagesChanged()

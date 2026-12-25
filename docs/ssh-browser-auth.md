@@ -42,11 +42,10 @@ diagnostics. Transport failures use fixed messages rather than exception text.
 Any app on the phone that can access loopback can reach the chosen local port:
 start explicitly, use it for the intended login, and stop it when done.
 
-## Codex login walkthrough (physical Android test)
+## Codex login walkthrough
 
-1. Use the personal Android profile and an existing saved, host-key-pinned SSH
-   Server profile. Confirm the remote Codex CLI is installed and available in the
-   login shell. Record the exact tested commit/APK and Android version.
+1. Use a saved server whose host key you confirmed. The Codex CLI must be installed
+   there and available in the login shell.
 2. In the workspace command field, run `codex login` on the remote server. Leave
    it running; its browser callback listener is on the server's port 1455.
 3. Open **SSH tunnel**, set local port `1455`, destination host `127.0.0.1`, and
@@ -70,57 +69,7 @@ bound to the server's loopback; no public firewall opening is needed. The SSH
 server must permit `direct-tcpip` local forwarding (`AllowTcpForwarding` and any
 `PermitOpen` restrictions must allow the selected destination).
 
-## Additional hardware acceptance
-
-- Leave a healthy tunnel active for at least five minutes without browser callback
-  or forwarded application traffic, keeping the browser foregrounded. Confirm it
-  remains **Active** with its notification, then complete the Codex sign-in and
-  confirm `codex login status` on the server. Record the idle duration and result.
-- Rotate the phone while the tunnel is active, dismiss/reopen the controls, switch
-  projects, then open the browser and briefly turn the screen off. Confirm the
-  tunnel and its foreground notification remain active and the callback works.
-- Start another listener on phone port 1455. Confirm PocketDev reports local port
-  unavailable, never changes the address/port, and succeeds after that listener
-  is stopped. Check invalid ports and a URL entered as destination are rejected.
-- With an idle active tunnel, disconnect the phone's network or terminate its SSH
-  connection on the server. Wait for SSH keepalive detection. Confirm Failed /
-  stopped, an actionable reconnect message and no remaining local listener.
-- Test an incorrect pinned fingerprint and incorrect credentials. Neither may
-  result in Active forwarding. Restore the trusted profile and retry explicitly.
-- Stop from the notification with the browser open; confirm only the tunnel stops.
-  Start/stop repeatedly on the same port. Removing PocketDev from Recents closes
-  it; relaunch after process termination shows Stopped, without a phantom listener.
-- On Android 15+, exercise the documented foreground-service timeout mechanism
-  in a disposable test setup. Confirm an explicit background-stopped state and
-  successful manual restart on returning to PocketDev. Restore device settings.
-- Run an ordinary streaming command and a Files transfer with the tunnel active.
-  Stopping the tunnel must preserve both; stopping commands must preserve the
-  tunnel. Repeat APK retrieval and verify the existing SHA-256/install flow.
-- Using a saved private-key profile with an OpenSSH-format key (`BEGIN OPENSSH
-  PRIVATE KEY`), run an ordinary command such as `printf 'key-auth-ok\n'`. Confirm
-  authentication, streamed output and exit status 0 both with the tunnel stopped
-  and active. Do not include the key or credentials in acceptance evidence.
-
-These checks require Android hardware and a real SSH host; JVM tests do not prove
-browser/Android lifecycle acceptance. Carry pending physical checks and eventual
-exact revision/PR/build evidence to the existing [acceptance register #141](https://github.com/fgna/pocketdev/issues/141)
-after the coordinator's engineering gates and review pass.
-
-## Automated verification and implementation references
-
-`./gradlew test` includes `Issue89LocalPortForwardTest`: configuration validation,
-real loopback binding/collision, byte handoff to the transport seam, connection and
-listener failures, idle disconnect, stop during connect, idempotent cleanup,
-background shutdown, repeated starts on the same port, the real SSHJ socket's
-read/connect timeout policy and pre-connect response-checked keepalive settings,
-and shared password/in-memory-key authentication (including OpenSSH format) with
-unpinned-host rejection. Its issue-scoped Python
-entry point is `python3 -m unittest discover -s tests -p 'test_issue_89_*.py'`.
-Existing command and file-transfer regressions remain in the normal Gradle suite.
-Lifecycle tests use a fake SSH transport. The timeout regression exercises the
-production tunnel setup and SSHJ's socket initialization with an instrumented
-socket, stopping before an SSH handshake. Healthy multi-minute idling, real SSH
-forwarding and host-key mismatch checks remain in hardware acceptance above.
+## Implementation references
 
 - [SSHJ 0.40.0 LocalPortForwarder](https://github.com/hierynomus/sshj/blob/v0.40.0/src/main/java/net/schmizz/sshj/connection/channel/direct/LocalPortForwarder.java):
   blocking listener over `direct-tcpip`; socket close plus listener interruption,

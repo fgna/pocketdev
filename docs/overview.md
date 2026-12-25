@@ -30,7 +30,7 @@ If a project has [several apps](get-apk.md#several-apps-in-one-project), the ove
 
 ## Projects with a part on the server
 
-Some projects have a part that runs on the server, for example a game or a website, and maybe an app that only shows it. Enter the command that updates this part as **Server update command** in the project settings, for example `bash square/update-game.sh`.
+Some projects have a part that runs on the server, for example a game or a website, and maybe an app that only shows it. Enter the command that updates this part as **Server update command** in the project settings, for example `bash scripts/update-server.sh`.
 
 - **Update server** gets the new commits of main, if that is safe, and then runs this command in the project folder. If the command fails, its output says why. Nothing else is started instead.
 - The stage **Server** shows which commit runs there and how many newer ones main has. PocketDev remembers the commit when the command succeeds. An update without PocketDev is not noticed.
@@ -41,7 +41,7 @@ If the project also has an app, enter its folder as **App folder**, for example 
 
 PocketDev recognizes an APK by its SHA-256 and remembers the commit when **Get APK** builds it. For installed apps it reads the installed file itself. A download or an opened installer does not count as installed.
 
-If another app on the phone installed the current version, for example an automatic update by Freya Droid, the project says so: **Installed by Freya Droid · 5 minutes ago**. PocketDev notices such an installation at once while it is open, otherwise when you return. Android names the installing app, but not whether you confirmed the update yourself.
+If another app on the phone installed the current version, for example an automatic update by an app store, the project says so: **Installed by Example Store · 5 minutes ago**. PocketDev notices such an installation at once while it is open, otherwise when you return. Android names the installing app, but not whether you confirmed the update yourself.
 
 The state stays unclear if the APK was built or installed in another way, or was never downloaded with PocketDev. Local edits in the checkout are fine as long as the APK was built with exactly the same ones; the Sync line names an edited file. Results from before this function are unknown as well. Run Get APK once and install the result.
 

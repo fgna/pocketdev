@@ -14,7 +14,7 @@ class ProjectConfigCodecTest {
             ProjectConfig(
                 id = "one",
                 name = "PocketDev",
-                remotePath = "/home/freya/Projects/pocketdev",
+                remotePath = "/home/dev/Projects/pocketdev",
                 testCommand = "./gradlew test\n./gradlew lint",
                 buildCommand = "./gradlew assembleDebug | tee build.log",
                 githubRepository = "fgna/pocketdev",
@@ -22,10 +22,10 @@ class ProjectConfigCodecTest {
             ProjectConfig(
                 id = "two",
                 name = "Task OS | Android",
-                remotePath = "/home/freya/Projects/my-taskOS",
+                remotePath = "/home/dev/Projects/my-notes",
                 testCommand = "./gradlew test",
                 buildCommand = "./gradlew assembleDebug",
-                githubRepository = "fgna/my-taskos",
+                githubRepository = "example/my-notes",
             ),
         )
 
