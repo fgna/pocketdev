@@ -10,7 +10,11 @@ import androidx.test.core.app.ActivityScenario
 import com.sun.net.httpserver.HttpServer
 import de.fgna.pocketdev.data.ProjectConfigRepository
 import de.fgna.pocketdev.data.SshProfileRepository
+import de.fgna.pocketdev.nightshift.Agent
+import de.fgna.pocketdev.nightshift.NightshiftBoard
 import de.fgna.pocketdev.nightshift.NightshiftScripts
+import de.fgna.pocketdev.nightshift.QuotaWindow
+import de.fgna.pocketdev.nightshift.Substitute
 import de.fgna.pocketdev.project.ProjectConfig
 import de.fgna.pocketdev.ssh.LocalSshd
 import de.fgna.pocketdev.ssh.SshjCommandExecutor
@@ -66,11 +70,15 @@ class NightshiftTest {
             card(3, "stopped", "Update the parser").put("ready", true).put("note", "Merging is left to you.").put("pull_url", "https://github.com/me/app/pull/4").put("minutes", 12.4),
         )
         private var active = false
+        /** A run that ends at once, as without capacity. */
+        var endsAtOnce = false
+        var codexUsed = 0.0
+        val monday = (System.currentTimeMillis() / 1000 + 3 * 86_400)
         private var nightly = ""
         /** Versions before the model choice say nothing about models. */
         var old: () -> Boolean = { false }
         private val models = JSONObject().put("claude", JSONObject().put("model", "").put("review_model", ""))
-        private var roles = JSONObject().put("implementer", "auto").put("reviewer", "auto")
+        var roles = JSONObject().put("implementer", "auto").put("reviewer", "auto")
         /** Holds back answers about the board, but not to actions. */
         @Volatile var slow: java.util.concurrent.CountDownLatch? = null
         private val threads = java.util.concurrent.Executors.newCachedThreadPool()
@@ -93,7 +101,7 @@ class NightshiftTest {
             val windows = JSONArray().put(JSONObject().put("name", "5 h").put("used", 40.0).put("resets", 1_800_000_000)).put(JSONObject().put("name", "week").put("used", 71.0).put("resets", JSONObject.NULL))
             fun agent(windows: JSONArray) = JSONObject().put("windows", windows).put("usd", 0).put("max_usd", JSONObject.NULL)
             return JSONObject().put("cards", JSONArray(cards)).put("repos", JSONArray(repositories.readLines())).put("errors", JSONArray())
-                .put("quota", JSONObject().put("claude", agent(windows)).put("codex", agent(JSONArray())))
+                .put("quota", JSONObject().put("claude", agent(windows)).put("codex", agent(if (codexUsed == 0.0) JSONArray() else JSONArray().put(JSONObject().put("name", "week").put("used", codexUsed).put("resets", monday)))))
                 .put("roles", roles).put("models", if (old()) null else models).put("nightly", nightly).put("day", JSONObject().put("merged", 2).put("stopped", 1))
                 .put("run", JSONObject().put("active", active).put("status", if (active) "me/app issue #1: testing" else ""))
         }
@@ -101,8 +109,8 @@ class NightshiftTest {
         @Synchronized private fun post(path: String, body: JSONObject): Pair<Int, JSONObject> {
             requests += path to body
             when (path) {
-                "/api/run" -> active = body.getBoolean("start")
-                "/api/roles" -> if (body.getString("implementer") == body.getString("reviewer")) return 400 to JSONObject().put("error", "To review its own work, claude needs a review_model.") else roles = body
+                "/api/run" -> active = body.getBoolean("start") && !endsAtOnce
+                "/api/roles" -> if (body.getString("implementer") == body.getString("reviewer") && models.optJSONObject(body.getString("reviewer"))?.optString("review_model").isNullOrEmpty()) return 400 to JSONObject().put("error", "To review its own work, claude needs a review_model.") else roles = body
                 "/api/models" -> models.put(body.getString("agent"), JSONObject().put("model", body.getString("model")).put("review_model", body.getString("review_model")))
                 "/api/queue" -> cards.first { it.getInt("number") == body.getInt("number") }.put("column", if (body.getBoolean("queued")) "queued" else "open").put("question", false)
                 "/api/merge" -> cards.first { it.getInt("number") == body.getInt("number") }.put("column", "merged").put("ready", false)
@@ -208,6 +216,80 @@ class NightshiftTest {
                 waitFor("The values below are older.")
             }
         }
+    }
+
+    @Test fun aRunWithoutCapacityIsExplainedAndAnotherAgentOffered(): Unit = LocalSshd().use { sshd ->
+        FakeBoard().use { board ->
+            install(sshd, "echo '${board.url}'")
+            SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+            app.getSharedPreferences("pocketdev-nightshift", Context.MODE_PRIVATE).edit().putBoolean("enabled", true).commit()
+            board.cards.clear()
+            board.cards += card(1, "queued", "Add a dark theme")
+            board.roles = JSONObject().put("implementer", "claude").put("reviewer", "codex")
+            board.codexUsed = 100.0
+            board.endsAtOnce = true
+            ActivityScenario.launch(InteractiveMainActivity::class.java).use { scenario ->
+                fun waitFor(matcher: SemanticsMatcher) = compose.waitUntilAtLeastOneExists(matcher, 90_000)
+                fun click(text: String) {
+                    val button = hasText(text) and hasClickAction() and isEnabled()
+                    waitFor(button)
+                    compose.onAllNodes(button).onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+                }
+                fun suggested(value: Boolean) = isEnabled() and SemanticsMatcher.expectValue(SuggestedKey, value)
+                click("Nightshift")
+                waitFor(hasText("Codex has no capacity left until", substring = true) and hasText("needs it to review", substring = true))
+                waitFor(hasText("Start now") and suggested(false))
+                waitFor(hasText("Choose a second model for Claude") and suggested(true))
+                // It can still be started, but the page does not claim that it is starting for ever.
+                click("Start now")
+                compose.waitUntil(90_000) { compose.onAllNodes(isRoot()).fetchSemanticsNodes(); board.requests.size == 1 }
+                waitFor(hasText("Start now") and isEnabled())
+                compose.onNode(hasText("The run is starting.")).assertDoesNotExist()
+                System.getenv("POCKETDEV_SCREENSHOTS")?.let { folder ->
+                    scenario.onActivity { activity ->
+                        val view = activity.window.decorView
+                        val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { view.draw(Canvas(it)) }
+                        File(folder, "shortage.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                    }
+                }
+                click("Choose a second model for Claude")
+                click("Default ▾"); click("Opus")
+                click("Never ▾"); click("Sonnet")
+                waitFor(hasText("Sonnet ▾"))
+                click("Nightshift"); click("Let Claude review")
+                waitFor(hasText("Start now") and suggested(true))
+                assertEquals("""{"implementer":"claude","reviewer":"claude"}""", board.requests.last().second.toString())
+                compose.onNode(hasText("no capacity left", substring = true)).assertDoesNotExist()
+            }
+        }
+    }
+
+    @Test fun onlyAFreeAgentWithoutExtraCostIsOffered() {
+        val now = 1_000_000L
+        fun agent(id: String, used: Float = 0f, resets: Long? = now + 1, max: Double? = null) =
+            Agent(id, listOf(QuotaWindow("5 h", 0f, now + 9), QuotaWindow("week", used, resets)), 0.0, max)
+        fun board(implementer: String, reviewer: String, vararg agents: Agent, log: String = "") = NightshiftBoard(
+            emptyList(), emptyList(), emptyList(), agents.toList(), implementer, reviewer, "", false, "", 0, 0, log)
+        val full = agent("codex", 100f)
+        assertEquals(null, board("claude", "codex", agent("claude"), agent("codex", 95f)).shortage(now))
+        assertEquals("a limit that was reset", null, board("claude", "codex", agent("claude"), agent("codex", 100f, now)).shortage(now))
+        assertEquals("the choice of Nightshift", null, board("claude", "auto", agent("claude"), full).shortage(now))
+        assertEquals(now + 1, board("claude", "codex", agent("claude"), full).shortage(now)!!.untilMs)
+        assertEquals(null, board("claude", "codex", agent("claude"), agent("codex", 100f, null)).shortage(now)!!.untilMs)
+        assertEquals(null, board("claude", "codex", agent("claude", 100f), full, agent("openrouter", max = 5.0)).shortage(now)!!.substitute)
+        assertEquals("needs no second model", Substitute(agent("local"), false), board("claude", "codex", agent("claude"), full, agent("local")).shortage(now)!!.substitute)
+        board("codex", "claude", agent("claude"), full, agent("local")).shortage(now)!!.let { assertFalse(it.reviews); assertEquals("local", it.substitute!!.agent.id) }
+
+        val short = "Started nightshift.service - x\nme/app issue #1: x\n  No capacity left for codex.\nRun ended, 1 item(s) stay queued."
+        assertEquals("No capacity left for codex.", board("auto", "auto", log = short).notAvailable)
+        assertEquals("an earlier run", null, board("auto", "auto", log = "$short\nStarted nightshift.service - x\nQueue empty.").notAvailable)
+        val codexOut = "Started nightshift.service - x\n  codex: Login missing or expired. 401 Unauthorized\n  Not available now: codex."
+        assertEquals("codex", board("auto", "auto", agent("claude"), full, log = codexOut).loggedOut?.id)
+        assertEquals("Not available now: codex.", board("auto", "auto", log = codexOut).notAvailable)
+        assertEquals("before the login", null, board("auto", "auto", full, log = "$codexOut\nStarted nightshift.service - x\n  codex is working").loggedOut)
+        // The words of Claude itself, from a Nightshift that does not recognize them.
+        val claudeOut = "  claude is working\n  stopped: claude failed: Failed to authenticate: OAuth session expired and could not be refreshed\nFinished. Nothing else is queued."
+        assertEquals("claude", board("claude", "claude", agent("claude"), full, log = claudeOut).loggedOut?.id)
     }
 
     @Test fun aSlowRefreshDoesNotHideWhyAnActionFailed(): Unit = LocalSshd().use { sshd ->

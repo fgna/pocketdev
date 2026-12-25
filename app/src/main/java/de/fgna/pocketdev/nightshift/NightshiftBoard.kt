@@ -35,7 +35,16 @@ data class QuotaWindow(val name: String, val used: Float, val resetsAtMs: Long?)
 /** [maxUsd] is only set for an agent that is paid per use. */
 data class Agent(val id: String, val windows: List<QuotaWindow>, val usd: Double, val maxUsd: Double?) {
     val label = when (id) { "claude" -> "Claude"; "codex" -> "Codex"; "local" -> "Local model"; "openrouter" -> "OpenRouter"; else -> id }
+
+    /** The limits that are used up. One that has been reset since the board was read counts no more. */
+    fun usedUp(now: Long): List<QuotaWindow> = windows.filter { it.used > 99 && (it.resetsAtMs == null || it.resetsAtMs > now) }
 }
+
+/** Why a run would end at once: [agent] is chosen for a role, but has no capacity until [untilMs], if that is known. */
+data class Shortage(val agent: Agent, val reviews: Boolean, val untilMs: Long?, val substitute: Substitute?)
+
+/** Another agent for the role. [needsModel]: it would review its own work and has no second model for that yet. */
+data class Substitute(val agent: Agent, val needsModel: Boolean)
 
 /** Empty means the default of the agent. With [review], it may also review its own work. */
 data class AgentModels(val agent: Agent, val model: String, val review: String)
@@ -59,6 +68,30 @@ data class NightshiftBoard(
     val models: List<AgentModels>? = null,
 ) {
     fun count(column: Column) = items.count { it.column == column }
+
+    /** Only for a role with a chosen agent. For the others, Nightshift looks for a free one itself. */
+    fun shortage(now: Long): Shortage? = listOf(true to reviewer, false to implementer).firstNotNullOfOrNull { (reviews, id) ->
+        val agent = agents.firstOrNull { it.id == id } ?: return@firstNotNullOfOrNull null
+        val limits = agent.usedUp(now).ifEmpty { return@firstNotNullOfOrNull null }
+        val other = if (reviews) implementer else reviewer
+        val substitutes = agents
+            // An agent that costs money for each use is the owner's own decision.
+            .filter { it.id != id && it.maxUsd == null && it.usedUp(now).isEmpty() }
+            .map { free -> Substitute(free, needsModel = free.id == other && models?.firstOrNull { it.agent.id == free.id }?.review.isNullOrEmpty()) }
+        val until = limits.map { it.resetsAtMs }
+        Shortage(agent, reviews, if (null in until) null else until.filterNotNull().max(), substitutes.minByOrNull { it.needsModel })
+    }
+
+    private val lastRun = log.substringAfterLast("Started nightshift.service").lines().map(String::trim)
+
+    /** What the last run said if no agent was free. Nightshift also keeps a reserve that the board does not show. */
+    val notAvailable: String? = if (active) null else
+        lastRun.lastOrNull { line -> listOf("Not available now: ", "No capacity left for ").any(line::startsWith) }
+
+    /** The agent whose login on the server failed in the last run. Older versions of Nightshift only repeat what Claude said. */
+    val loggedOut: Agent? = if (active) null else agents.firstOrNull { agent ->
+        lastRun.any { it.startsWith("${agent.id}: Login missing or expired") || it.startsWith("stopped: ${agent.id} failed: Failed to authenticate") }
+    }
 
     companion object {
         const val AUTOMATIC = "auto"

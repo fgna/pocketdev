@@ -116,7 +116,7 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, p
                     state.message?.let { Quiet(it) }
                     board?.problems?.forEach { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                     if (board != null) {
-                        RunCard(board, state.acting, vm)
+                        RunCard(board, state.acting, vm, onNavigate)
                         AgentsCard(board, state.acting, vm::choose)
                         Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column.entries.forEach { entry ->
@@ -139,15 +139,39 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, p
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RunCard(board: NightshiftBoard, acting: Boolean, vm: NightshiftViewModel) = Card {
+private fun RunCard(board: NightshiftBoard, acting: Boolean, vm: NightshiftViewModel, onNavigate: (String) -> Unit) = Card {
     var choosingTime by remember { mutableStateOf(false) }
     var showLog by rememberSaveable { mutableStateOf(false) }
     Text(if (board.active) "A run is active" else "No run is active", style = MaterialTheme.typography.titleMedium)
     if (board.active) Text(board.status.ifBlank { "Starting…" }, style = MaterialTheme.typography.bodyMedium)
     else Quiet(if (board.nightly.isEmpty()) "Queued: ${board.count(Column.QUEUED)}" else "Queued: ${board.count(Column.QUEUED)} · next run at ${board.nightly}")
+    val shortage = if (board.active || board.count(Column.QUEUED) == 0) null else board.shortage(System.currentTimeMillis())
+    if (shortage != null) {
+        val until = shortage.untilMs?.let { " until ${weekdayAndTime(it)}" }.orEmpty()
+        Text("${shortage.agent.label} has no capacity left$until. A run needs it to ${if (shortage.reviews) "review" else "implement"} and would end at once.", style = MaterialTheme.typography.bodyMedium)
+        shortage.substitute?.let { (free, needsModel) ->
+            SuggestedButton(true, modifier = Modifier.fillMaxWidth(), enabled = !acting, onClick = {
+                when {
+                    needsModel -> onNavigate(SettingsPage.NIGHTSHIFT.title)
+                    shortage.reviews -> vm.choose(board.implementer, free.id)
+                    else -> vm.choose(free.id, board.reviewer)
+                }
+            }) { Text(if (needsModel) "Choose a second model for ${free.label}" else "Let ${free.label} ${if (shortage.reviews) "review" else "implement"}") }
+        }
+    }
+    val loggedOut = board.loggedOut
+    if (loggedOut != null) {
+        val login = when (loggedOut.id) {
+            "claude" -> " Run claude there and enter /login."
+            "codex" -> " Run codex login there."
+            else -> ""
+        }
+        Text("In the last run, the login of ${loggedOut.label} on the server was missing or expired.$login", style = MaterialTheme.typography.bodyMedium)
+        QuietButton(onClick = { onNavigate("Terminal") }) { Text("Open terminal") }
+    } else if (shortage == null) board.notAvailable?.let { Quiet("Last run: $it") }
     // Queued work without a planned start waits for the owner.
     SuggestedButton(
-        !board.active && board.nightly.isEmpty() && board.count(Column.QUEUED) > 0, modifier = Modifier.fillMaxWidth(),
+        shortage == null && !board.active && board.nightly.isEmpty() && board.count(Column.QUEUED) > 0, modifier = Modifier.fillMaxWidth(),
         enabled = !acting, onClick = { vm.start(!board.active) },
     ) { Text(if (board.active) "Stop run" else "Start now") }
     FlowRow {
@@ -181,6 +205,10 @@ private fun RunCard(board: NightshiftBoard, acting: Boolean, vm: NightshiftViewM
 }
 
 @Composable
+private fun weekdayAndTime(at: Long): String =
+    DateUtils.formatDateTime(LocalContext.current, at, DateUtils.FORMAT_SHOW_WEEKDAY or DateUtils.FORMAT_ABBREV_WEEKDAY or DateUtils.FORMAT_SHOW_TIME)
+
+@Composable
 private fun AgentsCard(board: NightshiftBoard, acting: Boolean, onChoose: (String, String) -> Unit) = Card {
     Text("Agents", style = MaterialTheme.typography.titleMedium)
     val options = listOf(NightshiftBoard.AUTOMATIC to "Automatic") + board.agents.map { it.id to it.label }
@@ -199,7 +227,7 @@ private fun AgentsCard(board: NightshiftBoard, acting: Boolean, onChoose: (Strin
         if (agent.windows.isEmpty() && agent.maxUsd == null && agent.id != "local") Quiet("${agent.label} · limits not known yet")
         agent.windows.forEach { window ->
             val left = (100 - window.used).coerceIn(0f, 100f)
-            val reset = window.resetsAtMs?.let { ", resets " + DateUtils.formatDateTime(LocalContext.current, it, DateUtils.FORMAT_SHOW_WEEKDAY or DateUtils.FORMAT_ABBREV_WEEKDAY or DateUtils.FORMAT_SHOW_TIME) }.orEmpty()
+            val reset = window.resetsAtMs?.let { ", resets " + weekdayAndTime(it) }.orEmpty()
             Quiet("${agent.label}, ${window.name} · ${left.roundToInt()} % left$reset")
             LinearProgressIndicator(progress = { left / 100 }, modifier = Modifier.fillMaxWidth(), color = if (left < 1) MaterialTheme.colorScheme.error else quiet, trackColor = MaterialTheme.colorScheme.outlineVariant, drawStopIndicator = {})
         }
