@@ -235,7 +235,7 @@ internal fun ConnectionAttentionCard(
                 else CheckButton(state.sshStatus, onTestSsh)
             }
             if (forgejo) ServiceStatusRow("Forgejo", state.forgejoStatus) {
-                if (state.forgejoStatus.state == CheckState.FAILED) TextButton(onClick = onSettings) { Text("Settings") }
+                if (state.forgejoStatus.state == CheckState.FAILED) TextButton(onClick = onSettings) { Text("Git hosting") }
                 CheckButton(state.forgejoStatus, onTestForgejo)
             }
         }

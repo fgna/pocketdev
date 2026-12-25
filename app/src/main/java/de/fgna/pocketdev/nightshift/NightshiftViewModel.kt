@@ -115,7 +115,7 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
         val (profile, secret) = withContext(Dispatchers.IO) {
             val stored = servers.load().servers
             val profile = checkNotNull(stored.firstOrNull { it.id == _state.value.serverId } ?: stored.firstOrNull()) { "Add a server first." }
-            check(profile.hostKeySha256.isNotBlank()) { "Check the server under Settings → Servers first." }
+            check(profile.hostKeySha256.isNotBlank()) { "Check the server under More → Servers first." }
             profile to checkNotNull(servers.loadSecret(profile.id)?.ifBlank { null }) { "No sign-in data for ${profile.label}." }
         }
         val output = StringBuilder()
@@ -127,7 +127,7 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
                 is CommandEvent.Output -> (if (event.stream == OutputStreamKind.STDOUT) output else errors).append(event.text)
                 is CommandEvent.Completed -> exitCode = event.exitCode
                 is CommandEvent.ConnectionFailed -> errors.clear().append(event.message)
-                is CommandEvent.HostKeyTrustRequired -> errors.clear().append("The server shows a new fingerprint. Check it under Settings → Servers.")
+                is CommandEvent.HostKeyTrustRequired -> errors.clear().append("The server shows a new fingerprint. Check it under More → Servers.")
                 else -> Unit
             }
         }

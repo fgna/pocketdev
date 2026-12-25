@@ -37,6 +37,7 @@ import de.fgna.pocketdev.R
 internal val HEADER_HEIGHT = 64.dp
 
 internal const val NIGHTSHIFT_PAGE = "Nightshift"
+internal const val MORE_PAGE = "More"
 
 /** Nightshift has a main page of its own only if it was turned on in the settings. */
 internal val LocalNightshiftShown = staticCompositionLocalOf { false }
@@ -44,7 +45,7 @@ internal val LocalNightshiftShown = staticCompositionLocalOf { false }
 /** The main pages, always one tap away. The host owns destination changes. */
 @Composable
 fun PocketDevTabs(selected: String, onNavigate: (String) -> Unit) {
-    val mainPages = listOfNotNull("Overview", "Workspace", NIGHTSHIFT_PAGE.takeIf { LocalNightshiftShown.current }, "Settings")
+    val mainPages = listOfNotNull("Overview", "Workspace", NIGHTSHIFT_PAGE.takeIf { LocalNightshiftShown.current }, MORE_PAGE)
     PrimaryTabRow(selectedTabIndex = mainPages.indexOf(selected), containerColor = MaterialTheme.colorScheme.surface, indicator = {
         TabRowDefaults.PrimaryIndicator(Modifier.tabIndicatorOffset(mainPages.indexOf(selected), matchContentSize = true), width = Dp.Unspecified, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }) {
@@ -85,7 +86,7 @@ internal fun PocketDevPage(
                         style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (onNavigate != null) PocketDevTabs("Settings", onNavigate) else HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                if (onNavigate != null) PocketDevTabs(MORE_PAGE, onNavigate) else HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
         }
         Column(

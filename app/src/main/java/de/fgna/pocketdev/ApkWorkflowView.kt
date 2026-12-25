@@ -29,11 +29,12 @@ import de.fgna.pocketdev.workflow.StageStatus
 /** One line per stage. Tapping a stage shows the end of its output. */
 @Composable
 internal fun ApkWorkflowView(workflow: ApkWorkflow) {
-    var opened by remember { mutableStateOf<ApkStage?>(null) }
+    var opened by remember { mutableStateOf<Pair<ApkStage, String>?>(null) }
     Column(modifier = Modifier.fillMaxWidth()) {
         workflow.stages.forEach { state ->
-            StageLine(state.stage.label, state.status, state.statusText(), state.note, state.output, opened == state.stage) {
-                opened = state.stage.takeIf { it != opened }
+            val key = state.stage to state.test
+            StageLine(state.label, state.status, state.statusText(), state.note, state.output, opened == key) {
+                opened = key.takeIf { it != opened }
             }
         }
     }

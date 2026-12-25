@@ -128,7 +128,7 @@ class NightshiftTest {
 
                 waitFor("Workspace")
                 compose.onNode(hasText("Nightshift")).assertDoesNotExist()
-                click("Settings"); click("Nightshift")
+                click("More"); click("Nightshift")
                 compose.onNode(hasText("Show Nightshift at the top")).performClick()
                 click("Nightshift")
 

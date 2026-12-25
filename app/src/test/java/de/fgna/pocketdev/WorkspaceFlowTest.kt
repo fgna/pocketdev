@@ -223,8 +223,8 @@ class WorkspaceFlowTest {
             val test = hasText("Test") and hasClickAction()
             // The check at the start finds no app, so the button disappears by itself and stays in the menu.
             compose.waitUntilDoesNotExist(hasText("Get APK"), 15_000)
-            compose.waitUntilAtLeastOneExists(hasText("More") and hasClickAction() and isEnabled(), 15_000)
-            compose.onNode(hasText("More") and hasClickAction()).performScrollTo().performClick()
+            compose.waitUntilAtLeastOneExists(hasText("Steps") and hasClickAction() and isEnabled(), 15_000)
+            compose.onNode(hasText("Steps") and hasClickAction()).performScrollTo().performClick()
             compose.waitUntilAtLeastOneExists(test, 15_000)
             compose.onNodeWithText("Get APK").assertExists()
             compose.onAllNodes(test).onLast().performClick()
@@ -277,9 +277,9 @@ class WorkspaceFlowTest {
                 bounds(left).top == bounds(right).top && bounds(left).right < bounds(right).left
             }
             sideBySide("Git status", "Pull main")
-            sideBySide("Pull main", "More")
+            sideBySide("Pull main", "Steps")
             fun step(name: String) {
-                press("More")
+                press("Steps")
                 waitFor(name)
                 compose.onAllNodes(hasText(name) and hasClickAction()).onLast().performClick()
             }
@@ -359,9 +359,9 @@ class WorkspaceFlowTest {
             waitFor(sshd.home.path)
             compose.onNode(hasText("Pull main")).assertExists()
 
-            click("Files")
+            click("More"); click("Files")
             waitFor("Project-independent transfer")
-            click("Settings")
+            back()
             waitFor("2 projects")
             waitFor("2 servers")
             click("Projects")
@@ -379,7 +379,7 @@ class WorkspaceFlowTest {
             waitFor("Sort: Date of main ↓")
             compose.openProject("app")
             waitFor(project.path)
-            click("Settings")
+            click("More")
             click("Servers")
             waitFor("2 projects")
             waitFor("backup · Not checked yet")
@@ -405,7 +405,7 @@ class WorkspaceFlowTest {
             click("Cancel")
             waitFor("✓ app")
             click("Workspace")
-            click("Terminal")
+            click("More"); click("Terminal")
             waitFor("Select text")
             waitFor("Terminal · 127.0.0.1")
             click("Close")

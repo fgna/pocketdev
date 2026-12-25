@@ -72,12 +72,15 @@ class ApkWorkflowRunnerTest {
         run(other, "git push -q")
     }
 
-    private fun getApk(apkPath: String = "", test: String? = this.test, build: String? = this.build): Map<ApkStage, StageStatus> {
+    private fun getApk(
+        apkPath: String = "", test: String? = this.test, build: String? = this.build,
+        tests: List<String> = listOf(TestCatalog.PROJECT), buildApk: Boolean = true, findsGradle: Boolean = false,
+    ): Map<ApkStage, StageStatus> {
         commands.clear()
         reports.clear()
         val host = object : ApkWorkflowHost {
             override suspend fun probe(script: String) = run(home, script, shell)
-            override suspend fun execute(command: String, preparation: String): RemoteResult {
+            override suspend fun execute(command: String, preparation: String, shown: String): RemoteResult {
                 commands += command
                 if (command == cancelAt) return RemoteResult(130, "half")
                 return run(home, "cd '$project'\n$preparation\n$command", shell).also { during() }
@@ -92,7 +95,10 @@ class ApkWorkflowRunnerTest {
             override fun saveEvidence(evidence: ApkEvidence) { this@ApkWorkflowRunnerTest.evidence = evidence }
         }
         runBlocking {
-            ApkWorkflowRunner(project.path, apkPath, test?.let { WorkflowAction(it, false) }, build?.let { WorkflowAction(it, false) }, host).run()
+            ApkWorkflowRunner(
+                project.path, apkPath, test?.let { WorkflowAction(it, findsGradle) }, build?.let { WorkflowAction(it, findsGradle) }, host,
+                tests.associateWith { it.removePrefix("check:") }, buildApk,
+            ).run()
         }
         return reports.last().stages.associate { it.stage to it.status }
     }
@@ -113,7 +119,7 @@ class ApkWorkflowRunnerTest {
             evidence = ApkEvidence()
             assertStages(getApk(), passed, passed, passed, passed)
             assertEquals(listOf(test, build), commands)
-            assertEquals(evidence.toString(), true, evidence.test != null && evidence.build != null)
+            assertEquals(evidence.toString(), true, evidence.tests.isNotEmpty() && evidence.build != null)
             assertStages(getApk(), passed, reused, reused, passed)
             assertEquals(emptyList<String>(), commands)
         }
@@ -220,7 +226,7 @@ class ApkWorkflowRunnerTest {
     @Test fun sourcesThatChangeMeanwhileInvalidateTheResult() {
         during = { write("src.txt", "edited meanwhile") }
         assertStages(getApk(), passed, failed, pending, pending)
-        assertEquals(null, evidence.test)
+        assertEquals(emptyMap<String, StageEvidence>(), evidence.tests)
         assertTrue(note(ApkStage.TEST).startsWith("Sources changed"))
         // An ignored file is no source, but the result must not be reused.
         during = { write("local.properties", "time=${System.nanoTime()}") }
@@ -292,5 +298,82 @@ class ApkWorkflowRunnerTest {
         assertEquals(Revision(first, false), revision())
         getApk(build = "sh make.sh assembleDebug # gradle")
         assertEquals(Revision(head(), true), revision())
+    }
+
+    private fun rules(vararg checks: String) = write(".pocketdev/checks.json",
+        """{"version": 1, "setup": "npm ci", "checks": [${checks.joinToString { "{\"id\": \"${it.substringBefore('=')}\", \"command\": \"${it.substringAfter('=')}\"}" }}]}""")
+
+    private fun lines() = reports.last().stages.map { "${it.label}: ${it.status}" }
+
+    @Test fun chosenTestsRunBeforeTheBuildAndCountOneByOne() {
+        rules("unit=test \$CI = true && test -e src.txt", "web=test ! -e broken || { echo page broken; exit 5; }")
+        commit()
+        val chosen = listOf(TestCatalog.PROJECT, "check:unit", "check:web")
+        for (name in listOf("bash", "sh")) {
+            shell = name
+            evidence = ApkEvidence()
+            getApk(tests = chosen)
+            assertEquals(listOf("Check changes: PASSED", "project: PASSED", "unit: PASSED", "web: PASSED", "Build: PASSED", "Retrieve APK: PASSED"), lines())
+        }
+        getApk(tests = chosen)
+        assertEquals(emptyList<String>(), commands)
+        // Another choice does not make earlier results worthless.
+        getApk(tests = chosen.take(2))
+        assertEquals(emptyList<String>(), commands)
+
+        write("broken", "")
+        getApk(tests = chosen)
+        assertEquals(listOf("Check changes: PASSED", "project: PASSED", "unit: PASSED", "web: FAILED", "Build: PENDING", "Retrieve APK: PENDING"), lines())
+        val failure = reports.last().stages[3]
+        assertTrue(failure.output.contains("page broken"))
+        assertEquals("If packages are missing, run this first: npm ci", failure.note)
+        // Only what did not pass runs again, and leaving a test out is up to the owner.
+        getApk(tests = chosen)
+        assertEquals(1, commands.size)
+        assertStages(getApk(tests = emptyList()), passed, StageStatus.SKIPPED, passed, passed)
+        assertEquals("No tests are selected", note(ApkStage.TEST))
+    }
+
+    @Test fun testsCanRunWithoutABuild() {
+        rules("unit=echo fine")
+        getApk(tests = listOf("check:unit", "check:gone"), buildApk = false, build = null)
+        assertEquals(listOf("Check changes: PASSED", "unit: PASSED", "gone: SKIPPED"), lines())
+        assertEquals("Not found in this version of the project", reports.last().stages[2].note)
+        assertEquals(false, reports.last().ready)
+        write(".pocketdev/checks.json", "{\"version\": 1, \"cheks\": []}")
+        getApk(tests = listOf("check:unit"), buildApk = false)
+        assertEquals(failed, reports.last().stages[0].status)
+        assertTrue(note(ApkStage.CHECK), note(ApkStage.CHECK).contains("\"cheks\" is unknown"))
+    }
+
+    @Test fun aProjectWithoutGradleTestsBeforeFetchingItsApk() {
+        rules("web=test ! -e broken")
+        commit()
+        getApk()
+        val chosen = listOf(TestCatalog.PROJECT, "check:web")
+        getApk(tests = chosen, findsGradle = true)
+        assertEquals(listOf("Check changes: PASSED", "project: SKIPPED", "web: PASSED", "Build: SKIPPED", "Retrieve APK: PASSED"), lines())
+        write("broken", "")
+        getApk(tests = chosen, findsGradle = true)
+        assertEquals(failed, reports.last().stages[2].status)
+        assertEquals("nothing is fetched after a failed test", 2, retrieved.size)
+    }
+
+    @Test fun testsAreFoundInTheFilesOfAProject() {
+        fun found(own: List<String> = emptyList()) = TestCatalog.parse(run(home, TestCatalog.scan(project.path), shell).output, own.isNotEmpty(), own)
+        for (name in listOf("bash", "sh")) {
+            shell = name
+            assertEquals(emptyList<TestOption>(), found().options)
+            write("playwright.config.ts", ""); write("my web/playwright.config.js", ""); write("node_modules/x/playwright.config.ts", "")
+            write("scripts/emulator-test.sh", "")
+            assertEquals(listOf("project", "playwright:my web", "playwright:", "emulator"), found(listOf("make test")).options.map { it.id })
+            assertEquals("cd './my web' && npx --no-install playwright test", found().options.first().command)
+            // The rules of the repository say how its browser tests are started.
+            rules("unit=make test", "browser=npm run browser")
+            assertEquals(listOf("project", "check:browser", "emulator"), found(listOf("make test")).options.map { it.id })
+            write(".pocketdev/checks.json", "{")
+            assertTrue(found().problem.orEmpty(), found().problem!!.contains("not a valid JSON"))
+            run(project, "git clean -fdxq")
+        }
     }
 }

@@ -72,6 +72,7 @@ import de.fgna.pocketdev.diagnostics.DiagnosticIssueDraft
 import de.fgna.pocketdev.transfer.FileTransferScreen
 import de.fgna.pocketdev.transfer.TransferActivityRegistry
 import de.fgna.pocketdev.ui.LocalNightshiftShown
+import de.fgna.pocketdev.ui.MORE_PAGE
 import de.fgna.pocketdev.ui.NIGHTSHIFT_PAGE
 import de.fgna.pocketdev.ui.PocketDevTheme
 import de.fgna.pocketdev.workflow.StageStatus
@@ -215,7 +216,7 @@ private fun PocketDevInteractiveApp(
 
     suspend fun cancelActiveCommand(): Boolean = vm.stopCommand(activeTabId)
 
-    BackHandler(enabled = showFiles && !showTerminal) { navigate("Workspace") }
+    BackHandler(enabled = showFiles && !showTerminal) { navigate(MORE_PAGE) }
     BackHandler(enabled = checksProjectId != null) {
         val project = checksProjectId!!
         if (checksState[project]?.details != null) checks.close(project) else navigate(if (checksFromOverview) "Overview" else "Workspace")
@@ -320,7 +321,7 @@ private fun PocketDevInteractiveApp(
                 nightshift = nightshiftState,
                 onNightshiftEnabled = nightshift::setEnabled,
                 onNightshiftServer = nightshift::setServer,
-                onSettingsBack = { navigate(if (settingsFromWorkspace) "Workspace" else "Settings") },
+                onSettingsBack = { navigate(if (settingsFromWorkspace) "Workspace" else MORE_PAGE) },
                 onChecks = { id -> checksFromOverview = false; checksProjectId = id },
                 onAcceptance = { id -> acceptanceProjectId = id },
             )

@@ -17,15 +17,28 @@ data class StageState(
     /** Why the stage has this status, for example why an earlier result was or was not reused. */
     val note: String = "",
     val output: String = "",
+    /** Tells several tests apart. */
+    val test: String = "",
+    val label: String = stage.label,
 )
 
 data class ApkWorkflow(val stages: List<StageState> = ApkStage.entries.map(::StageState)) {
     /** Only a verified download completes the last stage. */
-    val ready: Boolean get() = stages.last().status == StageStatus.PASSED
+    val ready: Boolean get() = stages.last().let { it.stage == ApkStage.RETRIEVE && it.status == StageStatus.PASSED }
+    /** A run of only the tests ends without an APK. */
+    val testsOnly: Boolean get() = stages.none { it.stage == ApkStage.RETRIEVE }
     val running: Boolean get() = stages.any { it.status == StageStatus.RUNNING }
 
-    fun with(stage: ApkStage, status: StageStatus, note: String = "", output: String = ""): ApkWorkflow =
-        copy(stages = stages.map { if (it.stage == stage) StageState(stage, status, note, output) else it })
+    fun with(stage: ApkStage, status: StageStatus, note: String = "", output: String = "", test: String = ""): ApkWorkflow =
+        copy(stages = stages.map { if (it.stage == stage && it.test == test) it.copy(status = status, note = note, output = output) else it })
+
+    companion object {
+        /** One line per test. A single one is just called Tests, like the stage. */
+        fun of(tests: Map<String, String>, buildApk: Boolean) = ApkWorkflow(ApkStage.entries.filter { buildApk || it <= ApkStage.TEST }.flatMap { stage ->
+            if (stage != ApkStage.TEST || tests.isEmpty() || tests.keys == setOf(TestCatalog.PROJECT)) listOf(StageState(stage))
+            else tests.map { (id, name) -> StageState(stage, test = id, label = name) }
+        })
+    }
 }
 
 /** What a build or test run started from. [unknown] tells why an equal fingerprint would prove nothing. */
@@ -47,7 +60,8 @@ data class StageEvidence(val command: String, val sources: String, val surroundi
 
 /** Results of successful runs. [apks] maps each APK in the project to its SHA-256 right after the build. */
 data class ApkEvidence(
-    val test: StageEvidence? = null,
+    /** By the id of the test. */
+    val tests: Map<String, StageEvidence> = emptyMap(),
     val build: StageEvidence? = null,
     val apks: Map<String, String> = emptyMap(),
     /** Which commit an APK was built from, by its SHA-256. Unlike a reusable result, this stays true. */

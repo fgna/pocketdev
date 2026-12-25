@@ -2,7 +2,7 @@
 
 [Nightshift](https://github.com/fgna/nightshift) lets coding agents work through queued issues and pull requests on your server. PocketDev can show its board and control it.
 
-Install Nightshift on the server first. Then open **Settings → Nightshift** and turn on **Show Nightshift at the top**. With several servers, choose the one it runs on.
+Install Nightshift on the server first. Then open **More → Nightshift** and turn on **Show Nightshift at the top**. With several servers, choose the one it runs on.
 
 | Part | What you can do |
 |---|---|

@@ -13,12 +13,15 @@ import androidx.lifecycle.viewModelScope
 import de.fgna.pocketdev.artifact.ArtifactDownloadState
 import de.fgna.pocketdev.artifact.SshArtifactRetriever
 import de.fgna.pocketdev.data.ApkEvidenceStore
+import de.fgna.pocketdev.data.TestSelectionStore
 import de.fgna.pocketdev.data.AcceptanceStore
 import de.fgna.pocketdev.data.CheckRunStore
 import de.fgna.pocketdev.workflow.ApkEvidence
 import de.fgna.pocketdev.workflow.ApkWorkflow
 import de.fgna.pocketdev.workflow.ApkWorkflowHost
 import de.fgna.pocketdev.workflow.ApkWorkflowRunner
+import de.fgna.pocketdev.workflow.TestCatalog
+import de.fgna.pocketdev.workflow.TestOption
 import de.fgna.pocketdev.workflow.RemoteResult
 import de.fgna.pocketdev.workflow.RemoteSteps
 import de.fgna.pocketdev.workflow.WorkflowAction
@@ -161,7 +164,17 @@ data class PocketDevState(
     val forgejoStatus: ServiceStatus = ServiceStatus(),
     val hasForgejoToken: Boolean = false,
     val setupOpen: Boolean = false,
+    /** The chosen tests of each project, by id and name. */
+    val testSelections: Map<String, Map<String, String>> = emptyMap(),
+    val testChoice: TestChoice? = null,
 ) {
+    /** Until the owner chooses, only the Test command of the project runs. */
+    fun selectedTests(project: ProjectConfig): Map<String, String> = testSelections[project.id]
+        ?: if (hasTestCommand(project)) mapOf(TestCatalog.PROJECT to TestCatalog.PROJECT_NAME) else emptyMap()
+
+    fun hasTestCommand(project: ProjectConfig): Boolean =
+        runCatching { ProjectCommandBuilder.availableActions(project, actionProfiles) }.getOrDefault(emptyList()).any { it.id == "test" }
+
     val activeTabId: String?
         get() = tabSelection.activeTabId
 
@@ -241,6 +254,7 @@ class PocketDevViewModel(
     private val executor = SshjCommandExecutor()
     private val artifactRetriever = SshArtifactRetriever()
     private val apkEvidence = ApkEvidenceStore(application)
+    private val testSelectionStore = TestSelectionStore(application)
 
     private val _state = MutableStateFlow(loadInitialState())
     val state: StateFlow<PocketDevState> = _state.asStateFlow()
@@ -817,6 +831,7 @@ class PocketDevViewModel(
         }
         projectTabs.forEach { clearPersistedSession(it.id) }
         apkEvidence.delete(projectId)
+        testSelectionStore.delete(projectId)
         CheckRunStore(getApplication()).delete(projectId)
         AcceptanceStore(getApplication()).delete(projectId)
         persistTabs(tabs)
@@ -893,11 +908,11 @@ class PocketDevViewModel(
     private class ApkTarget(val profile: SshProfile, val secret: String, val project: ProjectConfig, val tabId: String)
 
     /** The active Android project if an APK can be fetched now; otherwise the reason is shown. */
-    private fun apkTarget(): ApkTarget? {
+    private fun apkTarget(anyProject: Boolean = false): ApkTarget? {
         val state = _state.value
         val profile = state.profile ?: return null
         val project = state.projects.firstOrNull { it.id == state.project?.id } ?: return null
-        if (!runCatching { ProjectCommandBuilder.actionProfile(project, state.actionProfiles).supportsApk }.getOrDefault(false)) return null
+        if (!anyProject && !runCatching { ProjectCommandBuilder.actionProfile(project, state.actionProfiles).supportsApk }.getOrDefault(false)) return null
         val tabId = state.activeTabId ?: return null
         if (state.sessions[tabId]?.artifact?.downloading == true) return null
         val secret = repository.loadSecret(profile.id)
@@ -957,8 +972,49 @@ class PocketDevViewModel(
     }
 
     /** Checks for changes, tests, builds and downloads. Stages with a valid earlier result are not repeated. */
-    fun getApk() {
-        val target = apkTarget() ?: return
+    fun getApk() = runWorkflow(buildApk = true)
+
+    /** Shows the tests of the active project. They are read from its files on the server each time. */
+    fun openTests() {
+        val target = apkTarget(anyProject = true) ?: return
+        val project = target.project
+        updateState { it.copy(testChoice = TestChoice(project.id)) }
+        viewModelScope.launch {
+            val result = RemoteSteps(executor, target.profile, target.secret, "tests-${target.tabId}") { it.trackConnection(target.profile) }.probe(TestCatalog.scan(project.remotePath))
+            updateState { state ->
+                if (state.testChoice?.projectId != project.id) return@updateState state
+                val actions = runCatching { ProjectCommandBuilder.availableActions(project, state.actionProfiles) }.getOrDefault(emptyList())
+                val own = listOf("test", "build").mapNotNull { id -> actions.firstOrNull { it.id == id }?.command?.trim() }
+                val catalog = if (result.exitCode != 0) TestCatalog(emptyList(), result.errors.trim().lines().last().ifEmpty { "The tests could not be read." })
+                    else TestCatalog.parse(result.output, state.hasTestCommand(project), own)
+                state.copy(testChoice = TestChoice(project.id, catalog.options.takeIf { it.isNotEmpty() || catalog.problem == null }, catalog.problem))
+            }
+        }
+    }
+
+    fun toggleTest(option: TestOption) {
+        val state = _state.value
+        val choice = state.testChoice ?: return
+        val project = state.projects.firstOrNull { it.id == choice.projectId } ?: return
+        val before = state.selectedTests(project)
+        val chosen = if (option.id in before) before - option.id else before + (option.id to option.name)
+        // In the order of the list. What this branch does not have is kept for the others.
+        val options = choice.options.orEmpty()
+        val sorted = options.filter { it.id in chosen }.associate { it.id to it.name } + chosen.filterKeys { id -> options.none { it.id == id } }
+        testSelectionStore.save(project.id, sorted)
+        updateState { it.copy(testSelections = it.testSelections + (project.id to sorted)) }
+    }
+
+    fun closeTests() = updateState { it.copy(testChoice = null) }
+
+    /** Runs the chosen tests without building. */
+    fun runTests() {
+        closeTests()
+        runWorkflow(buildApk = false)
+    }
+
+    private fun runWorkflow(buildApk: Boolean) {
+        val target = apkTarget(anyProject = !buildApk) ?: return
         val state = _state.value
         val tabId = target.tabId
         if (state.sessions[tabId]?.command?.running == true) return
@@ -966,19 +1022,21 @@ class PocketDevViewModel(
         val busyElsewhere = state.tabSelection.tabs.any { tab ->
             tab.id != tabId && tab.projectId == target.project.id && state.sessions[tab.id]?.let { it.workflow?.running == true && (it.command.running || it.artifact.downloading) } == true
         }
-        if (busyElsewhere) return fail("Get APK is already running in another tab of this project.")
+        if (busyElsewhere) return fail("Tests or Get APK are already running in another tab of this project.")
         val actions = runCatching { ProjectCommandBuilder.availableActions(target.project, state.actionProfiles) }
             .getOrElse { return fail(it.message ?: "Project action is not configured.") }
         fun action(id: String) = actions.firstOrNull { it.id == id }?.command?.trim()
             ?.let { WorkflowAction(it, GradleWrapper.isDefaultAction(id, it)) }
 
+        val tests = state.selectedTests(target.project)
         updateSession(tabId) {
             it.copy(
                 run = it.run + 1, workingDirectory = target.project.remotePath, findsGradle = false, needsAndroidSdk = false, gradleMissing = false,
-                command = it.withoutWorkflowCommand().started().copy(executedCommand = null), artifact = ArtifactDownloadState(), workflow = ApkWorkflow(),
+                command = it.withoutWorkflowCommand().started().copy(executedCommand = null),
+                artifact = if (buildApk) ArtifactDownloadState() else it.artifact.copy(error = null), workflow = ApkWorkflow.of(tests, buildApk),
             )
         }
-        val runner = ApkWorkflowRunner(target.project.remotePath, target.project.apkPath, action("test"), action("build"), workflowHost(target))
+        val runner = ApkWorkflowRunner(target.project.remotePath, target.project.apkPath, action("test"), action("build"), workflowHost(target), tests, buildApk)
         viewModelScope.launch {
             try {
                 runner.run()
@@ -1045,8 +1103,8 @@ class PocketDevViewModel(
 
         override suspend fun probe(script: String) = steps.probe(script)
 
-        override suspend fun execute(command: String, preparation: String): RemoteResult {
-            updateSession(tabId) { it.copy(command = it.command.copy(command = command).started()) }
+        override suspend fun execute(command: String, preparation: String, shown: String): RemoteResult {
+            updateSession(tabId) { it.copy(command = it.command.copy(command = shown).started()) }
             val script = ProjectCommandBuilder.trackedInDirectory(target.project.remotePath, "$preparation\n$command", tabId)
             return steps.execute(script, _state.value.sessions[tabId]?.command ?: CommandUiState()) { update ->
                 // The workflow goes on after this command, and Stop has to reach whatever runs then.
@@ -1696,6 +1754,7 @@ class PocketDevViewModel(
             project = displayProject(projectCollection.projects.firstOrNull { it.id == tabs.activeTab?.projectId }, sessions, tabs.activeTabId),
             sessions = sessions,
             tabSelection = tabs,
+            testSelections = testSelectionStore.load(),
         )
     }
 
@@ -1709,6 +1768,6 @@ class PocketDevViewModel(
         const val KEY_SETUP_DONE = "done"
         const val FORGEJO_TLS_ERROR = "Cannot verify Forgejo. Check the URL, network, host name and certificate expiry. " +
             "Verify any replacement certificate independently before entering it."
-        val FORGEJO_WITHOUT_TOKEN = ServiceStatus(CheckState.UNCHECKED, "Add an access token in Settings to check sign-in.")
+        val FORGEJO_WITHOUT_TOKEN = ServiceStatus(CheckState.UNCHECKED, "Add an access token under More → Git hosting to check sign-in.")
     }
 }

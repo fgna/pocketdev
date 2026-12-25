@@ -15,18 +15,21 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import de.fgna.pocketdev.nightshift.NightshiftState
 import de.fgna.pocketdev.ssh.LocalPortForwardState
 import de.fgna.pocketdev.ui.PocketDevHairlineSurface
+import de.fgna.pocketdev.ui.MORE_PAGE
 import de.fgna.pocketdev.ui.PocketDevPage
+import de.fgna.pocketdev.ui.PocketDevSectionLabel
 import de.fgna.pocketdev.ui.QuietButton
 import de.fgna.pocketdev.ui.SuggestedButton
 
-/** The pages of the settings. The titles are also the destinations used for navigation. */
+/** What is not needed all the time: files, the terminal and the settings. The titles are also the destinations used for navigation. */
 enum class SettingsPage(val title: String) {
-    MENU("Settings"), PROJECTS("Projects"), SERVERS("Servers"), GIT("Git hosting"), TUNNEL("SSH tunnel"),
+    MENU(MORE_PAGE), PROJECTS("Projects"), SERVERS("Servers"), GIT("Git hosting"), TUNNEL("SSH tunnel"),
     /** Not only "Nightshift", which is the main page. */
     NIGHTSHIFT("Nightshift settings"),
 }
@@ -34,6 +37,14 @@ enum class SettingsPage(val title: String) {
 @Composable
 internal fun SettingsMenu(state: PocketDevState, tunnel: LocalPortForwardState, nightshift: NightshiftState, onNavigate: (String) -> Unit, onSetup: () -> Unit) {
     PocketDevPage(SettingsPage.MENU.title, onBack = null, onNavigate = onNavigate) {
+        Entry("Files", "Move files between phone and server") { onNavigate("Files") }
+        Entry(
+            "Terminal",
+            if (state.terminalAvailable) "In ${state.currentWorkingDirectory}"
+            else if (state.command.running) "Available when the running command has ended" else "Available once the server is connected",
+            enabled = state.terminalAvailable,
+        ) { onNavigate("Terminal") }
+        PocketDevSectionLabel("Settings", Modifier.padding(top = 8.dp))
         fun count(number: Int, name: String) = if (number == 1) "1 $name" else "$number ${name}s"
         val failed = state.servers.count { state.connection(it.id).sshStatus.state == CheckState.FAILED }
         Entry(SettingsPage.PROJECTS.title, count(state.projects.size, "project")) { onNavigate(SettingsPage.PROJECTS.title) }
@@ -67,11 +78,11 @@ internal fun SettingsMenu(state: PocketDevState, tunnel: LocalPortForwardState, 
 }
 
 @Composable
-private fun Entry(title: String, detail: String, attention: Boolean = false, onClick: () -> Unit) {
-    PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick)) {
+private fun Entry(title: String, detail: String, attention: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+    PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth().clickable(enabled = enabled, role = Role.Button, onClick = onClick)) {
         Row(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
+                Text(title, style = MaterialTheme.typography.titleMedium, color = if (enabled) Color.Unspecified else MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(
                     detail, style = MaterialTheme.typography.bodySmall,
                     color = if (attention) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,

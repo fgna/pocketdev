@@ -233,6 +233,7 @@ fun PocketDevApp(
                 onRenameTab = vm::renameTab,
                 onProjectAction = runProjectAction,
                 onGetApk = { withLanPermission { vm.getApk() } },
+                onTests = { withLanPermission { vm.openTests() } },
                 overview = overview,
                 onRefreshStatus = onRefreshStatus,
                 onSelectApp = onSelectApp,
@@ -256,6 +257,15 @@ fun PocketDevApp(
                     }
                 },
             )
+        }
+
+        state.testChoice?.let { choice ->
+            state.projects.firstOrNull { it.id == choice.projectId && it.id == state.project?.id }?.let { project ->
+                TestChoiceDialog(
+                    choice, state.selectedTests(project), canRun = !state.command.running && !state.artifact.downloading,
+                    onToggle = vm::toggleTest, onRun = { withLanPermission { vm.runTests() } }, onDismiss = vm::closeTests,
+                )
+            }
         }
 
         if (state.pendingApkChoices.isNotEmpty() && state.pendingApkTabId == state.activeTabId) {
@@ -406,6 +416,7 @@ private fun PocketDevHome(
     onRenameTab: (String, String) -> Unit,
     onProjectAction: (String) -> Unit,
     onGetApk: () -> Unit,
+    onTests: () -> Unit,
     overview: List<ProjectOverview>,
     onRefreshStatus: (projectId: String) -> Unit,
     onSelectApp: (projectId: String, path: String) -> Unit,
@@ -462,7 +473,7 @@ private fun PocketDevHome(
     }
     val headerLabel = when {
         artifact.downloading -> "Downloading APK"
-        execution.running && state.workflow?.running == true -> "Getting APK"
+        execution.running && state.workflow?.running == true -> if (state.workflow?.testsOnly == true) "Running tests" else "Getting APK"
         execution.running -> "Running command"
         execution.connectionError != null -> "Connection error"
         execution.exitCode != null && execution.exitCode != 0 -> "Exit ${execution.exitCode}"
@@ -491,8 +502,6 @@ private fun PocketDevHome(
                             Text(tabTitle, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             PocketDevContextStrip(headerLabel, state = headerState)
                         }
-                        QuietButton(onClick = { onNavigate("Files") }) { Text("Files") }
-                        QuietButton(onClick = { onNavigate("Terminal") }, enabled = state.terminalAvailable) { Text("Terminal") }
                     }
                     PocketDevTabs("Workspace", onNavigate)
                 }
@@ -626,7 +635,7 @@ private fun PocketDevHome(
                             val actions = actionsResult.getOrDefault(emptyList())
                             val actionProfile = state.actionProfiles.firstOrNull { it.id == project.actionProfileId }
                             actionsResult.exceptionOrNull()?.let {
-                                Text("Select an available profile in Settings → Projects → Edit.", color = MaterialTheme.colorScheme.error)
+                                Text("Select an available profile in More → Projects → Edit.", color = MaterialTheme.colorScheme.error)
                             }
                             var pendingAction by remember(project.id, project.actionProfileId, project.customActions, project.actionOrder, state.actionProfiles) { mutableStateOf<ActionDefinition?>(null) }
                             val android = actionProfile?.supportsApk == true
@@ -640,7 +649,7 @@ private fun PocketDevHome(
                             val suggestion = status?.suggestion(getApk = android && !noAppFound) ?: Suggestion.NONE
                             // Once everything is current, how it got there is only shown on request.
                             val settled = android && status?.status == OverviewStatus.CURRENT && state.workflow?.running != true &&
-                                state.workflow?.stages?.none { it.status == StageStatus.FAILED || it.status == StageStatus.CANCELLED } != false
+                                state.workflow?.testsOnly != true && state.workflow?.stages?.none { it.status == StageStatus.FAILED || it.status == StageStatus.CANCELLED } != false
                             var details by rememberSaveable(state.activeTabId) { mutableStateOf(false) }
                             val canGetApk = profile.hostKeySha256.isNotBlank() && state.hasStoredSecret
                             if (android) {
@@ -650,7 +659,10 @@ private fun PocketDevHome(
                                     onClick = startGetApk,
                                     enabled = canGetApk && !busy,
                                 ) { Text("Get APK") }
-                                if (!settled || details) state.workflow?.let { ApkWorkflowView(it) }
+                            }
+                            QuietButton(onClick = onTests, enabled = canGetApk && !busy) { Text(testSummary(state.selectedTests(project), android && !noAppFound)) }
+                            if (!settled || details) state.workflow?.let { ApkWorkflowView(it) }
+                            if (android) {
                                 if (state.gradleMissing && project.actionProfileId == ActionProfileTemplates.android.id) {
                                     OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = onUseWithoutAndroid, enabled = !busy) {
                                         Text("Not an Android app? Remove Get APK")
@@ -927,7 +939,7 @@ private fun StepsMenu(
 ) {
     var open by remember { mutableStateOf(false) }
     Box(modifier = modifier) {
-        OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { open = true }, enabled = enabled) { Text("More") }
+        OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { open = true }, enabled = enabled) { Text("Steps") }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             steps.forEach { action ->
                 DropdownMenuItem(text = { Text(action.label) }, onClick = { open = false; onStep(action) })
