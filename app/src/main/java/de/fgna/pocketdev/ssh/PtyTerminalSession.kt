@@ -18,6 +18,24 @@ class PtyTerminalSession {
     @Volatile private var input: OutputStream? = null
     private val active = AtomicBoolean(false)
     private val activityId = java.util.UUID.randomUUID().toString()
+    private val lifecycle = ShellLifecycle()
+    /** Whether the user has already typed something into this session. */
+    private var typed = false
+
+    /** What the shell reported last. Only meaningful after [watch], on the thread that delivers the output. */
+    val activity: ShellActivity get() = lifecycle.activity
+
+    /** Follows the shell through the control strings that arrive on its [screen]. Call before [run]. */
+    fun watch(screen: TerminalScreen) {
+        screen.onControlString = { control ->
+            lifecycle.accept(
+                control,
+                install = { hooks -> sendUnlessTyped(hooks).also { if (it) screen.mark() } },
+                // The hooks are of no interest to the user, but their own input must stay visible.
+                installed = { if (!hasTyped()) screen.rewind() },
+            )
+        }
+    }
 
     suspend fun run(
         profile: SshProfile,
@@ -27,7 +45,7 @@ class PtyTerminalSession {
         onOutput: (String) -> Unit,
     ): Unit = withContext(Dispatchers.IO) {
         require(profile.hostKeySha256.isNotBlank()) { "Trust this SSH host in PocketDev first." }
-        val startup = projectStartupCommand(directory, profile.fish)
+        val startup = projectStartupCommand(directory, profile.fish, lifecycle)
         check(active.compareAndSet(false, true)) { "PTY session is already running" }
         PtyActivityRegistry.begin(activityId)
         try {
@@ -84,7 +102,21 @@ class PtyTerminalSession {
         }
     }
 
+    /** Sends what the user typed. */
     @Synchronized fun send(text: String): Boolean {
+        if (input != null) typed = true
+        return write(text)
+    }
+
+    /** Answers a query of the remote program on behalf of the terminal. */
+    @Synchronized fun reply(text: String): Boolean = write(text)
+
+    /** After user input a program may be reading, and it must never receive a line of PocketDev. */
+    @Synchronized private fun sendUnlessTyped(text: String): Boolean = !typed && write(text)
+
+    @Synchronized private fun hasTyped() = typed
+
+    private fun write(text: String): Boolean {
         if (!active.get()) return false
         return runCatching { input?.apply { write(text.toByteArray(Charsets.UTF_8)); flush() } != null }.getOrDefault(false)
     }
@@ -108,13 +140,14 @@ class PtyTerminalSession {
 
     companion object {
         /** One line that sh, Bash, zsh and fish understand, because the login shell reads it. */
-        internal fun projectStartupCommand(directory: String, fish: Boolean = false): String {
+        internal fun projectStartupCommand(directory: String, fish: Boolean = false, lifecycle: ShellLifecycle = ShellLifecycle()): String {
             require(directory.startsWith("/") && '\n' !in directory && '\r' !in directory) {
                 "Project directory must be a valid absolute path."
             }
             val change = "cd " + RemoteShellCommand.quote(directory)
-            fun end(reason: String) = " || " + RemoteShellCommand.posix("echo \"PocketDev: $reason\" >&2; exit 1") + "\n"
-            return if (fish) "$change && exec fish -l" + end("fish or the project directory is unavailable") else change + end("project directory unavailable")
+            fun end(reason: String) = " || " + RemoteShellCommand.posix("echo \"PocketDev: $reason\" >&2; exit 1")
+            return if (fish) "$change && exec fish -l -C ${RemoteShellCommand.quote(lifecycle.reportFish)}" + end("fish or the project directory is unavailable") + "\n"
+            else change + end("project directory unavailable") + "; ${lifecycle.report}\n"
         }
     }
 }

@@ -59,6 +59,9 @@ internal class LocalSshd(hostKeyType: String = "ed25519", clientKeyType: String 
 
     fun log(): String = File(dir, "log").takeIf(File::isFile)?.readText().orEmpty()
 
+    /** Ends every open connection like a lost network. New ones are still accepted. */
+    fun dropConnections() = server.descendants().forEach { it.destroyForcibly() }
+
     private fun keygen(type: String, name: String) =
         run("ssh-keygen", "-q", "-t", type, "-N", "", "-f", "$dir/$name")
 

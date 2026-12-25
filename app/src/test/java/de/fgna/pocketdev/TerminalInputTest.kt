@@ -7,6 +7,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import de.fgna.pocketdev.ssh.ShellActivity
+import de.fgna.pocketdev.ui.SuggestedKey
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -99,6 +101,37 @@ class TerminalInputTest {
         compose.onNodeWithText("Ctrl-C").performClick()
         assertDraft("")
         assertEquals(listOf("^C"), sent)
+    }
+
+    /** #203 */
+    @Test fun interruptStandsOutOnlyWhileACommandRunsAndAlwaysWorks() {
+        var activity by mutableStateOf(ShellActivity.READY)
+        var connected by mutableStateOf(true)
+        compose.setContent {
+            androidx.compose.foundation.layout.Column {
+                TerminalStatus(connected, activity)
+                TerminalInput(connected, false, { _, _ -> }, {}, {}, { sent += "^C" }, commandRunning = activity == ShellActivity.RUNNING)
+            }
+        }
+        fun shows(status: String, highlighted: Boolean) {
+            compose.waitForIdle()
+            compose.onNodeWithContentDescription("Terminal status: $status").assertIsDisplayed()
+            compose.onNodeWithText("Ctrl-C").assert(SemanticsMatcher.expectValue(SuggestedKey, highlighted))
+        }
+        shows("Ready", false)
+        compose.onNodeWithText("Ctrl-C").performClick()
+        activity = ShellActivity.RUNNING
+        shows("Running", true)
+        compose.onNodeWithText("Ctrl-C").performClick()
+        assertEquals(listOf("^C", "^C"), sent)
+        activity = ShellActivity.UNKNOWN
+        shows("Unknown", false)
+        connected = false
+        for (last in ShellActivity.entries) {
+            activity = last
+            shows("Disconnected", false)
+        }
+        compose.onNodeWithText("Ctrl-C").assertIsNotEnabled()
     }
 
     @Test fun draftNeverReachesAnotherSession() {
