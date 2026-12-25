@@ -57,12 +57,14 @@ internal class ShellLifecycle(private val token: String = UUID.randomUUID().toSt
     fun hooks(shell: String): String? = when (shell.trim().substringAfterLast('/').removePrefix("-")) {
         // PS0 exists since Bash 4.4. The process ID keeps an exported PROMPT_COMMAND from reporting for a nested Bash.
         // Appended, so that existing prompt commands still see the exit status.
-        "bash" -> " ((BASH_VERSINFO[0]*100+BASH_VERSINFO[1]>=404)) && { " +
+        // Before 5.1, Bash does not ask by itself to have pasted text marked.
+        "bash" -> " bind 'set enable-bracketed-paste on' 2>/dev/null; ((BASH_VERSINFO[0]*100+BASH_VERSINFO[1]>=404)) && { " +
             "PROMPT_COMMAND=\${PROMPT_COMMAND:+\$PROMPT_COMMAND\$'\\n'}\"[ \\\$\\\$ = \$\$ ] && printf '${mark(READY)}'\"; " +
             "PS0='${mark(RUNNING)}'\"\${PS0-}\"; } || printf '${mark(UNSUPPORTED)}'\n"
         "zsh" -> " __pd_ready(){ printf '${mark(READY)}'; }; __pd_run(){ printf '${mark(RUNNING)}'; }; " +
             "typeset -ga precmd_functions preexec_functions; precmd_functions+=(__pd_ready); preexec_functions+=(__pd_run)\n"
-        "fish" -> " function __pd_ready --on-event fish_prompt; printf '${mark(READY)}'; end; " +
+        // fish 3 leaves the tabs out of a paste.
+        "fish" -> " bind -M paste \\t 'commandline -i \\t' 2>/dev/null; function __pd_ready --on-event fish_prompt; printf '${mark(READY)}'; end; " +
             "function __pd_run --on-event fish_preexec; printf '${mark(RUNNING)}'; end\n"
         else -> null
     }

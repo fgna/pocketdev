@@ -25,6 +25,9 @@ similar, the field switches to hidden input by itself; the eye button hides or s
 are never saved, are cleared when sent and never carry over to the next prompt or session. The remote program decides
 whether it echoes the reply. The key row sends Ctrl-C, Esc, Tab, arrows, Shift-Tab and Ctrl-D immediately.
 
+Text with several lines or tabs is sent as pasted text if the program asks for that, as Bash, zsh and fish do at their
+prompt. It then arrives unchanged, except for escape characters, and the shell reads it as one input. Other programs get it like typed text. The **Tab** key still completes.
+
 ### Running or ready
 
 Above the output the terminal says **Running** while a command is in the foreground, also a silent one or one that waits

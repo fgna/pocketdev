@@ -64,6 +64,18 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
     @Volatile var applicationCursorKeys = false
         private set
 
+    /** The program wants to be told what is pasted, so that it does not take it for keystrokes. */
+    @Volatile private var bracketedPaste = false
+
+    /**
+     * What to send for [text]. Several lines or tabs were pasted: as keystrokes, each tab would ask Bash for a completion.
+     * They are only marked if the program asked for it. As in other terminals, a line then ends with a carriage return,
+     * and escape characters are left out, because they could end the paste early.
+     */
+    fun typed(text: String): String =
+        if (!bracketedPaste || text.none { it == '\t' || it == '\n' || it == '\r' }) text
+        else "\u001b[200~" + text.replace("\r\n", "\r").replace('\n', '\r').filterNot { it == '\u001b' || it == '\u009b' } + "\u001b[201~"
+
     /** Answers to terminal queries, to be written back to the program. Cleared by reading. */
     @Synchronized fun takeReplies(): String = replies.toString().also { replies.clear() }
 
@@ -242,6 +254,7 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
         regionTop = 0
         regionBottom = rows - 1
         applicationCursorKeys = false
+        bracketedPaste = false
         clear()
     }
 
@@ -315,6 +328,7 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
     private fun privateMode(code: Int, enabled: Boolean) {
         when (code) {
             1 -> applicationCursorKeys = enabled
+            2004 -> bracketedPaste = enabled
             47, 1047, 1049 -> if (enabled && savedMain == null) {
                 savedMain = cells
                 mainRow = row

@@ -190,6 +190,37 @@ class TerminalsTest {
         }
     }
 
+    /** #248: a tab typed into a shell asks for a completion, a pasted one is text. */
+    @Test fun pastedTextArrivesUnchanged() {
+        val shells = listOf("bash", "zsh", "fish").filter { File("/usr/bin/$it").canExecute() }
+        assumeTrue("no supported shell is installed", shells.isNotEmpty())
+        for (shell in shells) LocalSshd(options = "ForceCommand $shell -l").use { sshd ->
+            File(sshd.home, ".zshrc").writeText("")
+            // Like a Bash that is older than 5.1.
+            File(sshd.home, ".inputrc").writeText("set enable-bracketed-paste off\n")
+            // Every name starts with a dot, so completing nothing at all gives one.
+            val folder = File(sshd.home, "server").apply { mkdirs() }
+            for (name in listOf(".root", ".rules")) File(folder, name).writeText("")
+            SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+            val vm = TerminalsViewModel(app)
+            vm.add(TerminalPlace("t", "app", sshd.profile, folder.path))
+            val terminal = vm.state.value.selected!!
+            terminal.reports(ShellActivity.READY)
+            val config = "example.org {\n\troot * /srv\n\t\tfile_server\n}\n"
+            // fish has no heredocs.
+            terminal.type(if (shell == "fish") "printf %s '$config' > ../Caddyfile; echo do\"\"ne" else "cat > ../Caddyfile <<'EOF'\n${config}EOF\necho do\"\"ne")
+            terminal.shows("done")
+            assertEquals(shell, config, File(sshd.home, "Caddyfile").readText())
+
+            // The Tab key still completes, and one line is still submitted.
+            terminal.controller.send("echo x > .ro\t")
+            terminal.shows(".root")
+            terminal.controller.sendLine("")
+            await({ terminal.controller.state.value }) { File(folder, ".root").readText() == "x\n" }
+            vm.close(terminal.id)
+        }
+    }
+
     @Test fun fishChosenForTheTerminalReportsToo() {
         assumeTrue("fish is not installed", File("/usr/bin/fish").canExecute())
         LocalSshd().use { sshd ->
