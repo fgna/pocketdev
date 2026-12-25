@@ -1,5 +1,6 @@
 package de.fgna.pocketdev.nightshift
 
+import kotlin.math.roundToInt
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -82,6 +83,23 @@ data class NightshiftBoard(
         Shortage(agent, reviews, if (null in until) null else until.filterNotNull().max(), substitutes.minByOrNull { it.needsModel })
     }
 
+    val rolesInWords: String get() {
+        fun name(id: String) = agents.firstOrNull { it.id == id }?.label ?: if (id == AUTOMATIC) "any free agent" else id
+        if (implementer == AUTOMATIC && reviewer == AUTOMATIC) return "Agents are chosen automatically"
+        return "${name(implementer)} implements, ${name(reviewer)} reviews".replaceFirstChar(Char::uppercase)
+    }
+
+    /** Names only the limits that are running out. */
+    val limitsInWords: String get() {
+        val known = agents.flatMap { agent -> agent.windows.map { agent to 100 - it.used.coerceIn(0f, 100f) to it.name } }
+        val low = known.filter { (limit, _) -> limit.second < LOW_PERCENT }
+        return when {
+            known.isEmpty() -> "Limits are not known yet"
+            low.isEmpty() -> "Limits: enough left"
+            else -> "Limits: " + low.joinToString { (limit, name) -> "${limit.first.label}, $name ${limit.second.roundToInt()} %" } + " left"
+        }
+    }
+
     private val lastRun = log.substringAfterLast("Started nightshift.service").lines().map(String::trim)
 
     /** What the last run said if no agent was free. Nightshift also keeps a reserve that the board does not show. */
@@ -94,6 +112,7 @@ data class NightshiftBoard(
     }
 
     companion object {
+        private const val LOW_PERCENT = 20
         const val AUTOMATIC = "auto"
 
         fun parse(json: JSONObject, log: String): NightshiftBoard {

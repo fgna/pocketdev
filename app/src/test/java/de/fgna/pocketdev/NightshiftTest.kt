@@ -162,13 +162,18 @@ class NightshiftTest {
                 // What needs the owner comes first.
                 waitFor("Which \"name\" should it have?")
                 waitFor("Last 24 h: 2 merged, 1 stopped")
+                click("Limits: enough left")
                 waitFor("Claude, 5 h · 60 % left")
+                click("Limits: enough left")
                 compose.onNode(hasText("Answer") and hasClickAction()).assertIsNotEnabled()
                 compose.onNode(hasText("Merge") and hasClickAction()).assert(SemanticsMatcher.expectValue(SuggestedKey, true))
                 compose.onNode(hasText("Start now")).assert(SemanticsMatcher.expectValue(SuggestedKey, false))
                 picture("n1")
                 val answer = "It's \"Save\" \\ 100 %s @me\n\$(touch pwned)"
                 compose.onNode(hasSetTextAction() and hasText("Your answer")).performTextReplacement(answer)
+                // The reply that is being written is the next step now.
+                waitFor(hasText("Answer") and SemanticsMatcher.expectValue(SuggestedKey, true))
+                compose.onAllNodes(SemanticsMatcher.expectValue(SuggestedKey, true)).assertCountEquals(1)
                 click("Answer"); sent(1)
                 assertEquals("/api/queue", board.requests[0].first)
                 assertEquals(answer, board.requests[0].second.getString("answer"))
@@ -180,14 +185,23 @@ class NightshiftTest {
                 click("Merge"); sent(2)
                 waitFor("#3 is merged.")
 
+                click("Agents are chosen automatically")
                 click("Automatic ▾"); click("Codex"); sent(3)
                 assertEquals("codex", board.requests[2].second.getString("reviewer"))
                 waitFor("Codex ▾")
+                waitFor("Any free agent implements, Codex reviews")
+                // Queued work waits for a start.
+                waitFor(hasText("Start now") and isEnabled() and SemanticsMatcher.expectValue(SuggestedKey, true))
                 click("Automatic ▾"); click("Codex"); sent(4)
                 waitFor("To review its own work, claude needs a review_model.")
 
-                // Queued work waits for a start.
-                waitFor(hasText("Start now") and isEnabled() and SemanticsMatcher.expectValue(SuggestedKey, true))
+                // What does not need the owner is one line with a menu.
+                picture("n4")
+                compose.onNodeWithContentDescription("Options for #2").performScrollTo().performClick()
+                waitFor("Remove from the queue"); waitFor("Do next"); click("Open on GitHub")
+
+                // The models are the next step while they are in the way.
+                waitFor(hasText("Start now") and isEnabled() and SemanticsMatcher.expectValue(SuggestedKey, false))
                 click("Start now"); sent(5)
                 waitFor("me/app issue #1: testing")
                 assertEquals("Following a run is no command of the user", 0, SshjCommandExecutor.activeUserCommandCount())
@@ -292,6 +306,16 @@ class NightshiftTest {
         // The words of Claude itself, from a Nightshift that does not recognize them.
         val claudeOut = "  claude is working\n  stopped: claude failed: Failed to authenticate: OAuth session expired and could not be refreshed\nFinished. Nothing else is queued."
         assertEquals("claude", board("claude", "claude", agent("claude"), full, log = claudeOut).loggedOut?.id)
+    }
+
+    @Test fun oneLineNamesTheAgentsAndOnlyLowLimits() {
+        fun agent(id: String, vararg used: Float) = Agent(id, used.map { QuotaWindow("5 h", it, null) }, 0.0, null)
+        fun board(implementer: String, reviewer: String, vararg agents: Agent) = NightshiftBoard(
+            emptyList(), emptyList(), emptyList(), agents.toList(), implementer, reviewer, "", false, "", 0, 0, "")
+        assertEquals("Claude implements, any free agent reviews", board("claude", "auto", agent("claude")).rolesInWords)
+        assertEquals("Limits are not known yet", board("auto", "auto", agent("claude")).limitsInWords)
+        assertEquals("Limits: enough left", board("auto", "auto", agent("claude", 80f)).limitsInWords)
+        assertEquals("Limits: Claude, 5 h 14 %, Codex, 5 h 0 % left", board("auto", "auto", agent("claude", 86f), agent("codex", 100f, 3f)).limitsInWords)
     }
 
     @Test fun aSlowRefreshDoesNotHideWhyAnActionFailed(): Unit = LocalSshd().use { sshd ->
