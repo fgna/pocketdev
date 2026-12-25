@@ -1,16 +1,41 @@
 # PocketDev documentation
 
-Current repository and product guidance:
+The [README](../README.md) gives the overview.
 
-- `../README.md` — product overview, build/install instructions and security summary.
-- `../AGENTS.md` — architecture and maintenance guidance for repository work.
-- `fdroid.md` — F-Droid release and submission workflow.
-- `apk-signing.md` — APK signing notes.
-- `git-key-agent.md` — persistent remote Git SSH-agent behavior.
-- [Action profiles](action-profiles.md) — Docker/Android/custom project buttons and device acceptance.
-- [SSH browser authentication](ssh-browser-auth.md) — local TCP forwarding, Codex login and hardware acceptance.
-- [Codex over PocketDev SSH](codex-remote-tmux.md) — persistent tmux runs, logs, recovery and safe continuation.
-- [Reaching your server while away](remote-access.md) — VPN options, server address and safe SSH exposure.
-- `user-testing-apk-installer.md` — APK installer validation notes.
+## Using PocketDev
 
-Development backlog and future work are tracked as GitHub issues rather than sprint documents.
+| Topic | |
+|---|---|
+| [Overview](overview.md) | Which projects need something, and what their status means |
+| [Get APK](get-apk.md) | Check, test, build, download and install in one tap |
+| [Command input](command-input.md) | Terminal, keyboard and replies to running commands |
+| [Command favorites](command-favorites.md) | Commands you use often |
+| [Action profiles](action-profiles.md) | The buttons of a project |
+| [Servers](servers.md) | Several SSH servers |
+| [Shell and output](shell-and-output.md) | Login shell, fish, `PATH` and how much output is kept |
+| [Reaching your server while away](remote-access.md) | VPN and server address |
+| [GitHub and Forgejo](git-hosting.md) | Set up a self-hosted Forgejo |
+| [Git key](git-key-agent.md) | Unlock the Git SSH key on the server |
+| [SSH tunnel](ssh-browser-auth.md) | Sign in to command line tools with the browser |
+
+## Tests and coding agents
+
+| Topic | |
+|---|---|
+| [Checks before merge](checks-before-merge.md) | Merge a pull request only with proof for its commits |
+| [Owner checks](owner-checks.md) | Go through acceptance issues on the phone |
+| [Emulator tests](emulator-tests.md) | Run Android emulator tests, also those of PocketDev |
+| [Nightshift](nightshift.md) | Follow and control coding agents (optional) |
+| [Progress of Codex jobs](codex-progress.md) | What `codex exec --json` shows |
+| [Codex over SSH with tmux](codex-remote-tmux.md) | Long jobs that survive a lost connection |
+
+## Releasing
+
+| Topic | |
+|---|---|
+| [Releasing](../RELEASING.md) | Versions and the release checklist |
+| [Release signing](release-signing.md) | The release key and reproducible builds |
+| [Debug signing](apk-signing.md) | One debug key for all build machines |
+| [F-Droid](fdroid.md) | Submission to F-Droid |
+
+Planned work is tracked in [GitHub issues](https://github.com/fgna/pocketdev/issues).

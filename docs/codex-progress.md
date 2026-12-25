@@ -1,13 +1,10 @@
-# Codex JSONL progress — manual acceptance
+# Progress of Codex jobs
 
-PocketDev displays additional, best-effort progress only for commands containing `codex exec --json`. Ordinary SSH commands retain their existing command screen and Stop/Input behavior.
+If a command contains `codex exec --json`, PocketDev shows its progress in readable form: what Codex does, how long it has been running and when it last sent something. Silence does not prove that a job is stuck. Other commands look as usual.
 
-1. Open a project tab, run `codex exec --json 'Explain the repository layout'`, and check that the status updates as JSONL events arrive.
-2. During a quiet period, the elapsed timer continues. The last-output age reflects the last received bytes, with a warning that silence is not proof of a stall.
-3. Check that raw JSONL and stderr remain visible in command output. Copy the displayed remote log paths and inspect the files under `~/.local/state/pocketdev/jobs/` on the server; private log files should have restrictive permissions.
-4. Start two tabs of the same project, run a separate Codex job in each, and confirm their actions, timers, Stop buttons and log paths stay independent.
-5. Interrupt one job with Stop/Ctrl-C. Verify the other job continues and the interrupted tab shows the actual exit/failure result.
-6. Switch away from PocketDev and back. Check that live output and retained log path remain associated with the same tab. After process termination, previously running commands should be reported as interrupted, with log paths still available for inspection.
-7. Repeat with a normal command and sudo to confirm generic SSH and automatic prompting are unaffected.
+- The original JSON lines and error messages stay in the command output.
+- PocketDev shows the path of the complete log on the server, below `~/.local/state/pocketdev/jobs/`. Only your account can read it.
+- Every tab has its own job, timer, log and **Stop**.
+- If Android ends PocketDev, a job that was running is shown as interrupted. Its log is still there.
 
-This feature does not support reconnecting to a detached remote job, auto-approving requests or diagnosing a stall with certainty. Commands must be explicitly started with `--json`. There is no guarantee that every Codex version emits all event types.
+For jobs that must survive a lost connection, see [Codex over SSH with tmux](codex-remote-tmux.md).
