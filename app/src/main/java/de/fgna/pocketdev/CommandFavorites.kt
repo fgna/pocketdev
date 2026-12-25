@@ -9,6 +9,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconToggleButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -31,6 +32,7 @@ internal fun FavoriteStar(project: ProjectConfig, command: String, onFavoriteCha
         Icon(
             painter = painterResource(if (saved) R.drawable.ic_star else R.drawable.ic_star_border),
             contentDescription = if (saved) "Remove command from favorites" else "Save command to favorites",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }

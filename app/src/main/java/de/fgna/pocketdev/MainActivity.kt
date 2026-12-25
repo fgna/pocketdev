@@ -4,105 +4,54 @@ import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.Role
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.clickable
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontWeight
 import de.fgna.pocketdev.nightshift.AgentModels
 import de.fgna.pocketdev.nightshift.NightshiftState
-import de.fgna.pocketdev.overview.OverviewStatus
-import de.fgna.pocketdev.overview.Suggestion
 import de.fgna.pocketdev.project.ApkApps
-import de.fgna.pocketdev.ui.HEADER_HEIGHT
-import de.fgna.pocketdev.ui.QuietButton
-import de.fgna.pocketdev.ui.SuggestedButton
-import de.fgna.pocketdev.workflow.StageStatus
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import de.fgna.pocketdev.project.GitProvider
-import de.fgna.pocketdev.project.RepositorySettings
 import android.content.pm.PackageManager
 import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.res.painterResource
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import de.fgna.pocketdev.artifact.ApkInstaller
-import de.fgna.pocketdev.artifact.ArtifactDownloadHistory
 import de.fgna.pocketdev.artifact.SshArtifactRetriever
 import de.fgna.pocketdev.diagnostics.DiagnosticDraftBuilder
 import de.fgna.pocketdev.diagnostics.DiagnosticIssueDraft
-import de.fgna.pocketdev.project.ActionProfileTemplates
-import de.fgna.pocketdev.project.ActionDefinition
-import de.fgna.pocketdev.project.GradleWrapper
-import de.fgna.pocketdev.project.ProjectCommandBuilder
 import de.fgna.pocketdev.project.ProjectConfig
-import de.fgna.pocketdev.project.WorkspaceTabSelection
-import de.fgna.pocketdev.project.WorkspaceTabs
 import de.fgna.pocketdev.overview.ProjectOverview
-import de.fgna.pocketdev.overview.ProjectStatus
-import de.fgna.pocketdev.ui.PocketDevCompactMeta
-import de.fgna.pocketdev.ui.PocketDevContextStrip
-import de.fgna.pocketdev.ui.PocketDevHairlineSurface
-import de.fgna.pocketdev.ui.PocketDevIndicatorState
-import de.fgna.pocketdev.ui.PocketDevSectionLabel
-import de.fgna.pocketdev.ui.PocketDevTabs
 import de.fgna.pocketdev.ui.PocketDevTheme
 import java.io.File
-import kotlinx.coroutines.delay
 
 @Composable
 fun PocketDevApp(
@@ -123,6 +72,7 @@ fun PocketDevApp(
     overview: List<ProjectOverview> = emptyList(),
     onRefreshStatus: (projectId: String) -> Unit = {},
     onSelectApp: (projectId: String, path: String) -> Unit = { _, _ -> },
+    onStop: () -> Unit = {},
 ) {
     val state by vm.state.collectAsState()
     val context = LocalContext.current
@@ -227,7 +177,7 @@ fun PocketDevApp(
                     SettingsPage.ABOUT -> AboutPage(onNavigate, onSettingsBack)
                     SettingsPage.TUNNEL -> LocalPortForwardPage(state.profile, state.servers, state.hasStoredSecret, tunnelState, onNavigate, onSettingsBack)
                 }
-            } else PocketDevHome(
+            } else WorkspaceScreen(
                 state = state,
                 onTestSsh = { withLanPermission { vm.testSsh() } },
                 onTestForgejo = vm::testForgejo,
@@ -258,6 +208,7 @@ fun PocketDevApp(
                 onCommandFavoriteChange = vm::setCommandFavorite,
                 onLoadCommandFavorite = vm::loadCommandFavorite,
                 onRun = runWithLanPermission,
+                onStop = onStop,
                 onProjectHome = { if (vm.prepareProjectHome()) runWithLanPermission() },
                 onPullMain = { if (vm.preparePullMain()) runWithLanPermission() },
                 onCopy = { text -> copyText(context, text) },
@@ -430,474 +381,6 @@ private fun SshFingerprintDialog(fingerprint: String, server: String?, onTrust: 
 }
 
 @Composable
-private fun PocketDevHome(
-    state: PocketDevState,
-    onTestSsh: () -> Unit,
-    onTestForgejo: () -> Unit,
-    onConfigure: () -> Unit,
-    onNavigate: (String) -> Unit,
-    tabsWithNews: List<String>,
-    onChecks: (projectId: String) -> Unit,
-    onAcceptance: (projectId: String) -> Unit,
-    onSelectProject: (String) -> Unit,
-    onOpenTab: (String) -> Unit,
-    onCloseTab: (String) -> Unit,
-    onRenameTab: (String, String) -> Unit,
-    onProjectAction: (String) -> Unit,
-    onGetApk: () -> Unit,
-    onUpdateServer: () -> Unit,
-    onTests: () -> Unit,
-    overview: List<ProjectOverview>,
-    onRefreshStatus: (projectId: String) -> Unit,
-    onSelectApp: (projectId: String, path: String) -> Unit,
-    onUseWithoutAndroid: () -> Unit,
-    onDownloadArtifact: () -> Unit,
-    onOpenArtifact: (String) -> Unit,
-    onCommandChange: (String) -> Unit,
-    onCommandFavoriteChange: (String, String, Boolean) -> Unit,
-    onLoadCommandFavorite: (String, String) -> Unit,
-    onRun: () -> Unit,
-    onProjectHome: () -> Unit,
-    onPullMain: () -> Unit,
-    onCopy: (String) -> Unit,
-    onUnlockGitKey: () -> Unit,
-    onRefreshGitKey: () -> Unit,
-    onIssueDraft: () -> Unit,
-) {
-    val profile = state.profile
-    val project = state.project
-    val execution = state.command
-    val artifact = state.artifact
-    val busy = execution.running || artifact.downloading
-    var renamingTabId by remember { mutableStateOf<String?>(null) }
-    var tabName by remember { mutableStateOf("") }
-
-    if (renamingTabId != null) {
-        AlertDialog(
-            onDismissRequest = { renamingTabId = null },
-            title = { Text("Rename tab") },
-            text = {
-                OutlinedTextField(
-                    value = tabName,
-                    onValueChange = { tabName = it.take(60) },
-                    label = { Text("Tab name") },
-                    supportingText = { Text("Leave empty to use the project name.") },
-                    singleLine = true,
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    renamingTabId?.let { onRenameTab(it, tabName) }
-                    renamingTabId = null
-                }) { Text("Save") }
-            },
-            dismissButton = { TextButton(onClick = { renamingTabId = null }) { Text("Cancel") } },
-        )
-    }
-
-    val headerState = when {
-        artifact.problem != null || execution.connectionError != null || (execution.exitCode != null && execution.exitCode != 0) -> PocketDevIndicatorState.Warning
-        state.sshStatus.state == CheckState.FAILED -> PocketDevIndicatorState.Warning
-        busy || state.sshStatus.state == CheckState.CHECKING -> PocketDevIndicatorState.Active
-        else -> PocketDevIndicatorState.Neutral
-    }
-    val headerLabel = when {
-        artifact.downloading -> "Downloading APK"
-        execution.running && state.workflow?.running == true -> if (state.workflow?.testsOnly == true) "Running tests" else "Getting APK"
-        execution.running -> "Running command"
-        execution.connectionError != null -> "Connection error"
-        execution.exitCode != null && execution.exitCode != 0 -> "Exit ${execution.exitCode}"
-        state.sshStatus.state == CheckState.FAILED -> "SSH not connected"
-        state.sshStatus.state == CheckState.CHECKING -> "Checking SSH"
-        execution.exitCode == 0 -> "Last command passed"
-        profile == null -> "SSH setup required"
-        !state.hasStoredSecret -> "SSH credentials required"
-        project == null -> "Server only"
-        else -> "Ready"
-    }
-
-    val tabTitle = WorkspaceTabs.labels(state.tabSelection.tabs, state.projects).firstOrNull { it.tabId == state.activeTabId }?.title ?: "PocketDev"
-
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            Surface(modifier = Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surface) {
-                Column(modifier = Modifier.statusBarsPadding()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().heightIn(min = HEADER_HEIGHT).padding(horizontal = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(tabTitle, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            PocketDevContextStrip(headerLabel, state = headerState)
-                        }
-                    }
-                    PocketDevTabs("Workspace", onNavigate)
-                }
-            }
-        },
-        bottomBar = {
-            BottomProjectTabs(
-                projects = state.projects,
-                tabs = state.tabSelection,
-                sessions = state.sessions,
-                onSelect = onSelectProject,
-                onOpenTab = onOpenTab,
-                news = tabsWithNews,
-                onAddProject = { onNavigate(SettingsPage.PROJECTS.title) },
-            )
-        },
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            val visibleOutput = remember(execution.outputTail, execution.stdout, execution.stderr, execution.outputTruncated) {
-                execution.combinedOutput
-            }
-            ConnectionAttentionCard(state, onTestSsh, onConfigure, onTestForgejo) { onNavigate(SettingsPage.GIT.title) }
-            PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    when {
-                        profile == null -> Text("Configure an SSH server to start.", style = MaterialTheme.typography.bodyMedium)
-                        project == null -> {
-                            PocketDevCompactMeta("Server", profile.description)
-                            Text(
-                                if (state.projects.isEmpty()) "Git hosting is optional. Add a project later for one-tap actions." else "No project is open. Choose one in the overview.",
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                            if (state.hasStoredSecret && !state.terminalAvailable && !busy) {
-                                Text("Run pwd below to verify the server and enable the terminal.", style = MaterialTheme.typography.bodySmall)
-                            }
-                            if (state.terminalAvailable) {
-                                OutlinedButton(onClick = { onNavigate("Terminal") }) { Text("Open SSH terminal") }
-                            }
-                            if (state.projects.isEmpty()) OutlinedButton(onClick = { onNavigate(SettingsPage.PROJECTS.title) }, enabled = !busy) { Text("Projects") }
-                            else Button(onClick = { onNavigate("Overview") }) { Text("Open a project") }
-                        }
-                        else -> {
-                            Row(modifier = Modifier.fillMaxWidth()) {
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                    // The tab title above already names the project unless the tab was renamed.
-                                    if (!tabTitle.startsWith(project.name)) Text(project.name, style = MaterialTheme.typography.titleMedium)
-                                    Text(
-                                        listOfNotNull(profile.description, state.currentGitBranch?.let { "branch $it" }).joinToString(" · "),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    if (project.provider == GitProvider.Forgejo && state.repositories.forgejo == null) {
-                                        Text(RepositorySettings.MISSING, color = MaterialTheme.colorScheme.error)
-                                    } else if (project.githubRepository.isNotBlank()) {
-                                        val context = LocalContext.current
-                                        val scope = rememberCoroutineScope()
-                                        val url = runCatching { state.repositories.endpoint(project.provider).web(project.githubRepository) }
-                                        Text(
-                                            if (url.isSuccess) "${project.provider} · ${project.githubRepository}" else "Check repository in Projects",
-                                            modifier = Modifier.clickable(enabled = url.isSuccess, role = Role.Button, onClickLabel = "Open in browser") {
-                                                scope.launch { openRepository(context, state.repositories, project) }
-                                            }.padding(vertical = 8.dp),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = if (url.isSuccess) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
-                                        )
-                                    }
-                                }
-                                state.activeTabId?.let { activeTabId ->
-                                    val tabBusy = state.sessions[activeTabId]?.let { it.command.running || it.artifact.downloading } == true
-                                    TabMenu(
-                                        onChecks = { onChecks(project.id) },
-                                        onAcceptance = { onAcceptance(project.id) },
-                                        canClose = !tabBusy && state.pendingProjectCreate?.tabId != activeTabId &&
-                                            state.pendingHostKeyProjectId != activeTabId,
-                                        onRename = {
-                                            tabName = state.tabSelection.activeTab?.customTitle.orEmpty()
-                                            renamingTabId = activeTabId
-                                        },
-                                        onClose = { onCloseTab(activeTabId) },
-                                    )
-                                }
-                            }
-
-                            // A ready key needs no attention.
-                            if (state.gitKeyStatus != GitKeyStatus.READY) Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    when (state.gitKeyStatus) {
-                                        GitKeyStatus.UNKNOWN -> "Git key · unknown"
-                                        GitKeyStatus.CHECKING -> "Git key · checking…"
-                                        GitKeyStatus.LOCKED -> "Git key · locked"
-                                        GitKeyStatus.READY -> "Git key · ready"
-                                        GitKeyStatus.ERROR -> "Git key · check failed"
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (state.gitKeyStatus == GitKeyStatus.ERROR) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                when (state.gitKeyStatus) {
-                                    GitKeyStatus.LOCKED -> TextButton(onClick = onUnlockGitKey) { Text("Unlock") }
-                                    GitKeyStatus.UNKNOWN, GitKeyStatus.ERROR -> TextButton(onClick = onRefreshGitKey) { Text("Check") }
-                                    else -> Unit
-                                }
-                            }
-                            state.gitKeyMessage?.let { message ->
-                                Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                            }
-
-                            val status = overview.firstOrNull { it.projectId == project.id }?.showing(project.apkPath)
-                            if (status?.apps?.isNotEmpty() == true) Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                status.apps.forEach { (app) ->
-                                    val chosen = project.apkPath.isNotBlank() && app.module == ApkApps.module(project.apkPath)
-                                    FilterChip(chosen, { if (!chosen) onSelectApp(project.id, app.path.orEmpty()) }, { Text(app.name) }, enabled = !busy)
-                                }
-                            }
-                            status?.let { ProjectStatus(it, compact = state.workflow != null, onRefresh = { onRefreshStatus(project.id) }) }
-
-                            val actionsResult = remember(project, state.actionProfiles) {
-                                runCatching { ProjectCommandBuilder.availableActions(project, state.actionProfiles) }
-                            }
-                            val actions = actionsResult.getOrDefault(emptyList())
-                            val actionProfile = state.actionProfiles.firstOrNull { it.id == project.actionProfileId }
-                            actionsResult.exceptionOrNull()?.let {
-                                Text("Select an available profile in More → Projects → Edit.", color = MaterialTheme.colorScheme.error)
-                            }
-                            var pendingAction by remember(project.id, project.actionProfileId, project.customActions, project.actionOrder, state.actionProfiles) { mutableStateOf<ActionDefinition?>(null) }
-                            val android = actionProfile?.supportsApk == true
-                            // Get APK tests and builds by itself, so the single steps move into the menu.
-                            val (steps, direct) = actions.partition { android && it.id in setOf("test", "build") }
-                            var confirmGetApk by remember(project.id) { mutableStateOf(false) }
-                            // Imported projects may have the Android buttons without being an app. An own Build command counts at once.
-                            val noAppFound = status?.android == false &&
-                                steps.none { it.id == "build" && !GradleWrapper.isDefaultAction("build", it.command.trim()) }
-                            val startGetApk = { if (steps.any { it.requiresConfirmation }) confirmGetApk = true else onGetApk() }
-                            var downloadInstalled by remember(state.activeTabId, artifact.localPath, artifact.sha256) { mutableStateOf<Boolean?>(null) }
-                            val suggestion = when {
-                                status == null -> Suggestion.NONE
-                                android && !noAppFound && artifact.localPath != null && state.workflow?.ready == true -> status.suggestionAfterGetApk(downloadInstalled)
-                                else -> status.suggestion(getApk = android && !noAppFound)
-                            }
-                            // Once everything is current, how it got there is only shown on request.
-                            val settled = android && status?.status == OverviewStatus.CURRENT && state.workflow?.running != true &&
-                                state.workflow?.testsOnly != true && state.workflow?.stages?.none { it.status == StageStatus.FAILED || it.status == StageStatus.CANCELLED } != false
-                            var details by rememberSaveable(state.activeTabId) { mutableStateOf(false) }
-                            val canGetApk = profile.hostKeySha256.isNotBlank() && state.hasStoredSecret
-                            if (project.serverUpdate.isNotBlank()) SuggestedButton(
-                                suggestion == Suggestion.UPDATE_SERVER, modifier = Modifier.fillMaxWidth(), onClick = onUpdateServer, enabled = canGetApk && !busy,
-                            ) { Text("Update server") }
-                            if (android) {
-                                if (!noAppFound) SuggestedButton(
-                                    suggestion == Suggestion.GET_APK || suggestion == Suggestion.INSTALL && artifact.localPath == null,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    onClick = startGetApk,
-                                    enabled = canGetApk && !busy,
-                                ) { Text("Get APK") }
-                            }
-                            QuietButton(onClick = onTests, enabled = canGetApk && !busy) { Text(testSummary(state.selectedTests(project), android && !noAppFound)) }
-                            if (!settled || details) state.workflow?.let { ApkWorkflowView(it) }
-                            if (android) {
-                                if (state.gradleMissing && project.actionProfileId == ActionProfileTemplates.android.id) {
-                                    OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = onUseWithoutAndroid, enabled = !busy) {
-                                        Text("Not an Android app? Remove Get APK")
-                                    }
-                                }
-                                if (!settled || details) artifact.localPath?.let { localPath ->
-                                    InstallStatusView(localPath, artifact.sha256) { downloadInstalled = it }
-                                    SuggestedButton(suggestion == Suggestion.INSTALL, modifier = Modifier.fillMaxWidth(), onClick = { onOpenArtifact(localPath) }, enabled = !artifact.downloading) { Text("Open APK") }
-                                }
-                            }
-                            if (confirmGetApk) AlertDialog(
-                                onDismissRequest = { confirmGetApk = false },
-                                title = { Text("Run Get APK?") },
-                                text = { Text("${profile.description}\n\n${steps.joinToString("\n") { it.command }}") },
-                                confirmButton = { TextButton(enabled = !busy, onClick = { confirmGetApk = false; onGetApk() }) { Text("Run") } },
-                                dismissButton = { TextButton(onClick = { confirmGetApk = false }) { Text("Cancel") } },
-                            )
-                            // Pull main (null) belongs next to Git status. Four buttons look better as two pairs.
-                            val buttons = direct.toMutableList<ActionDefinition?>().apply {
-                                add(direct.indexOfFirst { it.id == "git-status" } + 1, null)
-                            }
-                            val rows = if (android) (buttons.chunked(3).let { if (it.last().size == 3) it + listOf(emptyList()) else it })
-                                else buttons.chunked(if (buttons.size == 4) 2 else 3)
-                            rows.forEach { group ->
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    group.forEach { action ->
-                                        SuggestedButton(
-                                            action == null && suggestion == Suggestion.PULL,
-                                            modifier = Modifier.weight(1f),
-                                            onClick = {
-                                                when {
-                                                    action == null -> onPullMain()
-                                                    action.requiresConfirmation -> pendingAction = action
-                                                    else -> onProjectAction(action.id)
-                                                }
-                                            },
-                                            enabled = !busy && (action != null || state.hasStoredSecret),
-                                        ) { Text(action?.label ?: "Pull main") }
-                                    }
-                                    if (android && group === rows.last()) StepsMenu(
-                                        modifier = Modifier.weight(1f),
-                                        steps = steps,
-                                        enabled = !busy,
-                                        canDownload = canGetApk,
-                                        onGetApk = startGetApk.takeIf { noAppFound },
-                                        onStep = { action -> if (action.requiresConfirmation) pendingAction = action else onProjectAction(action.id) },
-                                        onDownload = onDownloadArtifact,
-                                    )
-                                }
-                            }
-                            pendingAction?.let { action ->
-                                AlertDialog(
-                                    onDismissRequest = { pendingAction = null },
-                                    title = { Text("Run ${action.label}?") },
-                                    text = { Text("${profile.username}@${profile.host}\n${state.projects.firstOrNull { it.id == project.id }?.remotePath ?: project.remotePath}\n\n${action.command}") },
-                                    confirmButton = {
-                                        TextButton(enabled = !busy, onClick = {
-                                            pendingAction = null
-                                            onProjectAction(action.id)
-                                        }) { Text("Run") }
-                                    },
-                                    dismissButton = { TextButton(onClick = { pendingAction = null }) { Text("Cancel") } },
-                                )
-                            }
-
-                            WebPageButton(project.webPage, profile.host)
-                            // Only needed to compare or look something up, so it stays closed.
-                            artifact.localPath?.let { localPath ->
-                                QuietButton(onClick = { details = !details }) { Text(if (details) "Hide APK details" else "APK details") }
-                                if (details) SelectionContainer { Text(
-                                    "APK: ${artifact.remotePath ?: File(localPath).name}\nSHA-256: ${artifact.sha256 ?: "unknown"}" +
-                                        (artifact.sizeBytes?.let { "\nSize: $it bytes" } ?: "") + (if (artifact.error == ArtifactDownloadHistory.UNCHANGED) "\n${artifact.error}" else ""),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                ) }
-                            }
-                            artifact.problem?.let { message ->
-                                Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                            }
-                        }
-                    }
-                }
-            }
-
-            PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    state.currentWorkingDirectory?.let { workingDirectory ->
-                        Text(
-                            workingDirectory,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    if (project != null) {
-                        FlowRow(modifier = Modifier.fillMaxWidth(), itemVerticalAlignment = Alignment.CenterVertically) {
-                            CommandFavorites(
-                                project = project,
-                                canLoad = !busy,
-                                onFavoriteChange = onCommandFavoriteChange,
-                                onLoad = onLoadCommandFavorite,
-                            )
-                            val home = state.projects.firstOrNull { it.id == project.id }?.remotePath ?: project.remotePath
-                            if (state.currentWorkingDirectory != home) {
-                                QuietButton(onClick = onProjectHome, enabled = profile != null && state.hasStoredSecret && !busy) { Text("Project home") }
-                            }
-                        }
-                        execution.favoriteError?.let { message ->
-                            Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                        }
-                    }
-                    OutlinedTextField(
-                        value = execution.command,
-                        onValueChange = onCommandChange,
-                        modifier = Modifier.fillMaxWidth(),
-                        placeholder = { Text("Command") },
-                        trailingIcon = project?.takeIf { execution.command.isNotBlank() }?.let {
-                            { FavoriteStar(it, execution.command, onCommandFavoriteChange) }
-                        },
-                        // Grows with the text instead of reserving empty space.
-                        minLines = 2,
-                        maxLines = 6,
-                        enabled = !busy,
-                        textStyle = MaterialTheme.typography.bodyMedium,
-                        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
-                    )
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        // A command that just ran is there to be repeated, not to be the next step.
-                        SuggestedButton(execution.command.isNotBlank() && execution.command.trim() != execution.executedCommand, modifier = Modifier.weight(1f), onClick = onRun, enabled = profile != null && state.hasStoredSecret && execution.command.isNotBlank() && !busy) { Text(if (execution.running) "Running…" else "Run") }
-                        if (execution.command.isNotEmpty()) {
-                            OutlinedButton(onClick = { onCopy(execution.command) }) { Text("Copy") }
-                            OutlinedButton(onClick = { onCommandChange("") }, enabled = !busy) { Text("Clear") }
-                        }
-                    }
-                }
-            }
-
-            PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            PocketDevSectionLabel("Output")
-                            Text(
-                                when {
-                                    execution.running -> "Running"
-                                    execution.connectionError != null -> "Connection error"
-                                    execution.exitCode == 0 -> "Completed · exit 0"
-                                    execution.exitCode != null -> "Failed · exit ${execution.exitCode}"
-                                    else -> "Ready"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = when {
-                                    execution.connectionError != null || (execution.exitCode != null && execution.exitCode != 0) -> MaterialTheme.colorScheme.error
-                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            )
-                        }
-                        if (project != null && execution.exitCode != null && execution.exitCode != 0) TextButton(onClick = onIssueDraft) { Text("Git Issue") }
-                        QuietButton(onClick = { onCopy(visibleOutput) }, enabled = visibleOutput.isNotBlank()) { Text("Copy") }
-                    }
-                    if (execution.codexAction != null) {
-                        var now by remember(execution.startedAtMs) { mutableStateOf(System.currentTimeMillis()) }
-                        LaunchedEffect(execution.running, execution.startedAtMs) {
-                            while (execution.running) {
-                                now = System.currentTimeMillis()
-                                delay(1000)
-                            }
-                        }
-                        val elapsed = execution.startedAtMs?.let { (now - it).coerceAtLeast(0) / 1000 } ?: 0
-                        val idle = execution.lastActivityAtMs?.let { (now - it).coerceAtLeast(0) / 1000 }
-                        Text("Codex · ${execution.codexAction} · elapsed ${elapsed}s", style = MaterialTheme.typography.bodySmall)
-                        Text(
-                            if (idle == null) "No output received yet" else "Last output ${idle}s ago" +
-                                if (execution.running && idle > 60) " · quiet, stall unconfirmed" else "",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        if (execution.codexNeedsInput) Text("Codex requested input or approval. Review on the server.", color = MaterialTheme.colorScheme.error)
-                        execution.remoteLogPrefix?.let { prefix ->
-                            Text("Server logs: ${prefix}.stdout / .stderr", style = MaterialTheme.typography.bodySmall)
-                            TextButton(onClick = { onCopy("${prefix}.stdout\n${prefix}.stderr") }) { Text("Copy log paths") }
-                        }
-                    }
-                    execution.connectionError?.let { message ->
-                        Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                        if (state.sshStatus.vpnHint) {
-                            Text("Is your VPN turned on?", style = MaterialTheme.typography.bodySmall)
-                            VpnSettingsButton()
-                        }
-                    }
-                    Text(visibleOutput.ifBlank { "No output yet." }, style = MaterialTheme.typography.bodySmall)
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun ProjectCreateDialog(
     project: ProjectConfig,
     gitKeyStatus: GitKeyStatus,
@@ -962,95 +445,6 @@ private fun GitKeyUnlockDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
-}
-
-@Composable
-private fun StepsMenu(
-    modifier: Modifier,
-    steps: List<ActionDefinition>,
-    enabled: Boolean,
-    canDownload: Boolean,
-    /** Set if no app was found and Get APK has no button of its own. */
-    onGetApk: (() -> Unit)?,
-    onStep: (ActionDefinition) -> Unit,
-    onDownload: () -> Unit,
-) {
-    var open by remember { mutableStateOf(false) }
-    Box(modifier = modifier) {
-        OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { open = true }, enabled = enabled) { Text("Steps") }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            steps.forEach { action ->
-                DropdownMenuItem(text = { Text(action.label) }, onClick = { open = false; onStep(action) })
-            }
-            onGetApk?.let { getApk ->
-                DropdownMenuItem(text = { Text("Get APK") }, enabled = canDownload, onClick = { open = false; getApk() })
-            }
-            DropdownMenuItem(text = { Text("Download existing APK") }, enabled = canDownload, onClick = { open = false; onDownload() })
-        }
-    }
-}
-
-@Composable
-private fun TabMenu(canClose: Boolean, onChecks: () -> Unit, onAcceptance: () -> Unit, onRename: () -> Unit, onClose: () -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { open = true }) {
-            Icon(painterResource(R.drawable.ic_more), contentDescription = "Tab options", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            DropdownMenuItem(text = { Text("Checks before merge") }, onClick = { open = false; onChecks() })
-            DropdownMenuItem(text = { Text("Owner checks") }, onClick = { open = false; onAcceptance() })
-            DropdownMenuItem(text = { Text("Rename tab") }, onClick = { open = false; onRename() })
-            DropdownMenuItem(text = { Text("Close tab") }, enabled = canClose, onClick = { open = false; onClose() })
-        }
-    }
-}
-
-@Composable
-private fun BottomProjectTabs(
-    projects: List<ProjectConfig>,
-    tabs: WorkspaceTabSelection,
-    sessions: Map<String, ProjectSessionState>,
-    news: List<String>,
-    onSelect: (String) -> Unit,
-    onOpenTab: (String) -> Unit,
-    onAddProject: () -> Unit,
-) {
-    val titles = WorkspaceTabs.labels(tabs.tabs, projects)
-    Surface(modifier = Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surface, tonalElevation = 3.dp, shadowElevation = 6.dp) {
-        Column {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 8.dp, vertical = 5.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                titles.forEach { tab ->
-                    val session = sessions[tab.tabId]
-                    val running = session?.command?.running == true || session?.artifact?.downloading == true
-                    val failed = session?.command?.exitCode?.let { it != 0 } == true ||
-                        session?.command?.connectionError != null || session?.artifact?.problem != null
-                    val label = buildString {
-                        if (running) append("● ") else if (failed) append("! ")
-                        append(tab.title)
-                    }
-                    if (tab.tabId == tabs.activeTabId) {
-                        FilledTonalButton(onClick = { onSelect(tab.tabId) }) { Text(label) }
-                    } else {
-                        val new = tab.tabId in news
-                        OutlinedButton(modifier = if (new) Modifier.semantics { stateDescription = "New result" } else Modifier, onClick = { onSelect(tab.tabId) }) {
-                            Text(label, fontWeight = if (new) FontWeight.Bold else null, color = if (new) MaterialTheme.colorScheme.onSurface else Color.Unspecified)
-                        }
-                    }
-                 }
-                val currentProjectId = tabs.activeTab?.projectId
-                if (currentProjectId != null) {
-                    OutlinedButton(onClick = { onOpenTab(currentProjectId) }) { Text("+ Tab") }
-                }
-                if (projects.isEmpty()) TextButton(onClick = onAddProject) { Text("Add project") }
-                else QuietButton(onClick = onAddProject) { Text("Projects") }
-            }
-        }
-    }
 }
 
 @Composable

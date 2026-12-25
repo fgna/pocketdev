@@ -17,7 +17,7 @@ import de.fgna.pocketdev.project.ProjectWebPage
 internal fun WebPageButton(webPage: String, sshHost: String) {
     val url = runCatching { ProjectWebPage.resolve(webPage, sshHost) }.getOrNull() ?: return
     val context = LocalContext.current
-    OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { openWebPage(context, url) }) {
+    OutlinedButton(onClick = { openWebPage(context, url) }) {
         Text("Open web page")
     }
 }

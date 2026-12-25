@@ -67,15 +67,19 @@ class TestChoiceTest {
             fun click(matcher: SemanticsMatcher) { waitFor(matcher); compose.onAllNodes(matcher).onFirst().performSemanticsAction(SemanticsActions.OnClick) }
             fun tests(names: String) = hasText("Tests before the build: $names") and hasClickAction() and isEnabled()
 
+            fun menu(entry: SemanticsMatcher) {
+                click(hasContentDescription("Project options"))
+                click(entry)
+            }
+
             compose.openProject("Demo")
-            click(tests("Project tests"))
+            menu(tests("Project tests"))
             waitFor(hasText("Project tests") and isOn())
             click(hasText("Browser tests") and isOff())
             click(hasText("Android emulator") and isOff())
             waitFor(hasText("Android emulator") and isOn())
             compose.onNode(hasText("Run now")).assertIsEnabled()
             click(hasText("Done"))
-            waitFor(tests("Project tests, Browser tests, Android emulator"))
             assertEquals(emptyList<String>(), ran())
 
             click(hasText("Get APK") and hasClickAction() and isEnabled())
@@ -86,12 +90,11 @@ class TestChoiceTest {
 
             // On their own, only the chosen tests run. What passed on the same files is not repeated.
             File(sshd.home, "app/new.txt").writeText("x")
-            click(tests("Project tests, Browser tests, Android emulator"))
+            menu(tests("Project tests, Browser tests, Android emulator"))
             click(hasText("Project tests") and isOn())
             waitFor(hasText("Project tests") and isOff())
             click(hasText("Run now"))
             waitFor(hasText("Android emulator — Passed"))
-            waitFor(tests("Browser tests, Android emulator"))
             compose.onNode(hasText("Build", substring = true) and hasText("—", substring = true)).assertDoesNotExist()
             assertEquals(listOf("browser", "emulator"), ran())
             waitFor(hasText("Open APK"))

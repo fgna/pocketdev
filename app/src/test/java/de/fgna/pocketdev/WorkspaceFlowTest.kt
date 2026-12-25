@@ -1,5 +1,6 @@
 package de.fgna.pocketdev
 
+import androidx.compose.ui.semantics.SemanticsActions
 import android.Manifest
 import android.content.Context
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -99,7 +100,7 @@ class WorkspaceFlowTest {
             waitFor("Step 2 of 2")
             click("Skip")
             // Working connections and an unused Forgejo take no space in the workspace.
-            waitFor("SERVER ONLY")
+            waitFor("Server only")
             assertTrue(compose.onAllNodesWithText("Forgejo", substring = true).fetchSemanticsNodes().isEmpty())
             assertTrue(compose.onAllNodesWithText("SSH · Connected", substring = true).fetchSemanticsNodes().isEmpty())
             waitFor("Open SSH terminal")
@@ -195,6 +196,8 @@ class WorkspaceFlowTest {
             compose.waitForOverview()
             compose.openProject("app")
             waitFor("1 new commit on main")
+            compose.onNodeWithText("Sync ·", substring = true).assertDoesNotExist()
+            compose.toggleDetails()
             waitFor("Sync · 1 commit of origin/main missing")
             waitFor("Checked just now")
             val pull = hasText("Pull main") and hasClickAction() and isEnabled()
@@ -223,9 +226,8 @@ class WorkspaceFlowTest {
             val test = hasText("Test") and hasClickAction()
             // The check at the start finds no app, so the button disappears by itself and stays in the menu.
             compose.waitUntilDoesNotExist(hasText("Get APK"), 90_000)
-            compose.waitUntilAtLeastOneExists(hasText("Steps") and hasClickAction() and isEnabled(), 90_000)
-            compose.onNode(hasText("Steps") and hasClickAction()).performScrollTo().performClick()
-            compose.waitUntilAtLeastOneExists(test, 90_000)
+            compose.onNode(hasContentDescription("Project options")).performClick()
+            compose.waitUntilAtLeastOneExists(test and isEnabled(), 90_000)
             compose.onNodeWithText("Get APK").assertExists()
             compose.onAllNodes(test).onLast().performClick()
             val remove = hasText("Not an Android app? Remove Get APK") and isEnabled()
@@ -252,7 +254,7 @@ class WorkspaceFlowTest {
             // Buttons are disabled while a command runs.
             val button = hasText(text) and hasClickAction() and isEnabled()
             compose.waitUntilAtLeastOneExists(button, 90_000)
-            compose.onAllNodes(button).onFirst().performScrollTo().performClick()
+            compose.onAllNodes(button).onFirst().performSemanticsAction(SemanticsActions.OnClick)
         }
         fun menu(description: String, entry: String) {
             compose.onNode(hasContentDescription(description)).performClick()
@@ -276,14 +278,19 @@ class WorkspaceFlowTest {
             fun sideBySide(left: String, right: String) = compose.waitUntil(90_000) {
                 bounds(left).top == bounds(right).top && bounds(left).right < bounds(right).left
             }
-            sideBySide("Git status", "Pull main")
-            sideBySide("Pull main", "Steps")
+            sideBySide("Get APK", "Pull main")
+            sideBySide("Pull main", "Git status")
+            fun clear() {
+                compose.waitUntilAtLeastOneExists(hasContentDescription("Clear command"), 90_000)
+                compose.onNode(hasContentDescription("Clear command")).performClick()
+            }
             fun step(name: String) {
-                press("Steps")
-                waitFor(name)
+                // Entries are disabled while a command runs.
+                compose.onNode(hasContentDescription("Project options")).performClick()
+                compose.waitUntilAtLeastOneExists(hasText(name) and hasClickAction() and isEnabled(), 90_000)
                 compose.onAllNodes(hasText(name) and hasClickAction()).onLast().performClick()
             }
-            compose.onNode(hasSetTextAction()).performScrollTo().performTextReplacement("cd. .")
+            compose.onNode(hasSetTextAction()).performTextReplacement("cd. .")
             press("Run")
             waitFor("Project home")
             press("Project home")
@@ -293,23 +300,23 @@ class WorkspaceFlowTest {
             compose.waitUntilAtLeastOneExists(hasSetTextAction() and hasText("./gradlew test"), 90_000)
             step("Build")
             waitFor("gradle assembleDebug")
-            compose.onAllNodes(hasText("Copy") and hasClickAction()).onFirst().performScrollTo().performClick()
+            step("Copy command")
             assertEquals("./gradlew assembleDebug", clipboard.primaryClip!!.getItemAt(0).text)
-            compose.onAllNodes(hasText("Copy") and hasClickAction()).onLast().performScrollTo().performClick()
+            compose.onNode(hasText("Copy") and hasClickAction()).performScrollTo().performClick()
             assertEquals("gradle assembleDebug", clipboard.primaryClip!!.getItemAt(0).text.trim())
             compose.onNodeWithText("Favorites", substring = true).assertDoesNotExist()
-            compose.onNodeWithContentDescription("Save command to favorites").performScrollTo().performClick()
+            compose.onNodeWithContentDescription("Save command to favorites").performClick()
             waitFor("Favorites (1)")
-            press("Clear")
+            clear()
             compose.onNode(hasText("Run") and hasClickAction()).assertIsNotEnabled()
             compose.onNodeWithContentDescription("Save command to favorites").assertDoesNotExist()
             press("Favorites (1)")
             press("./gradlew assembleDebug")
-            compose.onNodeWithContentDescription("Remove command from favorites").performScrollTo().performClick()
+            compose.onNodeWithContentDescription("Remove command from favorites").performClick()
             compose.waitUntilDoesNotExist(hasText("Favorites", substring = true), 90_000)
-            press("Clear")
+            clear()
             // A waiting command offers Stop only; recognized prompts open their dialog by themselves.
-            compose.onNode(hasSetTextAction()).performScrollTo().performTextReplacement("read -r x")
+            compose.onNode(hasSetTextAction()).performTextReplacement("read -r x")
             press("Run")
             waitFor("Stop · Ctrl-C")
             compose.onAllNodes(hasText("Input")).assertCountEquals(0)
@@ -319,7 +326,7 @@ class WorkspaceFlowTest {
             press("Pull main")
             waitFor("Failed · exit 128")
             waitFor("Git Issue")
-            press("GitHub · me/app")
+            step("Open on GitHub")
             compose.waitForIdle()
             val opened = generateSequence { Shadows.shadowOf(app).nextStartedActivity }.last { it.action == android.content.Intent.ACTION_VIEW }
             assertEquals("https://github.com/me/app", opened.dataString)
@@ -334,8 +341,8 @@ class WorkspaceFlowTest {
             waitFor("gradle test")
 
             // Something that ends in another tab is marked until it is looked at.
-            press("Clear")
-            compose.onNode(hasSetTextAction()).performScrollTo().performTextReplacement("sleep 3; exit 4")
+            clear()
+            compose.onNode(hasSetTextAction()).performTextReplacement("sleep 3; exit 4")
             press("Run")
             waitFor("● app")
             press("other")
@@ -348,7 +355,7 @@ class WorkspaceFlowTest {
             waitFor("Failed · exit 4")
             press("+ Tab")
             waitFor("app 2")
-            menu("Tab options", "Close tab")
+            menu("Project options", "Close tab")
             gone("app 2")
             press("Projects")
             waitFor("✓ app")
@@ -367,7 +374,10 @@ class WorkspaceFlowTest {
             click("Projects")
             waitFor("✓ other")
             compose.onNode(hasText("app · 127.0.0.1") and hasClickAction()).performClick()
+            // The field still holds the last command, so the folder is under the name.
+            compose.toggleDetails()
             waitFor(project.path)
+            compose.toggleDetails()
             waitFor("Pull main")
             click("Overview")
             waitFor("Checked just now")
@@ -378,7 +388,10 @@ class WorkspaceFlowTest {
             back()
             compose.waitForOverview()
             compose.openProject("app")
+            // The field still holds the last command, so the folder is under the name.
+            compose.toggleDetails()
             waitFor(project.path)
+            compose.toggleDetails()
             click("More")
             click("Servers")
             waitFor("2 projects")
@@ -480,7 +493,7 @@ class WorkspaceFlowTest {
             click("VPN settings")
             assertEquals(Settings.ACTION_VPN_SETTINGS, Shadows.shadowOf(app).nextStartedActivity.action)
             // A failed command shows the reason and the same help next to its output.
-            compose.onNode(hasText("Run") and hasClickAction()).performScrollTo().performClick()
+            compose.onNode(hasText("Run") and hasClickAction()).performClick()
             waitFor("Could not connect to 127.0.0.1")
             assertEquals(2, compose.onAllNodesWithText("VPN settings").fetchSemanticsNodes().size)
 

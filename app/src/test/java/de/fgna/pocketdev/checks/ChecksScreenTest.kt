@@ -90,7 +90,7 @@ class ChecksScreenTest {
             compose.waitForOverview()
             compose.openProject("app")
             waitFor("Pull main")
-            compose.onNode(hasContentDescription("Tab options")).performClick()
+            compose.onNode(hasContentDescription("Project options")).performClick()
             press("Checks before merge")
             waitFor("Not checked")
             picture("1-list")

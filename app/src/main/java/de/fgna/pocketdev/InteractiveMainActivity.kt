@@ -345,22 +345,12 @@ private fun PocketDevInteractiveApp(
                 onSettingsBack = { navigate(if (settingsFromWorkspace) "Workspace" else MORE_PAGE) },
                 onChecks = { id -> checksFromOverview = false; checksProjectId = id },
                 onAcceptance = { id -> acceptanceProjectId = id },
+                onStop = {
+                    scope.launch {
+                        if (!cancelActiveCommand()) Toast.makeText(context, "Active remote command was not found.", Toast.LENGTH_SHORT).show()
+                    }
+                },
             )
-
-            if (command.running && !state.setupOpen && settingsPage == null && !state.editorOpen && !state.projectEditorOpen) {
-                Button(
-                    modifier = Modifier.align(Alignment.BottomEnd)
-                        .navigationBarsPadding().padding(end = 16.dp, bottom = 104.dp),
-                    onClick = {
-                        scope.launch {
-                            val stopped = cancelActiveCommand()
-                            if (!stopped) {
-                                Toast.makeText(context, "Active remote command was not found.", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    },
-                ) { Text("Stop · Ctrl-C") }
-            }
         }
     }
 

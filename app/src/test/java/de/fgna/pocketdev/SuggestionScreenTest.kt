@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.net.Uri
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import de.fgna.pocketdev.data.ProjectConfigRepository
@@ -20,6 +21,7 @@ import de.fgna.pocketdev.ui.SuggestedKey
 import de.fgna.pocketdev.data.ApkEvidenceStore
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -69,7 +71,11 @@ class SuggestionScreenTest {
             }
             fun waitFor(matcher: SemanticsMatcher) = compose.waitUntilAtLeastOneExists(matcher, 90_000)
             fun button(text: String, suggested: Boolean) = hasText(text) and isEnabled() and SemanticsMatcher.expectValue(SuggestedKey, suggested)
-            fun refresh() = compose.onNode(hasText("Refresh") and hasClickAction()).performScrollTo().performClick()
+            fun refresh() {
+                compose.toggleDetails()
+                compose.onNode(hasText("Refresh") and hasClickAction()).performScrollTo().performClick()
+                compose.toggleDetails()
+            }
 
             waitFor(hasText("Latest APK is not built yet"))
             waitFor(button("Get APK", true))
@@ -102,7 +108,7 @@ class SuggestionScreenTest {
             compose.onNode(hasText("Retrieve APK", substring = true)).assertDoesNotExist()
             compose.onNode(hasText("SHA-256", substring = true)).assertDoesNotExist()
             picture("4-current")
-            compose.onNode(hasText("APK details")).performScrollTo().performClick()
+            compose.toggleDetails()
             waitFor(hasText("Retrieve APK — APK ready"))
             waitFor(hasText("SHA-256", substring = true))
             waitFor(button("Open APK", false))
@@ -111,6 +117,7 @@ class SuggestionScreenTest {
             compose.onNode(button("Get APK", false)).performScrollTo().performClick()
             waitFor(hasText("unchanged since previous download", substring = true))
             compose.onNode(hasText("! phone")).assertDoesNotExist()
+            compose.toggleDetails()
 
             // The status is unknown without a record of the build. The downloaded APK still has to be installed.
             val packages = Shadows.shadowOf(app.packageManager)
@@ -132,9 +139,10 @@ class SuggestionScreenTest {
             installed.writeText("one\n")
             InstallFailures.finish("org.example.phone", null)
             waitFor(hasText("Latest APK is installed", substring = true))
+            compose.toggleDetails()
             waitFor(button("Open APK", false))
             compose.onNode(button("Get APK", false)).assertExists()
-            compose.onNode(hasText("phone") and hasClickAction()).assertExists()
+            compose.onNode(hasText("! phone")).assertDoesNotExist()
 
             // An installation by another app is named, without tapping Refresh.
             compose.onNode(hasText("Installed by", substring = true)).assertDoesNotExist()
@@ -173,6 +181,40 @@ class SuggestionScreenTest {
             waitFor(hasText("The server is up to date", substring = true))
             compose.waitUntilDoesNotExist(SemanticsMatcher.expectValue(SuggestedKey, true), 90_000)
             assertEquals("two\n", File(sshd.home, "running").readText())
+        }
+    }
+
+    @Test fun theWorkspaceNeedsNoScrollingEvenWithLargeText(): Unit = LocalSshd().use { sshd ->
+        val project = File(sshd.home, "app").apply { mkdirs() }
+        SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+        ProjectConfigRepository(app).upsert(ProjectConfig("app", project.path, "true", "true", actionProfileId = "android-gradle"))
+        for (scale in listOf(1f, 1.5f)) {
+            org.robolectric.RuntimeEnvironment.setFontScale(scale)
+            ActivityScenario.launch(InteractiveMainActivity::class.java).use { scenario ->
+                compose.waitForOverview()
+                compose.openProject("app")
+                val run = hasText("Run") and hasClickAction()
+                compose.waitUntilAtLeastOneExists(run, 90_000)
+                compose.onNode(hasSetTextAction()).performTextReplacement("seq 200; exit 3")
+                compose.waitUntilAtLeastOneExists(run and isEnabled(), 90_000)
+                compose.onNode(run).performClick()
+                compose.waitUntilAtLeastOneExists(hasText("Failed · exit 3", substring = true), 90_000)
+                compose.waitUntilAtLeastOneExists(hasText("Last command failed"), 90_000)
+                compose.waitUntilAtLeastOneExists(run and isEnabled(), 90_000)
+                System.getenv("POCKETDEV_SCREENSHOTS")?.let { folder ->
+                    scenario.onActivity { activity ->
+                        val view = activity.window.decorView
+                        val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { view.draw(Canvas(it)) }
+                        File(folder, "w-$scale.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                    }
+                }
+                for (matcher in listOf(hasText("Last command failed"), hasText("Failed · exit 3", substring = true), hasText("Get APK"), hasText("Git Issue"), hasSetTextAction(), run, hasContentDescription("Project options"))) {
+                    compose.onNode(matcher).assertIsDisplayed()
+                }
+                val output = compose.onNode(hasText("199\n200", substring = true)).getUnclippedBoundsInRoot()
+                val dock = compose.onNode(hasText("Get APK")).getUnclippedBoundsInRoot()
+                assertTrue("the output starts at ${output.top}, the buttons at ${dock.top}", dock.top - output.top > 150.dp)
+            }
         }
     }
 }

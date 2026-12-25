@@ -242,7 +242,7 @@ class AcceptanceTest {
             compose.waitForOverview()
             compose.openProject("app")
             waitFor("Pull main")
-            compose.onNode(hasContentDescription("Tab options")).performClick()
+            compose.onNode(hasContentDescription("Project options")).performClick()
             press("Owner checks")
             waitFor("4 to check · 1 not in this version yet")
             picture("4-owner-list")
