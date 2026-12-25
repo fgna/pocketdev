@@ -448,10 +448,12 @@ class Scenarios:
             phone.tap("Get APK")
             wait("the tests start on the server", lambda: self.calls() != before and alive(), 60)
             phone.tap("Stop · Ctrl-C")
-            wait("the command ends on the server", lambda: not alive())
+            # Its loop starts a process every second, so one look between two of them proves nothing.
+            wait("the command ends on the server", lambda: not any(alive() or time.sleep(0.3) for _ in range(8)))
             phone.see("Stopped")
         finally:
             hold.unlink()
+        time.sleep(5)  # a build that is still to come needs a moment
         if "assembleDebug" in self.calls()[len(before):]:
             raise Failed("The build started although the tests were stopped.")
 
