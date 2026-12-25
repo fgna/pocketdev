@@ -30,6 +30,7 @@ import de.fgna.pocketdev.project.ActionDefinition
 import de.fgna.pocketdev.project.ActionProfile
 import de.fgna.pocketdev.project.ActionProfileResolver
 import de.fgna.pocketdev.project.ApkArtifactPath
+import de.fgna.pocketdev.project.AppFolder
 import de.fgna.pocketdev.project.ProjectWebPage
 import de.fgna.pocketdev.project.ActionProfileTemplates
 import de.fgna.pocketdev.ui.PocketDevPage
@@ -63,6 +64,7 @@ internal fun ProjectEditorPage(
     }.isSuccess
     val apkPathValid = runCatching { ApkArtifactPath.validateOptional(state.apkPath.trim()) }.isSuccess
     val webPageValid = runCatching { ProjectWebPage.validateOptional(state.webPage) }.isSuccess
+    val appFolderValid = runCatching { AppFolder.normalize(state.appFolder) }.isSuccess
     val validationError = state.validationError(profiles)
     val repositoryValid = state.githubRepository.isBlank() || RepositoryEndpoint.validName(state.githubRepository.trim())
 
@@ -104,7 +106,22 @@ internal fun ProjectEditorPage(
             supportingText = { Text("A port on this server, e.g. 8790, or a full address. Adds an Open web page button.") },
             isError = !webPageValid, singleLine = true,
         )
+        OutlinedTextField(
+            modifier = Modifier.fillMaxWidth(),
+            value = state.serverUpdate,
+            onValueChange = { value -> onChange { it.copy(serverUpdate = value) } },
+            label = { Text("Server update command (optional)") },
+            supportingText = { Text("For a part of the project that runs on the server, e.g. bash deploy.sh. Adds an Update server button.") },
+        )
         if (selectedProfile?.supportsApk == true) {
+            OutlinedTextField(
+                modifier = Modifier.fillMaxWidth(),
+                value = state.appFolder,
+                onValueChange = { value -> onChange { it.copy(appFolder = value) } },
+                label = { Text("App folder (optional)") },
+                supportingText = { Text("If only some changes need a new APK, the folder with the app, e.g. android.") },
+                isError = !appFolderValid, singleLine = true,
+            )
             OutlinedTextField(
                 modifier = Modifier.fillMaxWidth(),
                 value = state.apkPath,

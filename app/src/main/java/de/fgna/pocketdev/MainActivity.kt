@@ -236,6 +236,7 @@ fun PocketDevApp(
                 onRenameTab = vm::renameTab,
                 onProjectAction = runProjectAction,
                 onGetApk = { withLanPermission { vm.getApk() } },
+                onUpdateServer = { withLanPermission { vm.updateServer() } },
                 onTests = { withLanPermission { vm.openTests() } },
                 overview = overview,
                 onRefreshStatus = onRefreshStatus,
@@ -419,6 +420,7 @@ private fun PocketDevHome(
     onRenameTab: (String, String) -> Unit,
     onProjectAction: (String) -> Unit,
     onGetApk: () -> Unit,
+    onUpdateServer: () -> Unit,
     onTests: () -> Unit,
     overview: List<ProjectOverview>,
     onRefreshStatus: (projectId: String) -> Unit,
@@ -660,6 +662,9 @@ private fun PocketDevHome(
                                 state.workflow?.testsOnly != true && state.workflow?.stages?.none { it.status == StageStatus.FAILED || it.status == StageStatus.CANCELLED } != false
                             var details by rememberSaveable(state.activeTabId) { mutableStateOf(false) }
                             val canGetApk = profile.hostKeySha256.isNotBlank() && state.hasStoredSecret
+                            if (project.serverUpdate.isNotBlank()) SuggestedButton(
+                                suggestion == Suggestion.UPDATE_SERVER, modifier = Modifier.fillMaxWidth(), onClick = onUpdateServer, enabled = canGetApk && !busy,
+                            ) { Text("Update server") }
                             if (android) {
                                 if (!noAppFound) SuggestedButton(
                                     suggestion == Suggestion.GET_APK || suggestion == Suggestion.INSTALL && artifact.localPath == null,

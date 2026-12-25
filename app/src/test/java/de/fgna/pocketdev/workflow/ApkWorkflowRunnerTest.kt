@@ -72,28 +72,29 @@ class ApkWorkflowRunnerTest {
         run(other, "git push -q")
     }
 
+    private val host = object : ApkWorkflowHost {
+        override suspend fun probe(script: String) = run(home, script, shell)
+        override suspend fun execute(command: String, preparation: String, shown: String): RemoteResult {
+            commands += command
+            if (command == cancelAt) return RemoteResult(130, "half")
+            return run(home, "cd '$project'\n$preparation\n$command", shell).also { during() }
+        }
+        override suspend fun retrieve(path: String, sha256: String) {
+            retrieveError?.let { throw it }
+            assertEquals(sha256, run(project, "sha256sum '$path'").output.take(64))
+            retrieved += path to File(project, path).readText()
+        }
+        override fun report(workflow: ApkWorkflow) { reports += workflow }
+        override fun loadEvidence() = evidence
+        override fun saveEvidence(evidence: ApkEvidence) { this@ApkWorkflowRunnerTest.evidence = evidence }
+    }
+
     private fun getApk(
         apkPath: String = "", test: String? = this.test, build: String? = this.build,
         tests: List<String> = listOf(TestCatalog.PROJECT), buildApk: Boolean = true, findsGradle: Boolean = false,
     ): Map<ApkStage, StageStatus> {
         commands.clear()
         reports.clear()
-        val host = object : ApkWorkflowHost {
-            override suspend fun probe(script: String) = run(home, script, shell)
-            override suspend fun execute(command: String, preparation: String, shown: String): RemoteResult {
-                commands += command
-                if (command == cancelAt) return RemoteResult(130, "half")
-                return run(home, "cd '$project'\n$preparation\n$command", shell).also { during() }
-            }
-            override suspend fun retrieve(path: String, sha256: String) {
-                retrieveError?.let { throw it }
-                assertEquals(sha256, run(project, "sha256sum '$path'").output.take(64))
-                retrieved += path to File(project, path).readText()
-            }
-            override fun report(workflow: ApkWorkflow) { reports += workflow }
-            override fun loadEvidence() = evidence
-            override fun saveEvidence(evidence: ApkEvidence) { this@ApkWorkflowRunnerTest.evidence = evidence }
-        }
         runBlocking {
             ApkWorkflowRunner(
                 project.path, apkPath, test?.let { WorkflowAction(it, findsGradle) }, build?.let { WorkflowAction(it, findsGradle) }, host,
@@ -104,7 +105,7 @@ class ApkWorkflowRunnerTest {
     }
 
     private fun assertStages(actual: Map<ApkStage, StageStatus>, vararg expected: StageStatus) =
-        assertEquals(reports.last().toString(), expected.toList(), ApkStage.entries.map(actual::getValue))
+        assertEquals(reports.last().toString(), expected.toList(), (ApkStage.entries - ApkStage.UPDATE).map(actual::getValue))
 
     private fun note(stage: ApkStage) = reports.last().stages.first { it.stage == stage }.note
 
@@ -298,6 +299,39 @@ class ApkWorkflowRunnerTest {
         assertEquals(first to false, revision()?.run { commit to clean })
         getApk(build = "sh make.sh assembleDebug # gradle")
         assertEquals(Revision(head(), true), revision())
+    }
+
+    @Test fun theServerPartRemembersItsCommitOnlyAfterASuccess() {
+        val running = mutableListOf<String>()
+        fun update(command: String): List<StageState> {
+            commands.clear()
+            runBlocking { ServerUpdateRunner(project.path, command, host) { running += it }.run() }
+            return reports.last().stages
+        }
+        fun head() = run(project, "git rev-parse HEAD").output.trim()
+        val old = head()
+        publish("src.txt", "two")
+        shell = "dash"
+        val passed = update("cat src.txt > ../running")
+        assertEquals(listOf(StageStatus.PASSED, StageStatus.PASSED), passed.map { it.status })
+        assertEquals("main updated, new commits: 1", passed.first().note)
+        assertEquals("two", File(root, "running").readText())
+        assertEquals(listOf(head()), running)
+        assertTrue(old != head())
+
+        val failed = update("echo 'API changed; run square/lan.sh web' >&2; exit 1").last()
+        assertEquals(StageStatus.FAILED, failed.status)
+        assertTrue(failed.output, "run square/lan.sh web" in failed.output)
+        cancelAt = "slow"
+        assertEquals(StageStatus.CANCELLED, update("slow").last().status)
+        cancelAt = null
+        // The command itself moved the checkout, so nobody knows which version runs.
+        update("git reset -q --hard HEAD~1")
+        assertEquals("Only the first update counts", 1, running.size)
+
+        write("src.txt", "own"); commit()
+        assertEquals(listOf(StageStatus.FAILED, StageStatus.PENDING), update("true").map { it.status })
+        assertTrue("Nothing runs on a diverged checkout", commands.isEmpty())
     }
 
     private fun rules(vararg checks: String) = write(".pocketdev/checks.json",

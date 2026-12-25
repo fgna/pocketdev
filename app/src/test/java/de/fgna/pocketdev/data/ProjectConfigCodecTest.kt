@@ -1,8 +1,10 @@
 package de.fgna.pocketdev.data
 
+import de.fgna.pocketdev.project.AppFolder
 import de.fgna.pocketdev.project.ProjectConfig
 import de.fgna.pocketdev.project.ActionDefinition
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProjectConfigCodecTest {
@@ -140,5 +142,13 @@ class ProjectConfigCodecTest {
 
         assertEquals(1, ProjectConfigCodec.decode("not-valid\n$encoded").size)
     }
-}
 
+    @Test fun serverPartAndAppFolderRoundTrip() {
+        val project = ProjectConfig(id = "game", name = "Game", remotePath = "/srv/game", testCommand = "", buildCommand = "", serverUpdate = "bash update.sh | tee log", appFolder = "android")
+        val text = ProjectConfigCodec.encode(listOf(project))
+        assertEquals(listOf(project), ProjectConfigCodec.decode(text))
+        assertEquals(listOf(project.copy(serverUpdate = "", appFolder = "")), ProjectConfigCodec.decode(text.split("|").take(14).joinToString("|")))
+        assertEquals("android/app", AppFolder.normalize(" ./android/app/ "))
+        for (bad in listOf("/android", "../other", "a/../b", ".", ":!x")) assertTrue(bad, runCatching { AppFolder.normalize(bad) }.isFailure)
+    }
+}

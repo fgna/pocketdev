@@ -89,15 +89,31 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
 
     fun merge(item: BoardItem) = act("/api/merge", item.json(), "#${item.number} is merged.")
 
+    fun addRepository(name: String) = act("$name is added.") { changeRepository(name, add = true) }
+
+    fun removeRepository(name: String) = act("$name is removed.") { changeRepository(name, add = false) }
+
+    private suspend fun changeRepository(name: String, add: Boolean) {
+        try {
+            run(NightshiftScripts.repository(name, add))
+        } catch (error: IllegalStateException) {
+            val reason = error.message.orEmpty().removePrefix("nightshift: ")
+            throw IllegalStateException(if ("invalid choice" in reason) "Update Nightshift on the server first: run its scripts/setup.sh again." else reason)
+        }
+    }
+
     private fun BoardItem.json() = JSONObject().put("repo", repository).put("number", number)
 
     /** Sent once and never repeated by itself, because an answer becomes a comment on GitHub. */
-    private fun act(path: String, body: JSONObject, done: String, waitMs: Long = 0) {
+    private fun act(path: String, body: JSONObject, done: String, waitMs: Long = 0) =
+        act(done, waitMs) { NightshiftScripts.parse(run(NightshiftScripts.post(path, body))) }
+
+    private fun act(done: String, waitMs: Long = 0, work: suspend () -> Unit) {
         if (_state.value.acting) return
         val asked = generation
         _state.update { it.copy(acting = true, message = null, error = null) }
         viewModelScope.launch {
-            val result = attempt { NightshiftScripts.parse(run(NightshiftScripts.post(path, body))) }
+            val result = attempt(work)
             if (asked != generation) return@launch
             if (result.isSuccess) {
                 _state.update { it.copy(message = done) }

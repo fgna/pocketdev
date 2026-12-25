@@ -11,6 +11,7 @@ internal object ApkWorkflowScripts {
     private const val COMMIT = "POCKETDEV_COMMIT:"
     private const val EDITED = "POCKETDEV_EDITED"
     private const val EDITS = "POCKETDEV_EDITS:"
+    private const val APP_EDITS = "POCKETDEV_APP_EDITS:"
     private const val HIDDEN = "Git is told to ignore changes in a file"
     private const val UNKNOWN = "POCKETDEV_UNKNOWN:"
 
@@ -52,6 +53,9 @@ internal object ApkWorkflowScripts {
         """,
     )
 
+    /** Prints the commit of the checkout, or nothing without one. */
+    fun head(projectPath: String): String = enter(projectPath) + "git rev-parse -q --verify HEAD 2>/dev/null\nexit 0"
+
     fun note(output: String): String = output.lineSequence().lastOrNull { it.startsWith(NOTE) }?.removePrefix(NOTE)?.trim().orEmpty()
 
     /** Defines pocketdev_files and pocketdev_edits. The second one identifies the local edits by their contents and runs in the top folder. */
@@ -87,6 +91,13 @@ internal object ApkWorkflowScripts {
           if printf '%s\n' "@1" | grep -q '^$UNKNOWN'; then return 0; fi
           { git diff HEAD --binary --no-ext-diff --no-textconv --no-color; printf '%s\n' "@1"; } | pocketdev_hash
         }
+        # The same for only the folder @1, which is relative to the current one.
+        pocketdev_app_edits() {
+          if [ -z "@(git status --porcelain -- "@1" | head -n 1)" ]; then echo ${Revision.NO_EDITS}; return 0; fi
+          files="@(git ls-files -o --exclude-standard --directory --no-empty-directory -- "@1" | pocketdev_files)"
+          if printf '%s\n' "@files" | grep -q '^$UNKNOWN'; then return 0; fi
+          { git diff HEAD --binary --no-ext-diff --no-textconv --no-color -- "@1"; printf '%s\n' "@files"; } | pocketdev_hash
+        }
         """,
     )
 
@@ -94,8 +105,8 @@ internal object ApkWorkflowScripts {
      * Hashes everything a build can depend on: commit, branch, local edits, untracked and ignored files, environment,
      * Java, SDK packages and the user's Gradle settings. Build outputs are left out. Contents count, not timestamps.
      */
-    fun fingerprint(projectPath: String, command: String): String =
-        enter(projectPath) + AndroidSdk.prepare(command) + "\n" + edits + "\n" + fingerprint
+    fun fingerprint(projectPath: String, command: String, appFolder: String = ""): String =
+        enter(projectPath) + "pocketdev_app=${ProjectCommandBuilder.shellQuote(appFolder)}\n" + AndroidSdk.prepare(command) + "\n" + edits + "\n" + fingerprint
 
     private val fingerprint = shell(
         """
@@ -108,6 +119,7 @@ internal object ApkWorkflowScripts {
           echo '${UNKNOWN}The project has no commit yet'
           exit 0
         fi
+        if [ -n "@pocketdev_app" ]; then printf '$APP_EDITS%s\n' "@(pocketdev_app_edits "@pocketdev_app")"; fi
         cd "@(git rev-parse --show-toplevel)" || exit 1
         printf '$COMMIT%s\n' "@(git rev-parse HEAD)"
         [ -z "@(git status --porcelain | head -n 1)" ] || echo $EDITED
@@ -137,7 +149,7 @@ internal object ApkWorkflowScripts {
         """,
     )
 
-    fun parseFingerprint(output: String): Fingerprint {
+    fun parseFingerprint(output: String, appFolder: String = ""): Fingerprint {
         val lines = output.lines()
         fun value(prefix: String) = lines.firstOrNull { it.startsWith(prefix) }?.removePrefix(prefix)?.trim()?.ifBlank { null }
         val sources = value(SOURCES)
@@ -145,7 +157,7 @@ internal object ApkWorkflowScripts {
         return Fingerprint(sources, surroundings, value(UNKNOWN)
             ?: if (sources == null || surroundings == null) "The project state could not be read" else null,
             // A file hidden from Git could differ from the commit unnoticed.
-            value(COMMIT)?.takeIf { value(UNKNOWN)?.startsWith(HIDDEN) != true }?.let { Revision(it, EDITED !in lines, value(EDITS).takeIf { EDITED in lines }) })
+            value(COMMIT)?.takeIf { value(UNKNOWN)?.startsWith(HIDDEN) != true }?.let { Revision(it, EDITED !in lines, value(EDITS).takeIf { EDITED in lines }, appFolder, value(APP_EDITS)) })
     }
 
     /** SHA-256 and project-relative path of every APK that can be chosen. */

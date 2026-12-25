@@ -4,6 +4,7 @@ import de.fgna.pocketdev.ssh.DEFAULT_SERVER_ID
 import de.fgna.pocketdev.project.GitProvider
 import de.fgna.pocketdev.project.ActionDefinition
 import de.fgna.pocketdev.project.ActionProfile
+import de.fgna.pocketdev.project.AppFolder
 import de.fgna.pocketdev.project.ActionProfileResolver
 import de.fgna.pocketdev.project.ActionProfileTemplates
 import de.fgna.pocketdev.project.ProjectCommandBuilder
@@ -22,6 +23,8 @@ data class ProjectEditorState(
     val provider: GitProvider = GitProvider.GitHub,
     val serverId: String = DEFAULT_SERVER_ID,
     val webPage: String = "",
+    val serverUpdate: String = "",
+    val appFolder: String = "",
 ) {
     /** The dialog and save path must validate the same normalized configuration. */
     internal fun toProject(
@@ -38,6 +41,7 @@ data class ProjectEditorState(
             buildCommand = if (android) actions.firstOrNull { it.id == "build" }?.command ?: buildCommand else buildCommand,
             githubRepository = githubRepository.trim(), apkPath = apkPath.trim(),
             actionProfileId = actionProfileId, commandFavorites = commandFavorites, webPage = webPage.trim(),
+            serverUpdate = serverUpdate.trim(), appFolder = AppFolder.normalize(appFolder),
         )
         return ProjectCommandBuilder.withEditedActions(base, actions, profiles)
             .also { ProjectCommandBuilder.validate(it, profiles) }

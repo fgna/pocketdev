@@ -7,6 +7,8 @@ enum class ApkStage(val label: String) {
     TEST("Tests"),
     BUILD("Build"),
     RETRIEVE("Retrieve APK"),
+    /** Only in a run of its own, see [ApkWorkflow.serverUpdate]. */
+    UPDATE("Update server"),
 }
 
 enum class StageStatus { PENDING, RUNNING, PASSED, REUSED, SKIPPED, FAILED, CANCELLED }
@@ -22,10 +24,10 @@ data class StageState(
     val label: String = stage.label,
 )
 
-data class ApkWorkflow(val stages: List<StageState> = ApkStage.entries.map(::StageState)) {
+data class ApkWorkflow(val stages: List<StageState> = (ApkStage.entries - ApkStage.UPDATE).map(::StageState)) {
     /** Only a verified download completes the last stage. */
     val ready: Boolean get() = stages.last().let { it.stage == ApkStage.RETRIEVE && it.status == StageStatus.PASSED }
-    /** A run of only the tests ends without an APK. */
+    /** A run of only the tests, or of a server update, ends without an APK. */
     val testsOnly: Boolean get() = stages.none { it.stage == ApkStage.RETRIEVE }
     val running: Boolean get() = stages.any { it.status == StageStatus.RUNNING }
 
@@ -33,8 +35,10 @@ data class ApkWorkflow(val stages: List<StageState> = ApkStage.entries.map(::Sta
         copy(stages = stages.map { if (it.stage == stage && it.test == test) it.copy(status = status, note = note, output = output) else it })
 
     companion object {
+        fun serverUpdate() = ApkWorkflow(listOf(StageState(ApkStage.CHECK), StageState(ApkStage.UPDATE)))
+
         /** One line per test. A single one is just called Tests, like the stage. */
-        fun of(tests: Map<String, String>, buildApk: Boolean) = ApkWorkflow(ApkStage.entries.filter { buildApk || it <= ApkStage.TEST }.flatMap { stage ->
+        fun of(tests: Map<String, String>, buildApk: Boolean) = ApkWorkflow((ApkStage.entries - ApkStage.UPDATE).filter { buildApk || it <= ApkStage.TEST }.flatMap { stage ->
             if (stage != ApkStage.TEST || tests.isEmpty() || tests.keys == setOf(TestCatalog.PROJECT)) listOf(StageState(stage))
             else tests.map { (id, name) -> StageState(stage, test = id, label = name) }
         })
@@ -45,7 +49,14 @@ data class ApkWorkflow(val stages: List<StageState> = ApkStage.entries.map(::Sta
 data class Fingerprint(val sources: String?, val surroundings: String?, val unknown: String?, val revision: Revision? = null)
 
 /** The commit that something was built from. [clean] means without local edits, otherwise [edits] identifies them if it could be found out. */
-data class Revision(val commit: String, val clean: Boolean, val edits: String? = null)
+data class Revision(val commit: String, val clean: Boolean, val edits: String? = null, val appFolder: String = "", val appEdits: String? = null) {
+    /** Identifies the local edits inside the app folder, null if they are unknown. */
+    fun editsIn(folder: String): String? = if (clean) NO_EDITS else appEdits.takeIf { appFolder == folder }
+
+    companion object {
+        const val NO_EDITS = "none"
+    }
+}
 
 data class StageEvidence(val command: String, val sources: String, val surroundings: String) {
     /** Null if the earlier result still counts, otherwise the reason to run again. */

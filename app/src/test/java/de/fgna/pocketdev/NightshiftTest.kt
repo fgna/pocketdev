@@ -1,14 +1,17 @@
 package de.fgna.pocketdev
 
 import android.Manifest
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import com.sun.net.httpserver.HttpServer
+import de.fgna.pocketdev.data.ProjectConfigRepository
 import de.fgna.pocketdev.data.SshProfileRepository
 import de.fgna.pocketdev.nightshift.NightshiftScripts
+import de.fgna.pocketdev.project.ProjectConfig
 import de.fgna.pocketdev.ssh.LocalSshd
 import de.fgna.pocketdev.ssh.SshjCommandExecutor
 import de.fgna.pocketdev.ui.SuggestedKey
@@ -54,6 +57,7 @@ class NightshiftTest {
 
     /** Keeps what a board keeps: columns, roles and whether a run is active. */
     private inner class FakeBoard : AutoCloseable {
+        val repositories: File = File.createTempFile("repositories", "").apply { writeText("me/app\n"); deleteOnExit() }
         val requests = CopyOnWriteArrayList<Pair<String, JSONObject>>()
         val cards = mutableListOf(
             card(1, "open", "Add a dark theme"),
@@ -81,7 +85,7 @@ class NightshiftTest {
         @Synchronized fun state(): JSONObject {
             val windows = JSONArray().put(JSONObject().put("name", "5 h").put("used", 40.0).put("resets", 1_800_000_000)).put(JSONObject().put("name", "week").put("used", 71.0).put("resets", JSONObject.NULL))
             fun agent(windows: JSONArray) = JSONObject().put("windows", windows).put("usd", 0).put("max_usd", JSONObject.NULL)
-            return JSONObject().put("cards", JSONArray(cards)).put("repos", JSONArray().put("me/app")).put("errors", JSONArray())
+            return JSONObject().put("cards", JSONArray(cards)).put("repos", JSONArray(repositories.readLines())).put("errors", JSONArray())
                 .put("quota", JSONObject().put("claude", agent(windows)).put("codex", agent(JSONArray())))
                 .put("roles", roles).put("models", models).put("nightly", nightly).put("day", JSONObject().put("merged", 2).put("stopped", 1))
                 .put("run", JSONObject().put("active", active).put("status", if (active) "me/app issue #1: testing" else ""))
@@ -191,6 +195,55 @@ class NightshiftTest {
                 click("Refresh")
                 waitFor("The Nightshift board does not answer.")
                 waitFor("The values below are older.")
+            }
+        }
+    }
+
+    @Test fun repositoriesAreChosenFromTheProjects(): Unit = LocalSshd().use { sshd ->
+        FakeBoard().use { board ->
+            val list = "'${board.repositories.path}'"
+            install(sshd, """
+                case "@1" in
+                  board) echo '${board.url}' ;;
+                  add) if [ "@3" = me/empty ]; then echo 'nightshift: no known test setup in me/empty.' >&2; exit 2; fi; echo "@3" >> $list ;;
+                  remove) grep -vxF -- "@3" $list > $list.new; mv $list.new $list ;;
+                esac
+            """.trimIndent().replace("@", "$"))
+            SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+            val names = listOf("Me/App", "me/empty", "you/game", "me/game", "", "me/game")
+            names.forEachIndexed { index, name ->
+                ProjectConfigRepository(app).upsert(ProjectConfig(id = "p$index", name = "Project $index", remotePath = "/srv/p$index", testCommand = "", buildCommand = "", githubRepository = name), makeActive = false)
+            }
+            app.getSharedPreferences("pocketdev-nightshift", Context.MODE_PRIVATE).edit().putBoolean("enabled", true).commit()
+            ActivityScenario.launch(InteractiveMainActivity::class.java).use { scenario ->
+                fun waitFor(matcher: SemanticsMatcher) = compose.waitUntilAtLeastOneExists(matcher, 20_000)
+                fun click(matcher: SemanticsMatcher) {
+                    val button = matcher and hasClickAction() and isEnabled()
+                    waitFor(button)
+                    compose.onAllNodes(button).onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+                }
+                click(hasText("Nightshift")); click(hasText("Repositories (1)"))
+                compose.onNode(hasContentDescription("Remove me/app")).assertIsNotEnabled()
+                compose.onNode(hasContentDescription("Add Me/App")).assertDoesNotExist()
+                click(hasContentDescription("Add me/empty"))
+                waitFor(hasText("no known test setup in me/empty."))
+                click(hasContentDescription("Add me/game"))
+                waitFor(hasText("Repositories (2)")); waitFor(hasContentDescription("Remove me/game"))
+                waitFor(hasContentDescription("Add you/game") and isEnabled())
+                System.getenv("POCKETDEV_SCREENSHOTS")?.let { folder ->
+                    scenario.onActivity { activity ->
+                        val view = activity.window.decorView
+                        val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { view.draw(Canvas(it)) }
+                        File(folder, "repositories.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                    }
+                }
+                click(hasContentDescription("Remove me/app"))
+                waitFor(hasText("Remove app?"))
+                click(hasText("Remove"))
+                waitFor(hasText("Repositories (1)"))
+                assertEquals(listOf("me/game"), board.repositories.readLines())
+                click(hasContentDescription("Back"))
+                waitFor(hasText("Last 24 h", substring = true))
             }
         }
     }
