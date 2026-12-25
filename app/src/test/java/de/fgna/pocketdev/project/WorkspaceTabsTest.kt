@@ -85,12 +85,8 @@ class WorkspaceTabsTest {
         assertEquals("tab-b", changed.activeTabId)
     }
 
-    @Test fun migrationPreservesExistingProjectIdsAndDropsDeletedProjects() {
-        val projects = listOf(
-            project("android", "LightScenes", "android-gradle"),
-            project("compose", "Community", "docker-compose"),
-        )
-        val state = WorkspaceTabSelection.fromProjects(projects, "compose")
+    @Test fun tabsOfDeletedProjectsAreDropped() {
+        val state = WorkspaceTabSelection(listOf("android", "compose").map { WorkspaceTab(it, it) }, "compose")
         assertEquals(listOf("android", "compose"), state.tabs.map { it.id })
         assertEquals("compose", state.activeTabId)
         assertEquals("android", state.retainProjects(setOf("android")).activeTabId)

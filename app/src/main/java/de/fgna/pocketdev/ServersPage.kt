@@ -5,11 +5,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -21,6 +21,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import de.fgna.pocketdev.ssh.SshProfile
+import de.fgna.pocketdev.ui.PocketDevHairlineSurface
+import de.fgna.pocketdev.ui.PocketDevPage
+import de.fgna.pocketdev.ui.QuietButton
+import de.fgna.pocketdev.ui.SuggestedButton
 
 /** Takes no space while there is nothing to choose. */
 @Composable
@@ -34,28 +38,27 @@ internal fun ServerPicker(servers: List<SshProfile>, selected: String?, enabled:
 }
 
 @Composable
-internal fun ServersDialog(
+internal fun ServersPage(
     state: PocketDevState,
     onSelect: (String) -> Unit,
     onEdit: (String?) -> Unit,
     onCheck: (String) -> Unit,
     /** Returns why the server has to stay, or null. */
     onRemove: (String) -> String?,
-    onDismiss: () -> Unit,
+    onNavigate: (String) -> Unit,
+    onBack: () -> Unit,
 ) {
     var removing by remember { mutableStateOf<SshProfile?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Servers") },
-        text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Servers are the machines PocketDev reaches over SSH. Projects, terminals and files belong to one of them.", style = MaterialTheme.typography.bodySmall)
-                problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                state.servers.forEach { server ->
-                    val connection = state.connection(server.id)
-                    val projects = state.projects.count { it.serverId == server.id }
-                    HorizontalDivider()
+    PocketDevPage(SettingsPage.SERVERS.title, onBack, onNavigate) {
+        SuggestedButton(state.servers.isEmpty(), modifier = Modifier.fillMaxWidth(), onClick = { onEdit(null) }) { Text("Add server") }
+        Text("Servers are the machines PocketDev reaches over SSH. Projects, terminals and files belong to one of them.", style = MaterialTheme.typography.bodySmall)
+        problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        state.servers.forEach { server ->
+            val connection = state.connection(server.id)
+            val projects = state.projects.count { it.serverId == server.id }
+            PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     ServiceStatusRow(server.label, connection.sshStatus)
                     Text(
                         server.account + when (projects) { 0 -> ""; 1 -> " · 1 project"; else -> " · $projects projects" },
@@ -66,15 +69,13 @@ internal fun ServersDialog(
                     )
                     Row {
                         CheckButton(connection.sshStatus) { onCheck(server.id) }
-                        TextButton(onClick = { onEdit(server.id) }) { Text("Edit") }
-                        TextButton(onClick = { problem = null; removing = server }) { Text("Remove") }
+                        QuietButton(onClick = { onEdit(server.id) }) { Text("Edit") }
+                        QuietButton(onClick = { problem = null; removing = server }) { Text("Remove") }
                     }
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = { onEdit(null) }) { Text("Add server") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } },
-    )
+        }
+    }
     removing?.let { server ->
         AlertDialog(
             onDismissRequest = { removing = null },

@@ -75,16 +75,6 @@ data class WorkspaceTabSelection(
             ?: remaining.firstOrNull()?.id
         return WorkspaceTabSelection(remaining, selected)
     }
-
-    companion object {
-        /** Initial migration: retain the previous one-tab-per-project layout. */
-        fun fromProjects(projects: List<ProjectConfig>, activeProjectId: String?): WorkspaceTabSelection {
-            val tabs = projects.map { WorkspaceTab(it.id, it.id) }
-            val active = activeProjectId?.takeIf { id -> tabs.any { it.id == id } }
-                ?: tabs.firstOrNull()?.id
-            return WorkspaceTabSelection(tabs, active)
-        }
-    }
 }
 
 object WorkspaceTabs {

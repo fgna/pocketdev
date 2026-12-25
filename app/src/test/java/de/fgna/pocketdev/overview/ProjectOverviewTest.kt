@@ -185,6 +185,22 @@ class ProjectOverviewTest {
         assertSteps(StepState.NOT_APPLICABLE, StepState.NOT_APPLICABLE, OverviewStatus.CURRENT, other)
     }
 
+    @Test fun onlyTheNextUsefulActionIsSuggested() {
+        fun suggestion(sync: StepState, build: StepState, install: StepState, android: Boolean = true, error: String? = null) =
+            ProjectOverview("p", "p", "s", android, ProjectSteps(Step(sync, ""), Step(build, ""), Step(install, "")), error = error).suggestion()
+        val done = StepState.CURRENT
+        assertEquals(Suggestion.NONE, suggestion(done, done, done))
+        assertEquals(Suggestion.GET_APK, suggestion(StepState.PENDING, done, done))
+        assertEquals(Suggestion.GET_APK, suggestion(done, StepState.UNKNOWN, StepState.UNKNOWN))
+        assertEquals(Suggestion.INSTALL, suggestion(done, done, StepState.PENDING))
+        assertEquals(Suggestion.PULL, suggestion(StepState.PENDING, StepState.NOT_APPLICABLE, StepState.NOT_APPLICABLE, android = false))
+        assertEquals(Suggestion.NONE, suggestion(done, StepState.NOT_APPLICABLE, StepState.NOT_APPLICABLE, android = false))
+        // Neither helps against a conflict or a server that does not answer.
+        assertEquals(Suggestion.NONE, suggestion(StepState.BLOCKED, StepState.PENDING, StepState.PENDING))
+        assertEquals(Suggestion.NONE, suggestion(StepState.PENDING, StepState.PENDING, StepState.PENDING, error = "offline"))
+        assertEquals(Suggestion.NONE, ProjectOverview("p", "p", "s", true).suggestion())
+    }
+
     @Test fun unknownValuesAreLastInEveryOrder() {
         val none = Step(StepState.NOT_APPLICABLE, "")
         fun row(name: String, number: Int?, state: StepState, error: String? = null) =

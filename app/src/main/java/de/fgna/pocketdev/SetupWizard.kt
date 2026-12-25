@@ -43,6 +43,7 @@ import de.fgna.pocketdev.project.GitProvider
 import de.fgna.pocketdev.project.RepositorySettings
 import de.fgna.pocketdev.ssh.AuthMode
 import de.fgna.pocketdev.ui.PocketDevHairlineSurface
+import de.fgna.pocketdev.ui.QuietButton
 import java.util.Date
 import kotlinx.coroutines.launch
 
@@ -189,7 +190,7 @@ internal fun ServiceStatusRow(
         status.checkedAtMs?.let { DateFormat.getTimeFormat(context).format(Date(it)) }
     }
     val (symbol, color) = when (status.state) {
-        CheckState.OK -> "✓" to MaterialTheme.colorScheme.tertiary
+        CheckState.OK -> "✓" to MaterialTheme.colorScheme.onSurfaceVariant
         CheckState.FAILED -> "!" to MaterialTheme.colorScheme.error
         CheckState.CHECKING -> "…" to MaterialTheme.colorScheme.primary
         CheckState.UNCHECKED, CheckState.NOT_CONFIGURED -> "○" to MaterialTheme.colorScheme.onSurfaceVariant
@@ -251,5 +252,6 @@ private fun needsAttention(status: ServiceStatus): Boolean {
 
 @Composable
 internal fun CheckButton(status: ServiceStatus, onCheck: () -> Unit) {
-    if (status.state != CheckState.CHECKING) TextButton(onClick = onCheck) { Text("Check") }
+    if (status.state == CheckState.FAILED) TextButton(onClick = onCheck) { Text("Check") }
+    else if (status.state != CheckState.CHECKING) QuietButton(onClick = onCheck) { Text("Check") }
 }

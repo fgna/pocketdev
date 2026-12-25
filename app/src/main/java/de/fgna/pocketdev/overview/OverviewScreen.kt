@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -19,7 +20,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -37,13 +37,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import de.fgna.pocketdev.ui.HEADER_HEIGHT
 import de.fgna.pocketdev.ui.PocketDevHairlineSurface
-import de.fgna.pocketdev.ui.PocketDevNavigationMenu
+import de.fgna.pocketdev.ui.PocketDevTabs
+import de.fgna.pocketdev.ui.QuietButton
 
 @Composable
 fun OverviewScreen(
     onNavigate: (String) -> Unit,
-    terminalEnabled: Boolean,
     onOpen: (projectId: String) -> Unit,
     onGetApk: (projectId: String) -> Unit,
     onChecks: (projectId: String) -> Unit,
@@ -54,16 +55,15 @@ fun OverviewScreen(
     Column(modifier = Modifier.fillMaxSize()) {
         Surface(color = MaterialTheme.colorScheme.surface) {
             Row(
-                modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = HEADER_HEIGHT).padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Overview", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                TextButton(onClick = vm::refresh, enabled = !state.refreshing) { Text("Refresh") }
-                PocketDevNavigationMenu(onNavigate = onNavigate, terminalEnabled = terminalEnabled)
+                QuietButton(onClick = vm::refresh, enabled = !state.refreshing) { Text("Refresh") }
             }
         }
+        PocketDevTabs("Overview", onNavigate)
         if (state.refreshing) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-        else HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         SortMenu(state, vm::sortBy)
         if (state.projects.isEmpty() && !state.refreshing) {
             Text("No projects configured yet.", modifier = Modifier.padding(horizontal = 12.dp))
@@ -82,7 +82,7 @@ private fun SortMenu(state: OverviewState, onSort: (OverviewSort) -> Unit) {
     var open by remember { mutableStateOf(false) }
     fun arrow(descending: Boolean) = if (descending) "↓" else "↑"
     Box(modifier = Modifier.padding(horizontal = 4.dp)) {
-        TextButton(onClick = { open = true }) { Text("Sort: ${state.sort.label} ${arrow(state.descending)}") }
+        QuietButton(onClick = { open = true }) { Text("Sort: ${state.sort.label} ${arrow(state.descending)}") }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             OverviewSort.entries.forEach { sort ->
                 val current = sort == state.sort
@@ -112,10 +112,10 @@ private fun ProjectCard(project: ProjectOverview, onOpen: (String) -> Unit, onGe
             StatusSteps(project)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // A missing number is not zero.
-                project.pullRequestsUrl?.let { url -> TextButton(onClick = { open(context, url) }) { Text("Pull requests ${project.pullRequests ?: "?"}") } }
-                project.issuesUrl?.let { url -> TextButton(onClick = { open(context, url) }) { Text("Issues ${project.issues ?: "?"}") } }
-                if ((project.pullRequests ?: 0) > 0) TextButton(onClick = { onChecks(project.projectId) }) { Text("Checks") }
-                if (project.android && project.steps != null && project.status != OverviewStatus.CURRENT && project.status != OverviewStatus.BLOCKED) {
+                project.pullRequestsUrl?.let { url -> QuietButton(onClick = { open(context, url) }) { Text("Pull requests ${project.pullRequests ?: "?"}") } }
+                project.issuesUrl?.let { url -> QuietButton(onClick = { open(context, url) }) { Text("Issues ${project.issues ?: "?"}") } }
+                if ((project.pullRequests ?: 0) > 0) QuietButton(onClick = { onChecks(project.projectId) }) { Text("Checks") }
+                if (project.android && project.suggestion() != Suggestion.NONE) {
                     TextButton(onClick = { onGetApk(project.projectId) }) { Text("Get APK") }
                 }
             }
@@ -143,7 +143,7 @@ internal fun ProjectStatus(project: ProjectOverview, compact: Boolean, onRefresh
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            TextButton(onClick = onRefresh, enabled = !project.checking) { Text("Refresh") }
+            QuietButton(onClick = onRefresh, enabled = !project.checking) { Text("Refresh") }
         }
         if (unclear || !compact && project.status != OverviewStatus.CURRENT) StatusSteps(project)
     }
@@ -157,9 +157,8 @@ private fun StatusLabel(project: ProjectOverview) = Text(
 
 @Composable
 private fun statusColor(status: OverviewStatus) = when (status) {
-    OverviewStatus.CURRENT -> MaterialTheme.colorScheme.tertiary
+    OverviewStatus.CURRENT, OverviewStatus.UNKNOWN -> MaterialTheme.colorScheme.onSurfaceVariant
     OverviewStatus.BLOCKED -> MaterialTheme.colorScheme.error
-    OverviewStatus.UNKNOWN -> MaterialTheme.colorScheme.onSurfaceVariant
     else -> MaterialTheme.colorScheme.primary
 }
 
@@ -180,7 +179,7 @@ private fun StatusSteps(project: ProjectOverview) {
 @Composable
 private fun StepLine(name: String, step: Step, outdated: Boolean) {
     val (symbol, color) = when (step.state) {
-        StepState.CURRENT -> "✓" to MaterialTheme.colorScheme.tertiary
+        StepState.CURRENT -> "✓" to MaterialTheme.colorScheme.onSurfaceVariant
         StepState.PENDING -> "→" to MaterialTheme.colorScheme.primary
         StepState.BLOCKED -> "✕" to MaterialTheme.colorScheme.error
         StepState.NOT_APPLICABLE -> "–" to MaterialTheme.colorScheme.onSurfaceVariant

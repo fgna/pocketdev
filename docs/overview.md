@@ -1,10 +1,10 @@
 # Overview
 
-Open **Overview** in the menu to see which projects have changes on main that are not yet on the server, built or installed. The check already runs when you open PocketDev, or return to it after more than five minutes, and again when you open the page or tap **Refresh**. Each project appears as soon as it is done. Nothing is checked while PocketDev is closed.
+PocketDev starts with the **Overview**, and one tap at the top returns to it. It shows which projects have changes on main that are not yet on the server, built or installed. The check already runs when you open PocketDev, or return to it after more than five minutes, and again when you open the page or tap **Refresh**. Each project appears as soon as it is done. Nothing is checked while PocketDev is closed.
 
-Tap a project to open its tab, and use Back to return. **Get APK** opens the project and starts the [Get APK](get-apk.md) workflow. Installing always needs your confirmation. If a Test or Build command asks for confirmation, start it in the project.
+Tap a project to open its tab, and use Back to return. Tabs stay open until PocketDev is restarted. A bold name means that something finished there since you last looked. **Get APK** opens the project and starts the [Get APK](get-apk.md) workflow. Installing always needs your confirmation. If a Test or Build command asks for confirmation, start it in the project.
 
-The project tab always says the same in one sentence, for example **Latest APK is installed** or **2 new commits on main**. The stages follow below it if something is to be done; while those of [Get APK](get-apk.md) are visible, only if the project is blocked or its status is unknown. The status is checked again after each command, download or Get APK in that project, when you tap **Refresh** there, and when you change the project after more than five minutes.
+The project tab always says the same in one sentence, for example **Latest APK is installed** or **2 new commits on main**. Only the next useful action stands out: **Get APK**, **Open APK** or **Pull main**. If everything is current, none does, and the stages of the last Get APK are under **APK details**. The stages follow below the sentence if something is to be done; while those of [Get APK](get-apk.md) are visible, only if the project is blocked or its status is unknown. The status is checked again after each command, download or Get APK in that project, when you tap **Refresh** there, and when you change the project after more than five minutes.
 
 ## What is checked
 

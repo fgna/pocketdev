@@ -1,6 +1,5 @@
 package de.fgna.pocketdev
 
-import androidx.lifecycle.SavedStateHandle
 import de.fgna.pocketdev.project.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -15,7 +14,7 @@ import org.robolectric.annotation.ConscryptMode
 @ConscryptMode(ConscryptMode.Mode.OFF)
 class RepositoryPersistenceTest {
     @Test fun mixedProvidersAndDefaultSurviveRestartAndRemoval() {
-        fun restart() = PocketDevViewModel(RuntimeEnvironment.getApplication(), SavedStateHandle())
+        fun restart() = PocketDevViewModel(RuntimeEnvironment.getApplication(), openedTabs(RuntimeEnvironment.getApplication()))
         val vm = restart()
         val settings = RepositorySettings(ForgejoConfig("http://forge:3000", 2222, true), GitProvider.Forgejo)
         vm.saveRepositories(settings)

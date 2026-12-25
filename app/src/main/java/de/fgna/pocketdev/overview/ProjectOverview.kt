@@ -104,6 +104,8 @@ data class ProjectSteps(val sync: Step, val build: Step, val install: Step, val 
     }
 }
 
+enum class Suggestion { NONE, PULL, GET_APK, INSTALL }
+
 /** One row of the overview. */
 data class ProjectOverview(
     val projectId: String,
@@ -125,6 +127,18 @@ data class ProjectOverview(
 ) {
     /** Older values are shown, but never counted as the current state. */
     val status: OverviewStatus get() = if (error != null || steps == null) OverviewStatus.UNKNOWN else steps.status
+
+    /** The one action that would bring the project up to date. Nothing is suggested while the state is unclear. */
+    fun suggestion(getApk: Boolean = android): Suggestion {
+        val steps = steps.takeIf { error == null } ?: return Suggestion.NONE
+        return when {
+            steps.sync.state != StepState.PENDING && steps.sync.state != StepState.CURRENT -> Suggestion.NONE
+            !getApk -> if (steps.sync.state == StepState.PENDING) Suggestion.PULL else Suggestion.NONE
+            steps.sync.state == StepState.PENDING || steps.build.state != StepState.CURRENT -> Suggestion.GET_APK
+            steps.install.state != StepState.CURRENT -> Suggestion.INSTALL
+            else -> Suggestion.NONE
+        }
+    }
 
     /** The status as a sentence, for the project itself. */
     val headline: String get() = when (status) {

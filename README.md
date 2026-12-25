@@ -19,7 +19,7 @@ The project deliberately stays a control surface rather than becoming a miniatur
 - Guided setup and connection status for SSH and Forgejo.
 - Direct SSH connection with pinned host keys and protected credentials.
 - Several SSH servers with separate credentials. See [Servers](docs/servers.md).
-- Multiple saved projects, parallel workspace tabs and custom tab names.
+- Multiple saved projects, parallel workspace tabs and custom tab names. Tabs open from the overview and stay until the app is restarted. `●` means running, `!` failed, and a bold name a result you have not seen yet.
 - GitHub and self-hosted Forgejo repository import, reuse of existing remote checkouts and automatic cloning when needed.
 - Remembered working directory, Git branch display and project-specific multi-line command favorites.
 - One-tap **Pull main**, Test / Build actions and reusable Android, Docker Compose and custom action profiles. Test and Build find the folder that contains the Gradle wrapper and the Android SDK.
@@ -42,8 +42,8 @@ You need an Android device running Android 8.0 (API 26) or newer and an existing
 
 1. Install PocketDev using an available APK from the [releases page](https://github.com/fgna/pocketdev/releases), or build it using the instructions below.
 2. The setup wizard opens on first launch. Enter your server address, username and password or private key (Ed25519, ECDSA or RSA without a passphrase), then tap **Save and test**. Before anything is sent, PocketDev shows the server's SHA-256 host-key fingerprint. Compare it with the output of `ssh-keygen -lf` for the server's `/etc/ssh/ssh_host_*_key.pub` files. The Forgejo step is optional. Every step can be skipped, and **Settings → Open setup wizard** reopens it.
-3. The workspace shows a notice when a connection needs attention and what to do about it. **Settings** always shows the state of SSH and Forgejo and when it was last checked. For SSH only, choose **Open SSH terminal** or use the command field. No Git account or project is required.
-4. Optionally add a project in Projects. Enter its remote directory manually or import a GitHub repository by identifier or URL. Repository cloning requires appropriate Git access on the server.
+3. The workspace shows a notice when a connection needs attention and what to do about it. **Settings** always shows the state of the servers and Forgejo. For SSH only, choose **Open SSH terminal** or use the command field. No Git account or project is required.
+4. Optionally add a project in **Settings → Projects**. Enter its remote directory manually or import a GitHub repository by identifier or URL. Repository cloning requires appropriate Git access on the server.
 5. Away from home, the server may be reachable only through a VPN. See [Reaching your server while away](docs/remote-access.md).
 6. Choose an action profile and adjust the project commands to match your build environment. Use the command field or saved favorites for other tasks.
 7. For Android projects, tap **Get APK**. It checks for changes, tests, builds and downloads, and skips what is still valid. See [Get APK](docs/get-apk.md). If multiple artifacts are discovered, select the intended file; PocketDev remembers the selection for the project and verifies its SHA-256 before installation.
@@ -54,9 +54,9 @@ PocketDev 1.x is maintained through GitHub issues. Features described here refle
 
 ## GitHub and self-hosted Forgejo
 
-GitHub is the initial default. In **Settings**, enter the shared Forgejo base URL
+GitHub is the initial default. In **Settings → Git hosting**, enter the shared Forgejo base URL
 (e.g. `https://forge.example.org:3443/git`) and Git SSH port. Save, then reopen
-Settings to choose Forgejo as the default. An optional access token with the
+the page to choose Forgejo as the default. An optional access token with the
 `read:user` permission lets PocketDev check the sign-in. It is stored encrypted,
 sent only to that instance and removed when the base URL changes. **Projects** lets you override it for
 each import or edit. Existing projects keep their provider. Removing Forgejo

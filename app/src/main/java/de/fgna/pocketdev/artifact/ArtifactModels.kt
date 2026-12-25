@@ -8,4 +8,7 @@ data class ArtifactDownloadState(
     val sha256: String? = null,
     val verified: Boolean = false,
     val error: String? = ArtifactDownloadHistory.warningFor(localPath),
-)
+) {
+    /** [error] also carries the harmless message that nothing changed since the last download. */
+    val problem: String? get() = error?.takeIf { it != ArtifactDownloadHistory.UNCHANGED }
+}

@@ -59,9 +59,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import de.fgna.pocketdev.ssh.SshProfile
-import de.fgna.pocketdev.ui.PocketDevNavigationMenu
 import de.fgna.pocketdev.ui.PocketDevSectionLabel
 import de.fgna.pocketdev.ui.PocketDevHairlineSurface
+import de.fgna.pocketdev.ui.QuietButton
 
 /** Interactive PTY with a ViewModel-owned shell that survives Activity recreation. */
 @Composable
@@ -118,9 +118,7 @@ fun PtyTerminalScreen(
         Surface(color = MaterialTheme.colorScheme.surface) {
             Row(modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Terminal · ${profile.label}", style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                PocketDevNavigationMenu(onNavigate = { destination ->
-                    if (destination != "Interactive SSH terminal") leave(destination)
-                })
+                QuietButton(onClick = { leave("Workspace") }) { Text("Close") }
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

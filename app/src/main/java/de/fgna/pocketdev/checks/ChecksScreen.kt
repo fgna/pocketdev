@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -17,7 +18,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -37,9 +37,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import de.fgna.pocketdev.StageLine
+import de.fgna.pocketdev.ui.HEADER_HEIGHT
 import de.fgna.pocketdev.ui.PocketDevHairlineSurface
-import de.fgna.pocketdev.ui.PocketDevNavigationMenu
+import de.fgna.pocketdev.ui.PocketDevTabs
 import de.fgna.pocketdev.ui.PocketDevSectionLabel
+import de.fgna.pocketdev.ui.QuietButton
 import de.fgna.pocketdev.workflow.StageStatus
 
 @Composable
@@ -47,7 +49,8 @@ fun ChecksScreen(
     project: String,
     state: ProjectChecks,
     onNavigate: (String) -> Unit,
-    terminalEnabled: Boolean,
+    /** Overview or Workspace, from where this was opened. */
+    selectedPage: String,
     onRefresh: () -> Unit,
     onOpen: (Candidate) -> Unit,
     onClose: () -> Unit,
@@ -66,15 +69,15 @@ fun ChecksScreen(
     Column(modifier = Modifier.fillMaxSize()) {
         Surface(color = MaterialTheme.colorScheme.surface) {
             Row(
-                modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = HEADER_HEIGHT).padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Checks · $project", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                TextButton(onClick = { if (details == null) onRefresh() else onOpen(details.candidate) }, enabled = !state.loading && state.running == null) { Text("Refresh") }
-                PocketDevNavigationMenu(onNavigate = onNavigate, terminalEnabled = terminalEnabled)
+                QuietButton(onClick = { if (details == null) onRefresh() else onOpen(details.candidate) }, enabled = !state.loading && state.running == null) { Text("Refresh") }
             }
         }
-        if (state.loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) else HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        PocketDevTabs(selectedPage, onNavigate)
+        if (state.loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         Column(
             modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -166,7 +169,7 @@ private fun Details(
     val policy = assessment.policy
     val running = state.running
     val here = running?.revision == details.revision
-    TextButton(onClick = onClose) { Text("‹ All branches") }
+    QuietButton(onClick = onClose) { Text("‹ All branches") }
     Card {
         Text(candidate.pullRequest?.let { "#$it ${candidate.title}" } ?: candidate.branch, style = MaterialTheme.typography.titleMedium)
         Quiet("${details.revision.branch} ${details.revision.head.take(7)} → ${details.revision.base} ${details.revision.baseCommit.take(7)}")
@@ -248,7 +251,7 @@ private fun Details(
         } else {
             Quiet("Chosen: ${run.level} · ${run.rationale}")
             if (run.revision == details.revision && run.results.any { it.passed }) {
-                TextButton(enabled = running == null && !state.loading, onClick = { onRun(false) }) { Text("Run everything selected again") }
+                QuietButton(enabled = running == null && !state.loading, onClick = { onRun(false) }) { Text("Run everything selected again") }
             }
         }
     }
@@ -277,8 +280,8 @@ private fun MergeCard(state: ProjectChecks, details: CandidateDetails, run: Chec
             val (passed, others) = run.results.partition { it.passed }
             Text("${details.revision.branch} ${details.revision.head.take(7)}\nPassed: ${names(passed)}\nSkipped: ${names(others)}\nAs ${pull.method?.label}")
         },
-        confirmButton = { TextButton(onClick = { asking = false; onMerge() }) { Text("Merge") } },
-        dismissButton = { TextButton(onClick = { asking = false }) { Text("Cancel") } },
+        confirmButton = { QuietButton(onClick = { asking = false; onMerge() }) { Text("Merge") } },
+        dismissButton = { QuietButton(onClick = { asking = false }) { Text("Cancel") } },
     )
 }
 

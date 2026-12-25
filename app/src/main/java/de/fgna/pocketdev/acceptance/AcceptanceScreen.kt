@@ -6,13 +6,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -34,15 +34,16 @@ import androidx.compose.ui.unit.dp
 import de.fgna.pocketdev.checks.Card
 import de.fgna.pocketdev.checks.Quiet
 import de.fgna.pocketdev.diagnostics.DiagnosticIssueDraft
-import de.fgna.pocketdev.ui.PocketDevNavigationMenu
+import de.fgna.pocketdev.ui.HEADER_HEIGHT
+import de.fgna.pocketdev.ui.PocketDevTabs
 import de.fgna.pocketdev.ui.PocketDevSectionLabel
+import de.fgna.pocketdev.ui.QuietButton
 
 @Composable
 internal fun AcceptanceScreen(
     project: String,
     state: ProjectAcceptance,
     onNavigate: (String) -> Unit,
-    terminalEnabled: Boolean,
     onRefresh: () -> Unit,
     onOpen: (AcceptanceItem) -> Unit,
     onNote: (String) -> Unit,
@@ -58,15 +59,15 @@ internal fun AcceptanceScreen(
     Column(modifier = Modifier.fillMaxSize()) {
         Surface(color = MaterialTheme.colorScheme.surface) {
             Row(
-                modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = HEADER_HEIGHT).padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Owner checks · $project", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                if (state.current == null && state.review == null) TextButton(onClick = onRefresh, enabled = !state.loading) { Text("Refresh") }
-                PocketDevNavigationMenu(onNavigate = onNavigate, terminalEnabled = terminalEnabled)
+                if (state.current == null && state.review == null) QuietButton(onClick = onRefresh, enabled = !state.loading) { Text("Refresh") }
             }
         }
-        if (state.loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) else HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        PocketDevTabs("Workspace", onNavigate)
+        if (state.loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         // Every check starts at the top.
         key(state.current?.key, state.review?.issue) {
             Column(
@@ -95,7 +96,7 @@ private fun IssueList(state: ProjectAcceptance, onOpen: (AcceptanceItem) -> Unit
         state.answered.map { it.item.issue }.distinct().forEach { issue ->
             Button(modifier = Modifier.fillMaxWidth(), onClick = { onReview(issue) }) { Text("Review results for #$issue") }
         }
-        TextButton(onClick = onDiscard) { Text("Discard") }
+        QuietButton(onClick = onDiscard) { Text("Discard") }
     }
     if (state.issues.isEmpty()) Text("No open checks. They come from open issues whose title starts with “Acceptance:”.")
     state.issues.forEach { issue -> IssueCard(state, issue, onOpen, onReview) }
@@ -119,7 +120,7 @@ private fun IssueCard(state: ProjectAcceptance, issue: AcceptanceIssue, onOpen: 
             if (next != null) Button(modifier = Modifier.fillMaxWidth(), enabled = !state.loading, onClick = { onOpen(next) }) { Text(if (answered.isEmpty()) "Start" else "Continue") }
             if (answered.isNotEmpty()) OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !state.loading, onClick = { onReview(issue.number) }) { Text("Review results") }
         }
-        TextButton(onClick = { open = !open }) { Text(if (open) "Hide checks" else "Show checks") }
+        QuietButton(onClick = { open = !open }) { Text(if (open) "Hide checks" else "Show checks") }
         if (open) issue.items.groupBy { it.sectionTitle }.forEach { (section, items) ->
             if (section.isNotEmpty()) PocketDevSectionLabel(section)
             items.forEach { item ->
@@ -139,7 +140,7 @@ private fun IssueCard(state: ProjectAcceptance, issue: AcceptanceIssue, onOpen: 
 
 @Composable
 private fun ItemView(state: ProjectAcceptance, item: AcceptanceItem, onNote: (String) -> Unit, onAnswer: (Verdict) -> Unit, onClose: () -> Unit) {
-    TextButton(onClick = onClose) { Text("‹ All checks") }
+    QuietButton(onClick = onClose) { Text("‹ All checks") }
     Card {
         val pending = state.issues.firstOrNull { it.number == item.issue }?.let(state::pending).orEmpty()
         val position = pending.indexOfFirst { it.key == item.key }
@@ -171,12 +172,12 @@ private fun ReviewView(
 ) {
     val session = state.session ?: return
     val answers = session.answers.filter { it.item.issue == review.issue }
-    TextButton(onClick = onClose, enabled = !state.loading) { Text("‹ All checks") }
+    QuietButton(onClick = onClose, enabled = !state.loading) { Text("‹ All checks") }
     val failed = answers.filter { it.verdict == Verdict.FAILED }
     if (failed.isNotEmpty()) Card {
         failed.forEach { answer ->
             Text("Failed: ${answer.item.title.ifEmpty { answer.item.text }}", style = MaterialTheme.typography.bodyMedium, maxLines = 2)
-            TextButton(onClick = { onDefect(session.defect(answer)) }) { Text("Draft issue") }
+            QuietButton(onClick = { onDefect(session.defect(answer)) }) { Text("Draft issue") }
         }
     }
     OutlinedTextField(

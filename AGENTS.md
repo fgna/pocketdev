@@ -56,6 +56,7 @@ PocketDev is a task-oriented mobile control panel. Preserve these priorities:
 - keep command output readable on a narrow display;
 - preserve command state across normal interruptions;
 - make failure actions obvious without overwhelming successful runs;
+- follow the dark cockpit principle: when everything is in order, nothing stands out. The accent color belongs to the one action that makes sense now, the error color to real problems. Use `SuggestedButton` and `QuietButton`; do not color what is merely available, selected or passed;
 - keep destructive actions explicit;
 - use symmetric, predictable UI patterns where two concepts are equivalent (for example server/phone transfer directories).
 

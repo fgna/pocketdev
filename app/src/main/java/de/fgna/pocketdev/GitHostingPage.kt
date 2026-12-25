@@ -7,15 +7,14 @@ import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -23,6 +22,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import de.fgna.pocketdev.project.*
+import de.fgna.pocketdev.ui.PocketDevPage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -136,53 +136,42 @@ internal fun ForgejoFields(form: ForgejoForm, hasToken: Boolean) {
 }
 
 @Composable
-internal fun RepositorySettingsDialog(
+internal fun GitHostingPage(
     saved: RepositorySettings,
     hasToken: Boolean,
-    sshStatus: ServiceStatus,
     forgejoStatus: ServiceStatus,
-    testSsh: () -> Unit,
     testForgejo: () -> Unit,
     dismiss: () -> Unit,
-    openSetup: () -> Unit,
     save: suspend (RepositorySettings, String?) -> String?,
 ) {
     val scope = rememberCoroutineScope()
     val form = rememberForgejoForm(saved)
-    AlertDialog(
-        onDismissRequest = { if (!form.busy) dismiss() },
-        title = { Text("Settings") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ServiceStatusRow("SSH", sshStatus) {
-                    if (sshStatus.state != CheckState.NOT_CONFIGURED) CheckButton(sshStatus, testSsh)
-                }
-                ServiceStatusRow("Forgejo", forgejoStatus) { if (hasToken) CheckButton(forgejoStatus, testForgejo) }
-                TextButton(enabled = !form.busy, onClick = openSetup) { Text("Open setup wizard") }
-                Text("Default for new projects", style = MaterialTheme.typography.titleMedium)
-                ProviderPicker(saved, form.provider, !form.busy) { form.provider = it }
-                if (saved.forgejo == null) Text("Save Forgejo first to choose it as the default.", style = MaterialTheme.typography.bodySmall)
-                Text("Forgejo server", style = MaterialTheme.typography.titleMedium)
-                ForgejoFields(form, hasToken)
-                Text("Changing the server affects all Forgejo links and future clones. The browser and the development server keep their own certificate and host key trust.", style = MaterialTheme.typography.bodySmall)
-                if (saved.forgejo != null) {
-                    TextButton(enabled = !form.busy, onClick = {
-                        form.base = ""
-                        form.pem = ""
-                        form.token = ""
-                        form.http = false
-                        form.provider = GitProvider.GitHub
-                    }) { Text("Remove Forgejo on save") }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(enabled = !form.busy, onClick = { form.submit(scope, saved, save, dismiss) }) {
+    PocketDevPage(
+        SettingsPage.GIT.title, onBack = { if (!form.busy) dismiss() },
+        buttons = {
+            OutlinedButton(enabled = !form.busy, onClick = dismiss) { Text("Cancel") }
+            Button(enabled = !form.busy, onClick = { form.submit(scope, saved, save, dismiss) }) {
                 Text(if (form.busy) "Checking…" else "Save")
             }
         },
-        dismissButton = { TextButton(enabled = !form.busy, onClick = dismiss) { Text("Cancel") } },
-    )
+    ) {
+        ServiceStatusRow("Forgejo", forgejoStatus) { if (hasToken) CheckButton(forgejoStatus, testForgejo) }
+        Text("Default for new projects", style = MaterialTheme.typography.titleMedium)
+        ProviderPicker(saved, form.provider, !form.busy) { form.provider = it }
+        if (saved.forgejo == null) Text("Save Forgejo first to choose it as the default.", style = MaterialTheme.typography.bodySmall)
+        Text("Forgejo server", style = MaterialTheme.typography.titleMedium)
+        ForgejoFields(form, hasToken)
+        Text("Changing the server affects all Forgejo links and future clones. The browser and the development server keep their own certificate and host key trust.", style = MaterialTheme.typography.bodySmall)
+        if (saved.forgejo != null) {
+            TextButton(enabled = !form.busy, onClick = {
+                form.base = ""
+                form.pem = ""
+                form.token = ""
+                form.http = false
+                form.provider = GitProvider.GitHub
+            }) { Text("Remove Forgejo on save") }
+        }
+    }
 }
 
 internal suspend fun openRepository(context: Context, settings: RepositorySettings, project: ProjectConfig, draft: Pair<String, String>? = null): Boolean {
