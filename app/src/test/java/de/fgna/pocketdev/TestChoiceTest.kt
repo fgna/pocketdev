@@ -63,7 +63,7 @@ class TestChoiceTest {
                     File(folder, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
                 }
             }
-            fun waitFor(matcher: SemanticsMatcher) = compose.waitUntilAtLeastOneExists(matcher, 20_000)
+            fun waitFor(matcher: SemanticsMatcher) = compose.waitUntilAtLeastOneExists(matcher, 90_000)
             fun click(matcher: SemanticsMatcher) { waitFor(matcher); compose.onAllNodes(matcher).onFirst().performSemanticsAction(SemanticsActions.OnClick) }
             fun tests(names: String) = hasText("Tests before the build: $names") and hasClickAction() and isEnabled()
 

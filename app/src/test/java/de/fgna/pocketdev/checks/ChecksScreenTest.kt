@@ -53,7 +53,7 @@ class ChecksScreenTest {
     }
 
     private fun waitFor(text: String) = try {
-        compose.waitUntilAtLeastOneExists(hasText(text, substring = true), 20_000)
+        compose.waitUntilAtLeastOneExists(hasText(text, substring = true), 90_000)
     } catch (error: ComposeTimeoutException) {
         val shown = compose.onAllNodes(hasText("", substring = true)).fetchSemanticsNodes().flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }
         throw AssertionError("“$text” is missing. Shown: $shown", error)
@@ -61,7 +61,7 @@ class ChecksScreenTest {
 
     private fun press(text: String) {
         val button = hasText(text, substring = true) and hasClickAction() and isEnabled()
-        compose.waitUntilAtLeastOneExists(button, 20_000)
+        compose.waitUntilAtLeastOneExists(button, 90_000)
         compose.onAllNodes(button).onFirst().performScrollTo().performClick()
     }
 

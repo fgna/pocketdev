@@ -49,6 +49,7 @@ import de.fgna.pocketdev.project.TypedCommand
 import de.fgna.pocketdev.project.WorkspaceTab
 import de.fgna.pocketdev.project.WorkspaceTabSelection
 import de.fgna.pocketdev.overview.InstalledPackage
+import de.fgna.pocketdev.ssh.RemoteShellCommand
 import de.fgna.pocketdev.ssh.AuthMode
 import de.fgna.pocketdev.ssh.DEFAULT_SERVER_ID
 import de.fgna.pocketdev.ssh.CommandEvent
@@ -83,6 +84,7 @@ data class ProfileEditorState(
     val username: String = "",
     val authMode: AuthMode = AuthMode.PASSWORD,
     val loginShell: Boolean = true,
+    val fish: Boolean = false,
     val secret: String = "",
     val error: String? = null,
 )
@@ -98,6 +100,8 @@ data class ProjectSessionState(
     val run: Int = 0,
     /** The command field holds an unedited default Test or Build command. */
     val findsGradle: Boolean = false,
+    /** Comes from a button of the project and not from the command field. */
+    val projectAction: Boolean = false,
     /** The command field holds the unedited Test or Build command of an Android project. */
     val needsAndroidSdk: Boolean = false,
     /** The last Get APK, Test or Build found no Gradle wrapper in the project. */
@@ -242,6 +246,7 @@ private fun CommandUiState.started() = copy(
     stdout = "", stderr = "", outputTail = "", outputTruncated = false, discardingCodexLine = false, exitCode = null, connectionError = null,
 )
 
+private const val NO_FISH = "POCKETDEV_NO_FISH"
 private const val STOP_TIMEOUT_MS = 10_000L
 
 class PocketDevViewModel(
@@ -324,7 +329,7 @@ class PocketDevViewModel(
         viewModelScope.launch {
             var output = ""
             var exitCode: Int? = null
-            executor.execute(profile, secret, "pwd", interactiveSudo = false).trackConnection(profile).collect { event ->
+            executor.execute(profile, secret, if (profile.fish) "pwd; command -v fish >/dev/null || echo $NO_FISH" else "pwd", interactiveSudo = false).trackConnection(profile).collect { event ->
                 when (event) {
                     is CommandEvent.Output -> if (event.stream == OutputStreamKind.STDOUT) output += event.text
                     is CommandEvent.Completed -> exitCode = event.exitCode
@@ -336,6 +341,7 @@ class PocketDevViewModel(
                 }
             }
             if (exitCode == null || profile !in _state.value.servers) return@launch
+            if (NO_FISH in output) updateState { it.withConnection(profile.id) { copy(sshStatus = ServiceStatus(CheckState.FAILED, RemoteShellCommand.FISH_MISSING)) } }
             // The home directory makes the server-only terminal available without a first command.
             val home = output.lineSequence().map(String::trim).lastOrNull { it.startsWith("/") }
             val session = serverSessionId(profile.id)
@@ -434,6 +440,7 @@ class PocketDevViewModel(
                     username = current.username,
                     authMode = current.authMode,
                     loginShell = current.loginShell,
+                    fish = current.fish,
                 ),
             )
         }
@@ -471,6 +478,7 @@ class PocketDevViewModel(
             hostKeySha256 = existingFingerprint,
             authMode = editor.authMode,
             loginShell = editor.loginShell,
+            fish = editor.fish,
             // The first server takes over projects that were added without one.
             id = previous?.id ?: if (state.servers.isEmpty()) DEFAULT_SERVER_ID else "server-${UUID.randomUUID()}",
             name = editor.name.trim(),
@@ -859,6 +867,7 @@ class PocketDevViewModel(
         updateSession(tabId) { session ->
             session.copy(
                 workingDirectory = project.remotePath, command = session.command.copy(command = command),
+                projectAction = true,
                 findsGradle = GradleWrapper.isDefaultAction(actionId, command),
                 needsAndroidSdk = actionId in setOf("test", "build") &&
                     _state.value.actionProfiles.firstOrNull { it.id == project.actionProfileId }?.supportsApk == true,
@@ -1388,7 +1397,7 @@ class PocketDevViewModel(
 
     fun setCommand(command: String) {
         val tabId = _state.value.commandSessionId ?: return
-        updateSession(tabId) { it.copy(command = it.command.copy(command = command), findsGradle = false, needsAndroidSdk = false) }
+        updateSession(tabId) { it.copy(command = it.command.copy(command = command), projectAction = false, findsGradle = false, needsAndroidSdk = false) }
     }
 
     /** Fails without changing anything when local commits or edits stand in the way. */
@@ -1405,6 +1414,7 @@ class PocketDevViewModel(
             it.copy(
                 workingDirectory = project.remotePath,
                 command = it.command.copy(command = command),
+                projectAction = true,
                 findsGradle = false,
                 needsAndroidSdk = false,
             )
@@ -1544,7 +1554,9 @@ class PocketDevViewModel(
             ?: project?.remotePath
         val projectCommand = runCatching {
             val prepared = if (project != null && session.needsAndroidSdk) AndroidSdk.prepare(commandText) + "\n" + commandText else commandText
-            ProjectCommandBuilder.trackedInDirectory(workingDirectory, prepared, tabId)
+            val fish: ((String, String) -> String)? = if (!profile.fish || session.projectAction) null
+                else { command, marker -> RemoteShellCommand.fish(command, marker, profile.loginShell) }
+            ProjectCommandBuilder.trackedInDirectory(workingDirectory, prepared, tabId, fish)
         }.getOrElse { error ->
             updateSession(tabId) { current ->
                 current.copy(command = current.command.copy(running = false, connectionError = error.message ?: "Project command is invalid."))

@@ -159,6 +159,10 @@ internal fun SshProfileFields(
         CheckboxRow("Login shell (load the server's PATH from ~/.profile)", state.loginShell) { checked ->
             onChange { it.copy(loginShell = checked) }
         }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Typed commands and terminal", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            for ((fish, label) in listOf(false to "Bash", true to "fish")) FilterChip(state.fish == fish, { onChange { it.copy(fish = fish) } }, { Text(label) })
+        }
         Text("The first connection asks you to confirm the server's fingerprint before anything is sent.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }

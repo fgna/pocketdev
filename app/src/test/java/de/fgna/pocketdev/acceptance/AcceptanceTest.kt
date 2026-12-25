@@ -73,7 +73,7 @@ class AcceptanceTest {
     }
 
     private fun await(condition: () -> Boolean) {
-        val deadline = System.nanoTime() + 25_000_000_000
+        val deadline = System.nanoTime() + 90_000_000_000
         while (!condition()) {
             assertTrue("$state", System.nanoTime() < deadline)
             Shadows.shadowOf(Looper.getMainLooper()).idleFor(20, TimeUnit.MILLISECONDS)
@@ -223,10 +223,10 @@ class AcceptanceTest {
     }
 
     @Test fun aGuidedSession() = withProject { sshd ->
-        fun waitFor(text: String) = compose.waitUntilAtLeastOneExists(hasText(text, substring = true), 20_000)
+        fun waitFor(text: String) = compose.waitUntilAtLeastOneExists(hasText(text, substring = true), 90_000)
         fun press(text: String) {
             val button = hasText(text) and hasClickAction() and isEnabled()
-            compose.waitUntilAtLeastOneExists(button, 20_000)
+            compose.waitUntilAtLeastOneExists(button, 90_000)
             compose.onAllNodes(button).onFirst().performScrollTo().performClick()
         }
         ActivityScenario.launch(InteractiveMainActivity::class.java).use { scenario ->

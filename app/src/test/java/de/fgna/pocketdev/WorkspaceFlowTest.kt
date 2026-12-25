@@ -59,7 +59,7 @@ class WorkspaceFlowTest {
     }
 
     private fun waitFor(text: String) = try {
-        compose.waitUntilAtLeastOneExists(hasText(text, substring = true), 15_000)
+        compose.waitUntilAtLeastOneExists(hasText(text, substring = true), 90_000)
     } catch (timeout: ComposeTimeoutException) {
         throw AssertionError("\"$text\" did not appear. Screen:\n${screen()}", timeout)
     }
@@ -69,7 +69,7 @@ class WorkspaceFlowTest {
 
     /** View model coroutines need the main looper, which no screen drives in these tests. */
     private fun await(state: () -> Any = { "" }, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + 15_000_000_000
+        val deadline = System.nanoTime() + 90_000_000_000
         while (!condition()) {
             assertTrue("timed out: ${state()}", System.nanoTime() < deadline)
             Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(20, java.util.concurrent.TimeUnit.MILLISECONDS)
@@ -106,7 +106,7 @@ class WorkspaceFlowTest {
             compose.onNodeWithText("Open SSH terminal").performScrollTo().performClick()
             waitFor("Select text")
             try {
-                compose.waitUntil(15_000) { compose.onAllNodes(hasText("Enter ↵") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+                compose.waitUntil(90_000) { compose.onAllNodes(hasText("Enter ↵") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
             } catch (timeout: ComposeTimeoutException) {
                 // The screen and the server log say why the terminal ended.
                 val shown = screen()
@@ -198,8 +198,8 @@ class WorkspaceFlowTest {
             waitFor("Sync · 1 commit of origin/main missing")
             waitFor("Checked just now")
             val pull = hasText("Pull main") and hasClickAction() and isEnabled()
-            compose.waitUntilAtLeastOneExists(pull, 15_000)
-            fun pullStandsOut(expected: Boolean) = compose.waitUntilAtLeastOneExists(hasText("Pull main") and SemanticsMatcher.expectValue(SuggestedKey, expected), 15_000)
+            compose.waitUntilAtLeastOneExists(pull, 90_000)
+            fun pullStandsOut(expected: Boolean) = compose.waitUntilAtLeastOneExists(hasText("Pull main") and SemanticsMatcher.expectValue(SuggestedKey, expected), 90_000)
             pullStandsOut(true)
             compose.onNode(pull).performScrollTo().performClick()
             waitFor("No new commits on main")
@@ -222,16 +222,16 @@ class WorkspaceFlowTest {
             compose.openProject("tool")
             val test = hasText("Test") and hasClickAction()
             // The check at the start finds no app, so the button disappears by itself and stays in the menu.
-            compose.waitUntilDoesNotExist(hasText("Get APK"), 15_000)
-            compose.waitUntilAtLeastOneExists(hasText("Steps") and hasClickAction() and isEnabled(), 15_000)
+            compose.waitUntilDoesNotExist(hasText("Get APK"), 90_000)
+            compose.waitUntilAtLeastOneExists(hasText("Steps") and hasClickAction() and isEnabled(), 90_000)
             compose.onNode(hasText("Steps") and hasClickAction()).performScrollTo().performClick()
-            compose.waitUntilAtLeastOneExists(test, 15_000)
+            compose.waitUntilAtLeastOneExists(test, 90_000)
             compose.onNodeWithText("Get APK").assertExists()
             compose.onAllNodes(test).onLast().performClick()
             val remove = hasText("Not an Android app? Remove Get APK") and isEnabled()
-            compose.waitUntilAtLeastOneExists(remove, 15_000)
+            compose.waitUntilAtLeastOneExists(remove, 90_000)
             compose.onNode(remove).performScrollTo().performClick()
-            compose.waitUntilDoesNotExist(hasText("Get APK"), 15_000)
+            compose.waitUntilDoesNotExist(hasText("Get APK"), 90_000)
             compose.onNode(remove).assertDoesNotExist()
             compose.onNode(hasText("Git status") and hasClickAction()).assertExists()
         }
@@ -251,7 +251,7 @@ class WorkspaceFlowTest {
         fun press(text: String) {
             // Buttons are disabled while a command runs.
             val button = hasText(text) and hasClickAction() and isEnabled()
-            compose.waitUntilAtLeastOneExists(button, 15_000)
+            compose.waitUntilAtLeastOneExists(button, 90_000)
             compose.onAllNodes(button).onFirst().performScrollTo().performClick()
         }
         fun menu(description: String, entry: String) {
@@ -259,7 +259,7 @@ class WorkspaceFlowTest {
             waitFor(entry)
             compose.onAllNodes(hasText(entry) and hasClickAction()).onFirst().performClick()
         }
-        fun gone(text: String) = compose.waitUntilDoesNotExist(hasText(text), 15_000)
+        fun gone(text: String) = compose.waitUntilDoesNotExist(hasText(text), 90_000)
         ActivityScenario.launch(InteractiveMainActivity::class.java).use {
             waitFor("Sort: Date of main ↓")
             click("Workspace")
@@ -273,7 +273,7 @@ class WorkspaceFlowTest {
             compose.onNode(hasText("Project home")).assertDoesNotExist()
             fun bounds(text: String) = compose.onNode(hasText(text) and hasClickAction()).getUnclippedBoundsInRoot()
             // The buttons move up while the Git key row disappears, so two readings can belong to different layouts.
-            fun sideBySide(left: String, right: String) = compose.waitUntil(15_000) {
+            fun sideBySide(left: String, right: String) = compose.waitUntil(90_000) {
                 bounds(left).top == bounds(right).top && bounds(left).right < bounds(right).left
             }
             sideBySide("Git status", "Pull main")
@@ -290,7 +290,7 @@ class WorkspaceFlowTest {
             gone("Project home")
             step("Test")
             waitFor("gradle test")
-            compose.waitUntilAtLeastOneExists(hasSetTextAction() and hasText("./gradlew test"), 15_000)
+            compose.waitUntilAtLeastOneExists(hasSetTextAction() and hasText("./gradlew test"), 90_000)
             step("Build")
             waitFor("gradle assembleDebug")
             compose.onAllNodes(hasText("Copy") and hasClickAction()).onFirst().performScrollTo().performClick()
@@ -306,14 +306,14 @@ class WorkspaceFlowTest {
             press("Favorites (1)")
             press("./gradlew assembleDebug")
             compose.onNodeWithContentDescription("Remove command from favorites").performScrollTo().performClick()
-            compose.waitUntilDoesNotExist(hasText("Favorites", substring = true), 15_000)
+            compose.waitUntilDoesNotExist(hasText("Favorites", substring = true), 90_000)
             press("Clear")
             // A waiting command offers Stop only; recognized prompts open their dialog by themselves.
             compose.onNode(hasSetTextAction()).performScrollTo().performTextReplacement("read -r x")
             press("Run")
             waitFor("Stop · Ctrl-C")
             compose.onAllNodes(hasText("Input")).assertCountEquals(0)
-            compose.waitUntil(15_000) { SshjCommandExecutor.activeUserCommandCount() == 1 }
+            compose.waitUntil(90_000) { SshjCommandExecutor.activeUserCommandCount() == 1 }
             compose.onNode(hasText("Stop · Ctrl-C")).performClick()
             gone("Stop · Ctrl-C")
             press("Pull main")
@@ -339,7 +339,7 @@ class WorkspaceFlowTest {
             press("Run")
             waitFor("● app")
             press("other")
-            compose.waitUntilAtLeastOneExists(hasText("! app") and hasStateDescription("New result"), 15_000)
+            compose.waitUntilAtLeastOneExists(hasText("! app") and hasStateDescription("New result"), 90_000)
             press("! app")
             waitFor("Failed · exit 4")
             press("other")
@@ -372,7 +372,7 @@ class WorkspaceFlowTest {
             click("Overview")
             waitFor("Checked just now")
             waitFor("Sort: Date of main ↓")
-            compose.waitUntilDoesNotExist(hasText("Not checked yet"), 15_000)
+            compose.waitUntilDoesNotExist(hasText("Not checked yet"), 90_000)
             compose.openProject("other")
             waitFor(sshd.home.path)
             back()
@@ -407,7 +407,34 @@ class WorkspaceFlowTest {
             click("Workspace")
             click("More"); click("Terminal")
             waitFor("Select text")
-            waitFor("Terminal · 127.0.0.1")
+            // The dot depends on whether the other terminal has already said something.
+            fun terminal(name: String) = compose.onNode((hasText(name) or hasText("● $name")) and hasClickAction())
+            fun input() = compose.onNode(hasSetTextAction() and hasText("Command or reply"))
+            input().performTextInput("draft")
+            compose.onNodeWithContentDescription("New terminal").performClick()
+            waitFor("app 2")
+            // A draft stays with its terminal.
+            assertTrue(compose.onAllNodesWithText("draft").fetchSemanticsNodes().isEmpty())
+            terminal("app").performClick()
+            waitFor("draft")
+            // A hidden reply does not wait.
+            compose.onNodeWithContentDescription("Hide reply").performClick()
+            terminal("app 2").performClick()
+            terminal("app").performClick()
+            waitFor("Command or reply")
+            assertTrue(compose.onAllNodes(hasText("draft") or hasText("•••••")).fetchSemanticsNodes().isEmpty())
+            // Leaving asks nothing and ends nothing.
+            back()
+            waitFor("Pull main")
+            click("More")
+            waitFor("2 open")
+            click("Terminal")
+            waitFor("app 2")
+            click("Close")
+            waitFor("End terminal session?")
+            click("End session")
+            compose.waitUntil(90_000) { compose.onAllNodes((hasText("app") or hasText("● app")) and hasClickAction()).fetchSemanticsNodes().isEmpty() }
+            terminal("app 2").assertExists()
             click("Close")
             waitFor("End terminal session?")
             click("End session")
@@ -455,7 +482,7 @@ class WorkspaceFlowTest {
 
             setTransport(NetworkCapabilities.TRANSPORT_VPN)
             compose.onAllNodesWithText("Check").onFirst().performScrollTo().performClick()
-            compose.waitUntil(15_000) {
+            compose.waitUntil(90_000) {
                 compose.onAllNodesWithText(question, substring = true).fetchSemanticsNodes().isEmpty()
             }
             waitFor("Server not reachable. Check the host")

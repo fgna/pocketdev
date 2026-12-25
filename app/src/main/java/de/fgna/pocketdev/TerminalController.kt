@@ -1,13 +1,12 @@
 package de.fgna.pocketdev
 
 import android.app.Application
-import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.viewModelScope
 import de.fgna.pocketdev.data.SshProfileRepository
 import de.fgna.pocketdev.ssh.InputPromptDetector
 import de.fgna.pocketdev.ssh.PtyTerminalSession
 import de.fgna.pocketdev.ssh.SshProfile
 import de.fgna.pocketdev.ssh.TerminalScreen
+import androidx.compose.runtime.mutableStateOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -36,10 +35,10 @@ enum class TerminalKey(private val final: Char) {
     fun sequence(applicationMode: Boolean): String = (if (applicationMode) "\u001bO" else "\u001b[") + final
 }
 
-/** Retains a tab's live PTY and screen through Android Activity recreation. */
+/** One terminal: its live PTY and screen, and what is typed into it. */
 @OptIn(ExperimentalCoroutinesApi::class)
-class PtyTerminalViewModel(application: Application) : AndroidViewModel(application) {
-    // Cleanup must outlive viewModelScope cancellation during Activity teardown.
+class TerminalController(private val application: Application, private val scope: CoroutineScope) {
+    // Cleanup must outlive the cancellation of [scope] during Activity teardown.
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     // One writer at a time, in the order of the taps. Independent IO coroutines could swap keystrokes.
     private val writes = Dispatchers.IO.limitedParallelism(1)
@@ -52,17 +51,23 @@ class PtyTerminalViewModel(application: Application) : AndroidViewModel(applicat
     private var target: Target? = null
     @Volatile private var viewport = 80 to 24
     private var resizeJob: Job? = null
+    /** The unsent reply. Kept in memory only, and never passed on to the next session. */
+    val draft = mutableStateOf("")
 
     fun start(profile: SshProfile, directory: String) {
-        // The login shell setting does not affect a terminal; everything else identifies the connection.
-        val requested = Target(profile.copy(loginShell = true, name = ""), directory)
-        if (target == requested) return
-        target = requested
+        if (target != null) return
+        target = Target(profile, directory)
         connect()
     }
 
     fun reconnect() {
-        if (!_state.value.running) connect()
+        val previous = target ?: return
+        if (_state.value.running) return
+        // The server may have been edited since.
+        val profile = SshProfileRepository(application).find(previous.profile.id)
+            ?: return _state.update { it.copy(error = "This server is no longer in PocketDev.") }
+        target = previous.copy(profile = profile)
+        connect()
     }
 
     private fun connect() {
@@ -75,11 +80,12 @@ class PtyTerminalViewModel(application: Application) : AndroidViewModel(applicat
         session = current
         screen = currentScreen
         val token = ++generation
+        draft.value = ""
         _state.value = PtyTerminalState(running = true, session = token)
-        viewModelScope.launch {
+        scope.launch {
             try {
                 val secret = withContext(Dispatchers.IO) {
-                    SshProfileRepository(getApplication()).loadSecret(profile.id)
+                    SshProfileRepository(application).loadSecret(profile.id)
                 } ?: error("No SSH credentials stored")
                 if (token != generation) return@launch
                 current.run(profile, secret, directory, size = { viewport }) { chunk ->
@@ -121,7 +127,7 @@ class PtyTerminalViewModel(application: Application) : AndroidViewModel(applicat
     private fun write(onSent: () -> Unit = {}, block: (PtyTerminalSession) -> Boolean) {
         val current = session
         val token = generation
-        viewModelScope.launch {
+        scope.launch {
             val accepted = withContext(writes) { block(current) }
             if (token != generation) return@launch
             if (accepted) {
@@ -137,7 +143,7 @@ class PtyTerminalViewModel(application: Application) : AndroidViewModel(applicat
         if (viewport == size) return
         viewport = size
         resizeJob?.cancel()
-        resizeJob = viewModelScope.launch {
+        resizeJob = scope.launch {
             delay(RESIZE_SETTLE_MS)
             val current = session
             val currentScreen = screen
@@ -160,14 +166,6 @@ class PtyTerminalViewModel(application: Application) : AndroidViewModel(applicat
         target = null
         _state.update { it.copy(running = false, secretPrompt = false, session = generation) }
         cleanupScope.launch { closing.close() }
-    }
-
-    override fun onCleared() {
-        // viewModelScope is cancelled at the end of onCleared; cleanup needs
-        // its own short-lived IO coroutine so it cannot block the UI thread.
-        val closing = session
-        cleanupScope.launch { closing.close() }
-        super.onCleared()
     }
 
     private companion object {

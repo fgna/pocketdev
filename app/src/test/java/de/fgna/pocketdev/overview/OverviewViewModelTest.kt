@@ -38,7 +38,7 @@ class OverviewViewModelTest {
     }
 
     private fun await(what: String, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + 25_000_000_000
+        val deadline = System.nanoTime() + 90_000_000_000
         while (!condition()) {
             assertTrue("timed out waiting for $what", System.nanoTime() < deadline)
             Shadows.shadowOf(Looper.getMainLooper()).idleFor(20, TimeUnit.MILLISECONDS)

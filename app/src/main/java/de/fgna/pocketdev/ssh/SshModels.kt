@@ -10,6 +10,8 @@ data class SshProfile(
     val hostKeySha256: String = "",
     val authMode: AuthMode = AuthMode.PASSWORD,
     val loginShell: Boolean = true,
+    /** Runs typed commands and the terminal in fish. PocketDev's own scripts and the actions of a project stay in Bash. */
+    val fish: Boolean = false,
     val id: String = DEFAULT_SERVER_ID,
     val name: String = "",
 ) {

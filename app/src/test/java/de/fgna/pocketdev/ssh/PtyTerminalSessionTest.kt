@@ -10,7 +10,7 @@ class PtyTerminalSessionTest {
         val script = PtyTerminalSession.projectStartupCommand("/home/dev/My Project")
         assertTrue(script.startsWith("cd '/home/dev/My Project' || "))
         assertTrue(script.contains("project directory unavailable"))
-        assertTrue(script.contains("exit 1;"))
+        assertTrue(script.contains("exit 1"))
         assertTrue(script.endsWith("\n"))
     }
 

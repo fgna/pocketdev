@@ -23,5 +23,7 @@ jobs:
           cache: gradle
       - name: Make Gradle wrapper executable
         run: chmod +x gradlew
+      - name: Install fish for the shell tests
+        run: sudo apt-get update -q && sudo apt-get install -y -q fish
       - name: Test, lint and build unsigned release APK
         run: ./gradlew clean testDebugUnitTest lintRelease assembleRelease

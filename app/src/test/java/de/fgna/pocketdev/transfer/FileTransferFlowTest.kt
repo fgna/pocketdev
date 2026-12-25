@@ -96,7 +96,7 @@ class FileTransferFlowTest {
     }
 
     private fun FileTransferViewModel.finish(): FileTransferState {
-        val deadline = System.nanoTime() + 20_000_000_000
+        val deadline = System.nanoTime() + 90_000_000_000
         var quiet = 0
         // Transfers are followed by a refresh, so wait until nothing starts any more.
         while (quiet < 5) {

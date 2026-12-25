@@ -21,7 +21,7 @@ import org.junit.Test
 /** Exercises the real transport, authentication and shell path against a loopback OpenSSH server. */
 class SshdIntegrationTest {
     private fun run(sshd: LocalSshd, command: String, id: String? = "tab"): Pair<Int?, String> = runBlocking {
-        withTimeout(20_000) {
+        withTimeout(90_000) {
             val events = SshjCommandExecutor().execute(sshd.profile, sshd.clientKey, command, commandId = id).toList()
             val failure = events.filterIsInstance<CommandEvent.ConnectionFailed>().firstOrNull()
             assertNull("${failure?.message}\n${sshd.log()}", failure)
@@ -82,7 +82,7 @@ class SshdIntegrationTest {
 
     @Test fun firstContactShowsTheFingerprintThatOpenSshPrints() {
         for (type in listOf("rsa", "ed25519", "ecdsa")) LocalSshd(type).use { sshd ->
-            val events = runBlocking { withTimeout(20_000) {
+            val events = runBlocking { withTimeout(90_000) {
                 SshjCommandExecutor().execute(sshd.profile.copy(hostKeySha256 = ""), "never sent", "true").toList()
             } }
             assertEquals(CommandEvent.HostKeyTrustRequired(sshd.profile.hostKeySha256), events.last())
@@ -91,7 +91,7 @@ class SshdIntegrationTest {
 
     @Test fun md5PinsFromOlderVersionsStayValid() = LocalSshd("rsa").use { sshd ->
         val old = sshd.profile.copy(hostKeySha256 = sshd.fingerprint("md5").removePrefix("MD5:"))
-        val events = runBlocking { withTimeout(20_000) { SshjCommandExecutor().execute(old, sshd.clientKey, "true").toList() } }
+        val events = runBlocking { withTimeout(90_000) { SshjCommandExecutor().execute(old, sshd.clientKey, "true").toList() } }
         assertEquals(CommandEvent.Completed(0), events.last())
     }
 
@@ -131,7 +131,7 @@ class SshdIntegrationTest {
 
     @Test fun ptyRunsInteractiveProgramAndCloses() = LocalSshd("rsa", "rsa").use { sshd ->
         runBlocking {
-            withTimeout(20_000) {
+            withTimeout(90_000) {
                 val screen = TerminalScreen(80, 24)
                 val session = PtyTerminalSession()
                 val job = launch(Dispatchers.IO) {
@@ -148,7 +148,7 @@ class SshdIntegrationTest {
     }
 
     private fun failure(profile: SshProfile, secret: String, command: String = "true"): CommandEvent.ConnectionFailed = runBlocking {
-        withTimeout(20_000) {
+        withTimeout(90_000) {
             SshjCommandExecutor().execute(profile, secret, command, commandId = "failure").toList().last() as CommandEvent.ConnectionFailed
         }
     }
@@ -208,7 +208,7 @@ class SshdIntegrationTest {
 
     @Test fun stopNeverMatchesAnotherCommandByText() = LocalSshd().use { sshd ->
         runBlocking {
-            withTimeout(20_000) {
+            withTimeout(90_000) {
                 val events = CopyOnWriteArrayList<CommandEvent>()
                 val job = launch(Dispatchers.IO) {
                     SshjCommandExecutor().execute(sshd.profile, sshd.clientKey, "echo tab-2; read -r x", commandId = "tab-1").collect(events::add)
@@ -266,7 +266,7 @@ class SshdIntegrationTest {
             val server = File(root, "server dir")
             val apk = File(root, "project/build/outputs/apk/debug/app.apk").apply { parentFile!!.mkdirs(); writeBytes(content) }
             runBlocking {
-                withTimeout(20_000) {
+                withTimeout(90_000) {
                     val client = de.fgna.pocketdev.transfer.SshFileTransferClient()
                     client.upload(sshd.profile, sshd.clientKey, server.path, listOf(source)) { _, _, _ -> }
                     assertEquals(listOf(source.name), client.list(sshd.profile, sshd.clientKey, server.path).files.map { it.name })

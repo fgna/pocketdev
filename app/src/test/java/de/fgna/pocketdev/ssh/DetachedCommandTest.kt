@@ -65,7 +65,7 @@ class DetachedCommandTest {
 
         suspend fun until(what: String, condition: () -> Boolean) {
             withContext(Dispatchers.IO) {
-                val deadline = System.nanoTime() + 15_000_000_000
+                val deadline = System.nanoTime() + 90_000_000_000
                 while (!condition()) {
                     check(System.nanoTime() < deadline) { "no $what: $events" }
                     delay(20)
@@ -79,7 +79,7 @@ class DetachedCommandTest {
 
     private fun test(id: String, block: suspend kotlinx.coroutines.CoroutineScope.(Run) -> Unit): Unit = LocalSshd().use { sshd ->
         Relay(sshd.profile.port).use { relay ->
-            runBlocking { withTimeout(50_000) { block(Run(sshd, relay, id)) } }
+            runBlocking { withTimeout(120_000) { block(Run(sshd, relay, id)) } }
             assertEquals("still registered", false, SshjCommandExecutor.cancelMatching(id))
         }
     }

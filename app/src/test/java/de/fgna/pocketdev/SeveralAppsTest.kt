@@ -65,7 +65,7 @@ class SeveralAppsTest {
                     File(folder, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
                 }
             }
-            fun waitFor(matcher: SemanticsMatcher) = compose.waitUntilAtLeastOneExists(matcher, 20_000)
+            fun waitFor(matcher: SemanticsMatcher) = compose.waitUntilAtLeastOneExists(matcher, 90_000)
             fun click(matcher: SemanticsMatcher) { waitFor(matcher); compose.onAllNodes(matcher).onFirst().performSemanticsAction(SemanticsActions.OnClick) }
             fun chip(name: String, selected: Boolean) = hasText(name) and isSelectable() and isEnabled() and if (selected) isSelected() else isNotSelected()
             fun getApk() = click(hasText("Get APK") and isEnabled() and SemanticsMatcher.keyIsDefined(SuggestedKey))

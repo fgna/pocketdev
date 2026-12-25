@@ -1,5 +1,6 @@
 package de.fgna.pocketdev.ssh
 
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -9,7 +10,13 @@ class LoginShellCommandTest {
     @Test fun loginShellQuotesMultilineCommandsWithoutExpansion() {
         val command = "echo 'single' \"double\" \$HOME\n" + "printf '%s\\n' \"\$PATH\""
         val wrapped = RemoteShellCommand.build(command, loginShell = true, interactiveSudo = false)
-        assertEquals("bash -lc '" + command.replace("'", "'\\''") + "'", wrapped)
+        assertEquals("bash -lc " + RemoteShellCommand.quote(command), wrapped)
+        // The login shell reads this quoting, and fish has its own rules for backslashes.
+        val text = "a'b\\c\\\\d\\'e \$HOME \"x\" *\n end\\"
+        for (shell in listOf("bash", "dash", "fish").filter { File("/usr/bin/$it").canExecute() }) {
+            val process = ProcessBuilder(shell, "-c", "printf %s " + RemoteShellCommand.quote(text)).start()
+            assertEquals(shell, text, process.inputStream.bufferedReader().readText())
+        }
     }
 
     @Test fun disabledLoginShellPreservesOriginalCommand() {

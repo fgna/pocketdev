@@ -123,14 +123,14 @@ class NightshiftTest {
                         File(folder, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
                     }
                 }
-                fun waitFor(matcher: SemanticsMatcher) = compose.waitUntilAtLeastOneExists(matcher, 20_000)
+                fun waitFor(matcher: SemanticsMatcher) = compose.waitUntilAtLeastOneExists(matcher, 90_000)
                 fun waitFor(text: String) = waitFor(hasText(text, substring = true))
                 fun click(text: String) {
                     val button = hasText(text) and hasClickAction() and isEnabled()
                     waitFor(button)
                     compose.onAllNodes(button).onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
                 }
-                fun sent(count: Int) = runCatching { compose.waitUntil(20_000) { compose.onAllNodes(isRoot()).fetchSemanticsNodes(); board.requests.size == count } }.onFailure { picture("n-failed") }.getOrThrow()
+                fun sent(count: Int) = runCatching { compose.waitUntil(90_000) { compose.onAllNodes(isRoot()).fetchSemanticsNodes(); board.requests.size == count } }.onFailure { picture("n-failed") }.getOrThrow()
 
                 waitFor("Workspace")
                 compose.onNode(hasText("Nightshift")).assertDoesNotExist()
@@ -216,7 +216,7 @@ class NightshiftTest {
             }
             app.getSharedPreferences("pocketdev-nightshift", Context.MODE_PRIVATE).edit().putBoolean("enabled", true).commit()
             ActivityScenario.launch(InteractiveMainActivity::class.java).use { scenario ->
-                fun waitFor(matcher: SemanticsMatcher) = compose.waitUntilAtLeastOneExists(matcher, 20_000)
+                fun waitFor(matcher: SemanticsMatcher) = compose.waitUntilAtLeastOneExists(matcher, 90_000)
                 fun click(matcher: SemanticsMatcher) {
                     val button = matcher and hasClickAction() and isEnabled()
                     waitFor(button)

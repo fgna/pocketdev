@@ -115,7 +115,7 @@ object ProjectCommandBuilder {
     }
 
     // A server-only session starts in the SSH user's home until it reports a cwd.
-    fun trackedInDirectory(directory: String?, command: String, token: String): String {
+    fun trackedInDirectory(directory: String?, command: String, token: String, inFish: ((command: String, marker: String) -> String)? = null): String {
         val path = directory?.trim()
         require(path == null || path.startsWith("/")) { "Working directory must be absolute." }
         val changeDirectory = if (path == null) "cd" else "cd ${shellQuote(path)}"
@@ -123,6 +123,7 @@ object ProjectCommandBuilder {
         require(trimmedCommand.isNotBlank()) { "Project command is blank." }
         require(token.matches(Regex("^[A-Za-z0-9._-]+$"))) { "Working-directory token is invalid." }
         val marker = "$CWD_MARKER_PREFIX$token:"
+        if (inFish != null) return "$changeDirectory && {\n${inFish(trimmedCommand, marker)}\n}"
         // Assembled line by line: trimIndent would also strip indentation from the user's own lines.
         return listOf(
             "$changeDirectory && {",

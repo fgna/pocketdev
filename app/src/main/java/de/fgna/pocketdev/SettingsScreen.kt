@@ -43,14 +43,15 @@ enum class SettingsPage(val title: String) {
 }
 
 @Composable
-internal fun SettingsMenu(state: PocketDevState, tunnel: LocalPortForwardState, nightshift: NightshiftState, onNavigate: (String) -> Unit, onSetup: () -> Unit) {
+internal fun SettingsMenu(state: PocketDevState, tunnel: LocalPortForwardState, nightshift: NightshiftState, openTerminals: Int, onNavigate: (String) -> Unit, onSetup: () -> Unit) {
     PocketDevPage(SettingsPage.MENU.title, onBack = null, onNavigate = onNavigate) {
         Entry("Files", "Move files between phone and server") { onNavigate("Files") }
         Entry(
             "Terminal",
-            if (state.terminalAvailable) "In ${state.currentWorkingDirectory}"
+            if (openTerminals > 0) "$openTerminals open"
+            else if (state.terminalAvailable) "In ${state.currentWorkingDirectory}"
             else if (state.command.running) "Available when the running command has ended" else "Available once the server is connected",
-            enabled = state.terminalAvailable,
+            enabled = state.terminalAvailable || openTerminals > 0,
         ) { onNavigate("Terminal") }
         PocketDevSectionLabel("Settings", Modifier.padding(top = 8.dp))
         fun count(number: Int, name: String) = if (number == 1) "1 $name" else "$number ${name}s"
