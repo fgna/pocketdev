@@ -311,7 +311,6 @@ PlayStore.enabled=false
 
     def install(self, apk: Path) -> None:
         self.adb("install", "-r", "-g", apk, timeout=300)  # with the permissions a user would allow
-        self.shell(f"appops set {APP} REQUEST_INSTALL_PACKAGES allow", check=False)
 
     def evidence(self, name: str) -> None:
         """The screen and Android's log. The keys in there exist only for this run."""
@@ -406,6 +405,9 @@ class Scenarios:
         phone.see("Open APK", 180)
         if "test" not in self.calls() or "assembleDebug" not in self.calls():
             raise Failed(f"The server saw only these calls:\n{self.calls()}")
+        # As if the user had allowed it before. Shortly after an installation Android may still reset this.
+        phone.shell(f"appops set {APP} REQUEST_INSTALL_PACKAGES allow")
+        wait("PocketDev may install apps", lambda: "allow" in phone.shell(f"appops get {APP} REQUEST_INSTALL_PACKAGES"), 10)
         phone.tap("Open APK")
         phone.tap("Install", 60)
         wait("Android installs the app", lambda: phone.installed(SAMPLE), 60)
