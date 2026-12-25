@@ -3,9 +3,11 @@ package de.fgna.pocketdev
 import android.os.Looper
 import de.fgna.pocketdev.data.SshProfileRepository
 import de.fgna.pocketdev.ssh.LocalSshd
+import de.fgna.pocketdev.ssh.ShellActivity
 import java.io.File
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -127,6 +129,97 @@ class TerminalsTest {
         terminal.type("echo still here")
         terminal.shows("still here")
         terminals.close(terminal.id)
+    }
+
+    private fun OpenTerminal.reports(activity: ShellActivity) =
+        await({ "waiting for $activity: ${controller.state.value}" }) { controller.state.value.activity == activity }
+
+    /** #203: the state comes from the shell, so silence, output and input make no difference. */
+    @Test fun shellReportsItsForegroundCommand() {
+        val shells = listOf("bash", "zsh", "fish").filter { File("/usr/bin/$it").canExecute() }
+        assumeTrue("no supported shell is installed", shells.isNotEmpty())
+        for (shell in shells) LocalSshd(options = "ForceCommand $shell -l").use { sshd ->
+            // Without it zsh asks new users how to set itself up.
+            File(sshd.home, ".zshrc").writeText("")
+            SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+            val vm = TerminalsViewModel(app)
+            fun open(name: String) = vm.add(TerminalPlace(name, name, sshd.profile, sshd.home.path)).let { vm.state.value.selected!! }
+            val terminal = open("one")
+            val other = open("two")
+            terminal.reports(ShellActivity.READY)
+            other.reports(ShellActivity.READY)
+            assertFalse("the setup stays hidden", "__pd" in terminal.controller.state.value.output || "PROMPT_COMMAND" in terminal.controller.state.value.output)
+
+            // A silent command, ended by Ctrl-C.
+            terminal.type("sleep 60")
+            terminal.reports(ShellActivity.RUNNING)
+            repeat(25) { Shadows.shadowOf(Looper.getMainLooper()).idleFor(20, TimeUnit.MILLISECONDS); Thread.sleep(20) }
+            assertEquals(shell, ShellActivity.RUNNING, terminal.controller.state.value.activity)
+            assertEquals("another terminal is not affected", ShellActivity.READY, other.controller.state.value.activity)
+            terminal.controller.interrupt()
+            terminal.reports(ShellActivity.READY)
+
+            // A multi-line command that completes.
+            val n = "$" + "n"
+            terminal.type(if (shell == "fish") "for n in 1 2\nsleep 1\necho m-$n\nend" else "for n in 1 2; do\nsleep 1\necho m-$n\ndone")
+            terminal.reports(ShellActivity.RUNNING)
+            terminal.reports(ShellActivity.READY)
+            terminal.shows("m-2")
+
+            // A masked question.
+            terminal.type("sh -c 'stty -echo; printf \"Password: \"; read x; stty echo; echo; echo got-@{#x}'".replace("@", "$"))
+            // Both at once: while the shell echoes the command, its text can look like the question for a moment.
+            await({ terminal.controller.state.value }) { terminal.controller.state.value.let { it.secretPrompt && it.activity == ShellActivity.RUNNING } }
+            terminal.type("hunter2")
+            terminal.reports(ShellActivity.READY)
+            terminal.shows("got-7")
+            assertFalse("hunter2" in terminal.controller.state.value.output)
+
+            // Neither running nor ready once the connection is gone; a new session starts over.
+            terminal.type("sleep 60")
+            terminal.reports(ShellActivity.RUNNING)
+            sshd.dropConnections()
+            for (lost in listOf(terminal, other)) {
+                await({ lost.controller.state.value }) { !lost.controller.state.value.running }
+                assertEquals(shell, ShellActivity.UNKNOWN, lost.controller.state.value.activity)
+            }
+            terminal.controller.reconnect()
+            terminal.reports(ShellActivity.READY)
+            vm.state.value.open.forEach { vm.close(it.id) }
+            assertEquals(ShellActivity.UNKNOWN, terminal.controller.state.value.activity)
+        }
+    }
+
+    @Test fun fishChosenForTheTerminalReportsToo() {
+        assumeTrue("fish is not installed", File("/usr/bin/fish").canExecute())
+        LocalSshd().use { sshd ->
+            SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+            val vm = TerminalsViewModel(app)
+            vm.add(TerminalPlace("t", "app", sshd.profile.copy(fish = true), sshd.home.path))
+            vm.state.value.selected!!.run {
+                reports(ShellActivity.READY)
+                type("sleep 60")
+                reports(ShellActivity.RUNNING)
+                controller.interrupt()
+                reports(ShellActivity.READY)
+                vm.close(id)
+            }
+        }
+    }
+
+    @Test fun aShellWithoutHooksIsNeverCalledReady() {
+        assumeTrue("dash is not installed", File("/usr/bin/dash").canExecute())
+        LocalSshd(options = "ForceCommand dash -i").use { sshd ->
+            SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+            val vm = TerminalsViewModel(app)
+            vm.add(TerminalPlace("t", "app", sshd.profile, sshd.home.path))
+            vm.state.value.selected!!.run {
+                type("echo \"it works @((6*7))\"".replace("@", "$"))
+                shows("it works 42")
+                assertEquals(ShellActivity.UNKNOWN, controller.state.value.activity)
+                vm.close(id)
+            }
+        }
     }
 
     private fun folder(sshd: LocalSshd, name: String) = File(sshd.home, name).apply { mkdirs() }.path

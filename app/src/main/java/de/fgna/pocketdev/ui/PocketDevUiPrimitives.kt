@@ -94,7 +94,7 @@ fun SuggestedButton(suggested: Boolean, onClick: () -> Unit, modifier: Modifier 
 
 /** Lets tests see what stands out. */
 val SuggestedKey = SemanticsPropertyKey<Boolean>("Suggested")
-private var SemanticsPropertyReceiver.suggested by SuggestedKey
+internal var SemanticsPropertyReceiver.suggested by SuggestedKey
 
 @Composable
 fun PocketDevCompactMeta(

@@ -4,6 +4,7 @@ import android.app.Application
 import de.fgna.pocketdev.data.SshProfileRepository
 import de.fgna.pocketdev.ssh.InputPromptDetector
 import de.fgna.pocketdev.ssh.PtyTerminalSession
+import de.fgna.pocketdev.ssh.ShellActivity
 import de.fgna.pocketdev.ssh.SshProfile
 import de.fgna.pocketdev.ssh.TerminalScreen
 import androidx.compose.runtime.mutableStateOf
@@ -27,6 +28,8 @@ data class PtyTerminalState(
     val secretPrompt: Boolean = false,
     /** Distinguishes successive sessions, so input drafted for one never reaches the next. */
     val session: Long = 0,
+    /** Whether the shell itself reported a foreground command or its prompt. [running] only means the connection. */
+    val activity: ShellActivity = ShellActivity.UNKNOWN,
 )
 
 enum class TerminalKey(private val final: Char) {
@@ -77,6 +80,7 @@ class TerminalController(private val application: Application, private val scope
         cleanupScope.launch { previous.close() }
         val current = PtyTerminalSession()
         val currentScreen = TerminalScreen(viewport.first, viewport.second)
+        current.watch(currentScreen)
         session = current
         screen = currentScreen
         val token = ++generation
@@ -90,10 +94,11 @@ class TerminalController(private val application: Application, private val scope
                 if (token != generation) return@launch
                 current.run(profile, secret, directory, size = { viewport }) { chunk ->
                     currentScreen.accept(chunk)
-                    currentScreen.takeReplies().takeIf(String::isNotEmpty)?.let { current.send(it) }
+                    currentScreen.takeReplies().takeIf(String::isNotEmpty)?.let { current.reply(it) }
                     val rendered = currentScreen.renderWithScrollback()
                     val secretPrompt = InputPromptDetector.asksForSecret(currentScreen.textBeforeCursor())
-                    _state.update { if (it.session == token) it.copy(output = rendered, secretPrompt = secretPrompt) else it }
+                    val activity = current.activity
+                    _state.update { if (it.session == token) it.copy(output = rendered, secretPrompt = secretPrompt, activity = activity) else it }
                 }
                 finish(token, null)
             } catch (error: Exception) {
@@ -104,7 +109,7 @@ class TerminalController(private val application: Application, private val scope
 
     private fun finish(token: Long, error: String?) = _state.update {
         if (it.session != token || !it.running) it
-        else it.copy(running = false, secretPrompt = false, error = error, output = it.output + "\n[SSH terminal closed]")
+        else it.copy(running = false, secretPrompt = false, activity = ShellActivity.UNKNOWN, error = error, output = it.output + "\n[SSH terminal closed]")
     }
 
     /** All SSH output-stream operations execute away from Compose's main thread. */
@@ -164,7 +169,7 @@ class TerminalController(private val application: Application, private val scope
         generation++
         val closing = session
         target = null
-        _state.update { it.copy(running = false, secretPrompt = false, session = generation) }
+        _state.update { it.copy(running = false, secretPrompt = false, activity = ShellActivity.UNKNOWN, session = generation) }
         cleanupScope.launch { closing.close() }
     }
 

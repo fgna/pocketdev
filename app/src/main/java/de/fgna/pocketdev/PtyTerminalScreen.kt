@@ -11,7 +11,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -39,6 +41,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.HorizontalDivider
@@ -67,9 +70,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.awaitCancellation
+import de.fgna.pocketdev.ssh.ShellActivity
 import de.fgna.pocketdev.ui.PocketDevSectionLabel
 import de.fgna.pocketdev.ui.QuietButton
 import de.fgna.pocketdev.ui.SuggestedButton
+import de.fgna.pocketdev.ui.suggested
 
 /** All open terminals. Leaving the page does not end them. */
 @Composable
@@ -157,6 +162,7 @@ private fun ColumnScope.TerminalPage(terminal: OpenTerminal, state: PtyTerminalS
     Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp).padding(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             PocketDevSectionLabel(if (selectionSnapshot == null) "Live output" else "Frozen · long-press to select", modifier = Modifier.weight(1f))
+            TerminalStatus(state.running, state.activity)
             if (!state.running) TextButton(onClick = vm::reconnect) { Text("Reconnect") }
             QuietButton(enabled = selectionSnapshot != null || state.output.isNotEmpty(), onClick = {
                 selectionSnapshot = if (selectionSnapshot == null) state.output else null
@@ -194,9 +200,31 @@ private fun ColumnScope.TerminalPage(terminal: OpenTerminal, state: PtyTerminalS
                 onArrow = vm::press,
                 onInterrupt = vm::interrupt,
                 draft = vm.draft,
+                commandRunning = state.activity == ShellActivity.RUNNING,
             )
         }
     }
+}
+
+/** Says in words what the highlighted Ctrl-C key shows, and never calls a terminal ready without evidence. */
+@Composable
+internal fun TerminalStatus(connected: Boolean, activity: ShellActivity) {
+    val status = when {
+        !connected -> "Disconnected"
+        activity == ShellActivity.RUNNING -> "Running"
+        activity == ShellActivity.READY -> "Ready"
+        else -> "Unknown"
+    }
+    Text(
+        status,
+        modifier = Modifier.padding(horizontal = 8.dp).semantics {
+            contentDescription = "Terminal status: $status"
+            liveRegion = LiveRegionMode.Polite
+        },
+        maxLines = 1,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 /**
@@ -212,6 +240,7 @@ internal fun TerminalInput(
     onArrow: (TerminalKey) -> Unit,
     onInterrupt: () -> Unit,
     draft: MutableState<String> = remember { mutableStateOf("") },
+    commandRunning: Boolean = false,
 ) {
     // Deliberately not saveable: a draft may be a password and must not enter Android's saved state.
     var input by draft
@@ -276,13 +305,15 @@ internal fun TerminalInput(
     }
     Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         @Composable
-        fun Key(label: String, description: String, onClick: () -> Unit) = OutlinedButton(
+        fun Key(label: String, description: String, highlighted: Boolean = false, onClick: () -> Unit) = OutlinedButton(
             enabled = running,
             onClick = onClick,
-            modifier = Modifier.semantics { contentDescription = description },
+            modifier = Modifier.semantics { contentDescription = description; suggested = highlighted },
+            // Always the same button: replacing it when a command ends would swallow a tap in progress.
+            colors = if (highlighted) ButtonDefaults.buttonColors() else ButtonDefaults.outlinedButtonColors(),
             contentPadding = PaddingValues(horizontal = 14.dp),
         ) { Text(label) }
-        Key("Ctrl-C", "Control C") {
+        Key("Ctrl-C", "Control C", highlighted = running && commandRunning) {
             if (sensitive) input = ""
             hideInput = false
             onInterrupt()

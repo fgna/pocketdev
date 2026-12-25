@@ -32,6 +32,33 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
     // VT autowrap is delayed until the *next* printable character.
     private var wrapPending = false
     private val replies = StringBuilder()
+    private var isCommand = false
+    private var marked: Mark? = null
+
+    private class Mark(val columns: Int, val cells: Array<Array<String>>, val scrollback: List<String>, val row: Int, val col: Int)
+
+    /** Receives operating system commands (OSC), in order with the text around them. They are never shown. */
+    var onControlString: (String) -> Unit = {}
+
+    /** Remembers the main screen as it is now, for [rewind]. */
+    @Synchronized fun mark() {
+        marked = if (savedMain != null) null
+            else Mark(columns, Array(rows) { cells[it].copyOf() }, scrollback.toList(), row, col)
+    }
+
+    /** Forgets everything shown since [mark]. Without a mark of the same size nothing changes. */
+    @Synchronized fun rewind() {
+        val mark = marked ?: return
+        marked = null
+        if (savedMain != null || mark.columns != columns || mark.cells.size != rows) return
+        cells = mark.cells
+        scrollback.clear()
+        scrollback.addAll(mark.scrollback)
+        row = mark.row
+        col = mark.col
+        pendingCR = false
+        wrapPending = false
+    }
 
     /** Programs that enable application cursor keys expect ESC O instead of ESC [ for arrows. */
     @Volatile var applicationCursorKeys = false
@@ -60,12 +87,21 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
                 // Overlong parameters are dropped, but the sequence is still consumed to its end.
             }
             // Titles, clipboard and device strings end with BEL or ESC \. Their content is never shown.
-            Mode.STRING -> if (ch == '\u0007') mode = Mode.TEXT else if (ch == '\u001b') mode = Mode.STRING_ESCAPE
-            Mode.STRING_ESCAPE -> if (ch == '\\') mode = Mode.TEXT else {
+            Mode.STRING -> when {
+                ch == '\u0007' -> endString()
+                ch == '\u001b' -> mode = Mode.STRING_ESCAPE
+                isCommand && control.length < 80 -> control.append(ch)
+            }
+            Mode.STRING_ESCAPE -> if (ch == '\\') endString() else {
                 mode = Mode.ESCAPE
                 escape(ch)
             }
         }
+    }
+
+    private fun endString() {
+        mode = Mode.TEXT
+        if (isCommand) onControlString(control.toString())
     }
 
     private fun text(ch: Char) {
@@ -123,7 +159,7 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
         mode = Mode.TEXT
         when (ch) {
             '[' -> { mode = Mode.CSI; control.clear() }
-            ']', 'P', 'X', '^', '_' -> mode = Mode.STRING
+            ']', 'P', 'X', '^', '_' -> { mode = Mode.STRING; isCommand = ch == ']'; control.clear() }
             '(', ')', '*', '+', '-', '.', '/', '#', '%', ' ' -> mode = Mode.CHARSET
             '7' -> { savedRow = row; savedCol = col }
             '8' -> { row = savedRow; col = savedCol; wrapPending = false }

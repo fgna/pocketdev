@@ -25,6 +25,28 @@ similar, the field switches to hidden input by itself; the eye button hides or s
 are never saved, are cleared when sent and never carry over to the next prompt or session. The remote program decides
 whether it echoes the reply. The key row sends Ctrl-C, Esc, Tab, arrows, Shift-Tab and Ctrl-D immediately.
 
+### Running or ready
+
+Above the output the terminal says **Running** while a command is in the foreground, also a silent one or one that waits
+for input, and **Ready** when the shell shows its prompt again. While it is running, **Ctrl-C** has the accent color; it
+can be used at any time.
+
+The shell itself reports this. When a terminal opens, PocketDev sets up two hooks in this one shell session, in Bash 4.4 or newer, zsh and
+fish. Nothing is installed or changed in files on the server. **Unknown** means that there is no such report: the
+terminal is still connecting, the shell is another one, `ps` is missing on the server, or something was typed before the
+terminal was set up. Everything else works as usual then. A program such as tmux, SSH or a nested shell counts as one
+running command until it ends. **Disconnected** means that the connection has ended.
+
+## Device acceptance for #203
+
+1. Run `sleep 20`. Verify **Running** and a highlighted Ctrl-C, then **Ready** and the normal key when it ends. Repeat and
+   end it with Ctrl-C.
+2. Paste a multi-line loop with a silent command in it. Verify that the state stays **Running** until the loop ends.
+3. Run `sudo -k; sudo true`. Verify **Running** and hidden input while it asks. Open and quit `less` or `vim`.
+4. Switch between two terminals, one of them running. Turn off the network and verify **Disconnected** once the loss is
+   noticed, never **Ready**.
+5. With TalkBack on, verify that the status is read out when it changes.
+
 ## Device acceptance for #97
 
 Build with `./gradlew testDebugUnitTest assembleDebug`, retrieve the debug APK
