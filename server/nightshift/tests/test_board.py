@@ -139,6 +139,9 @@ def test_http_needs_the_key_and_validates_input(world):
     ("P0 outcome: verified delivery", "- [ ] Yes", "effort: high", "for you, not for an agent"),
     ("Outcome: Configurable parts", "- [ ] Yes", "effort: high", "for you, not for an agent"),
     ("Show the outcome: merged or not", "- [ ] Yes", "effort: medium", ""),
+    ("[Outcome] A store of its own", "- [ ] Yes", "effort: instant", "for you, not for an agent"),
+    ("Acceptance test on real devices: 0.2.0", "- [ ] Yes", "effort: instant", "for you, not for an agent"),
+    ("[Delivery] Build the store", "- [ ] It opens.", "effort: high", ""),
     ("[MVP Acceptance] Try it", "- [ ] Yes", "effort: instant", "for you, not for an agent"),
 ])
 def test_the_board_tells_what_an_issue_lacks(world, title, body, effort, gap):
@@ -150,3 +153,20 @@ def test_the_board_tells_what_an_issue_lacks(world, title, body, effort, gap):
     assert (card[7]["gap"], card[8]["gap"]) == (gap, None)
     found.queue("o/r", 7, True)  # advice only
     assert next(c for c in found.state(fresh=True)["cards"] if c["number"] == 7)["gap"] is None
+
+
+def test_an_issue_that_depends_on_open_ones_is_not_ready(world):
+    for number in (3, 4, 5):
+        untagged(world, number, body="- [ ] Yes")
+    for number, body in ((7, "#5. Depends on #3, #4 and #99."), (8, "Blocked by #8 and\n#4"), (9, "It depends on the size, see #3.")):
+        untagged(world, number, body=body + "\n- [ ] Yes")
+        world.gh.add_label("o/r", number, "effort: medium")
+    _, found = make(world)
+
+    def gaps():
+        found.cache.clear()
+        return {c["number"]: c["gap"] for c in found.state()["cards"] if c["number"] > 6 and c["column"] == "open"}
+
+    assert gaps() == {7: "waits for #3 and #4", 8: "waits for #4", 9: ""}
+    world.gh.items[4]["state"] = "closed"
+    assert gaps() == {7: "waits for #3", 8: "", 9: ""}

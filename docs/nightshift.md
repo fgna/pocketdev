@@ -18,7 +18,7 @@ What needs you comes first on the page, then the run, then the lists of issues a
 | **Repositories** | Choose from the GitHub projects in PocketDev what Nightshift works on. Nightshift finds the test command of Android, Node and Python projects itself. Removing a repository leaves its issues, branches and folders alone. |
 | **Needs you** | Answer a question, give a hint and try again, or merge what is tested and approved. Merging asks for confirmation. |
 | **Left for you** | Steps that only you can do after a merge, such as registering the app with a service. Nightshift collects them in the issue `Acceptance: steps left for you` of the repository and waits for none of them. Tap the line to go through them under [Owner checks](owner-checks.md). |
-| **Queue issues** | Choose several open issues and queue them at once. An issue is ready if it has acceptance criteria and an `effort:` label. The others are listed with what they lack; tap one to complete it on GitHub. |
+| **Queue issues** | Choose several open issues and queue them at once. An issue is ready if it has acceptance criteria and an `effort:` label. The others are listed with what they lack or which open issues they wait for ("Depends on #17"); tap one to complete it on GitHub. Acceptance issues, goals and outcomes are for you. |
 | **Queued, Open** | Queue an item. **Open** leaves out issues that are for you, such as acceptance, goal and outcome issues; you find them under **Queue issues**. The menu of a queued one moves it up or removes it. |
 
 An answer or hint becomes a comment on GitHub, and queueing changes labels there. PocketDev sends each action once and never repeats it by itself.
