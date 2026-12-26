@@ -93,6 +93,31 @@ class ServersTest {
         assertEquals(emptyList<SshProfile>(), SshProfileRepository(app).load().servers)
     }
 
+    /** #296 */
+    @Test fun aNewKeyReplacesTheStoredSignInOnlyIfItWorks() = LocalSshd().use { sshd ->
+        val repository = SshProfileRepository(app)
+        repository.save(sshd.profile, sshd.clientKey)
+        val vm = PocketDevViewModel(app, openedTabs(app))
+        fun create(): ServiceStatus {
+            vm.createKey("default")
+            await("the key") { vm.state.value.newKeys.getValue("default").state != CheckState.CHECKING }
+            return vm.state.value.newKeys.getValue("default")
+        }
+        // This server does not read the usual file.
+        assertEquals(CheckState.FAILED, create().state)
+        assertEquals(sshd.clientKey, repository.loadSecret("default"))
+        File(sshd.home, ".ssh/authorized_keys").apply { delete(); java.nio.file.Files.createSymbolicLink(toPath(), File(sshd.home.parentFile, "authorized").toPath()) }
+        assertEquals(CheckState.OK, create().state)
+        val stored = repository.loadSecret("default")!!
+        assertNotEquals(sshd.clientKey, stored)
+        assertEquals(sshd.profile, repository.find("default"))
+        await("connection") { vm.state.value.sshStatus.state == CheckState.OK }
+        assertFalse(stored.lines()[1] in app.getSharedPreferences("pocketdev-profile", Context.MODE_PRIVATE).all.toString())
+        // Without a stored secret nothing is attempted.
+        SecureSecretStore(app).remove("ssh-auth-secret")
+        assertTrue(create().detail!!.contains("could not load"))
+    }
+
     @Test fun testConnectionVerifiesDraftAndSaveKeepsThePrivateKey() = LocalSshd().use { sshd ->
         val repository = SshProfileRepository(app)
         val vm = PocketDevViewModel(app, openedTabs(app))
