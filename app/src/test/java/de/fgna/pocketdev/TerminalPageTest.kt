@@ -68,6 +68,12 @@ class TerminalPageTest {
 
             terminal.sendLine("printf 'in progress'; read -r reply; printf '\\nfinished\\n'")
             waitFor { terminal.state.value.activity == de.fgna.pocketdev.ssh.ShellActivity.RUNNING && terminal.state.value.copyableOutput == "in progress" }
+            // The menu still has the previous completed command while Copy follows the live one.
+            val previous = requireNotNull(terminal.state.value.lastCommandAndOutput)
+            assertTrue(previous.endsWith(longOutput.trimEnd()))
+            compose.onNodeWithContentDescription("Copy terminal text").performClick()
+            compose.onNodeWithText("Last command and output").assertIsEnabled().performClick()
+            waitFor { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == previous }
             copy("in progress")
             assertEquals(de.fgna.pocketdev.ssh.ShellActivity.RUNNING, terminal.state.value.activity)
             assertEquals("an unsent draft", terminal.draft.value)
