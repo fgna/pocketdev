@@ -51,7 +51,7 @@ def test_only_what_would_expire_is_used(tmp_path):
     assert quota(tmp_path, claude=[week(20, 2)], codex=[week(80, 6)]).pick(set()) == ("claude", "codex")
     # Codex writes if only Codex has something to spare, whatever Claude has left.
     assert quota(tmp_path, claude=[week(70, 3)], codex=[week(50, 1)]).pick(set()) == ("codex", "claude")
-    for claude in (week(50, 4), week(65, 2), week(95, 0.1)):  # behind, only with the reserve, only the reserve left
+    for claude in (week(50, 4), week(65, 2), week(95, 0.8)):  # behind, only with the reserve, only the reserve left
         with pytest.raises(Unavailable):
             quota(tmp_path, claude=[claude], codex=[week(80, 6)]).pick(set())
     with pytest.raises(Unavailable):  # nothing left in the short window
@@ -133,3 +133,27 @@ def test_a_failed_start_does_not_end_the_clock(found, monkeypatch, capsys):
     control.set_spare(found.data, True)
     look(found)
     assert "no systemd" in capsys.readouterr().out
+
+
+def test_the_reserve_of_the_week_is_used_on_its_last_day(tmp_path):
+    only = 'implementer = "claude"\nreviewer = "codex"\n' + REPO
+
+    def run(*windows, codex=(week(20, 5),), **more):
+        found = Quota(config.parse(only), tmp_path, **more)
+        found.refresh = lambda *_: None
+        found.save("claude", windows=list(windows))
+        found.save("codex", windows=list(codex))
+        return found
+
+    assert run(week(94, 0.5)).fits("medium")  # 6 % left, 5 % are kept
+    assert not run(week(94, 0.7)).fits("medium") and not run(week(94, 3)).fits("medium")
+    # It is said when enough is released, not only when the limit is reset.
+    assert run(week(94, 0.7)).free_at("claude", {}) - time.time() == pytest.approx(0.1 * DAY, abs=5)
+    assert run(week(94, 3)).free_at("claude", {}) - time.time() == pytest.approx(2.4 * DAY, abs=5)
+    assert run(week(94, 0.7)).free_at("claude", {10080: 3}) - time.time() == pytest.approx(0.4 * DAY, abs=5)
+    assert run(week(94, 0.7)).free_at("claude", {10080: 8}) - time.time() == pytest.approx(0.7 * DAY, abs=5)
+    assert not run(week(94, 0.1), week(91, 0.1, 300)).fits("medium")  # the short window keeps its reserve
+    assert run(week(100, 0.1)).free_at("claude", {}) - time.time() == pytest.approx(0.1 * DAY, abs=5)
+    assert run(week(95, 0.1), spare=True).pick(set()) == ("claude", "codex")
+    # 10 % left: more than kept plus the time until the reset in the last ten hours.
+    assert run(week(90, 2)).expiring_at("claude") - time.time() == pytest.approx((2 - 7 / 17) * DAY, abs=5)
