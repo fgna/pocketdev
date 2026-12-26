@@ -445,7 +445,7 @@ private fun GitKeyLine(status: GitKeyStatus, onUnlock: () -> Unit, onCheck: () -
 }
 
 @Composable
-private fun Output(state: PocketDevState, output: String, onCopy: (String) -> Unit, onIssueDraft: () -> Unit) {
+internal fun Output(state: PocketDevState, output: String, onCopy: (String) -> Unit, onIssueDraft: () -> Unit) {
     val execution = state.command
     val failed = execution.connectionError != null || (execution.exitCode != null && execution.exitCode != 0)
     val command = execution.executedCommand?.trim()?.lineSequence()?.firstOrNull().orEmpty()
@@ -495,7 +495,7 @@ private fun Output(state: PocketDevState, output: String, onCopy: (String) -> Un
         }
     }
     if (output.isBlank()) Text("No output yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    else Text(output, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+    else SelectionContainer { Text(output, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
 }
 
 /** [content] gets a function for an entry and one for a line between groups. */
