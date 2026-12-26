@@ -4,88 +4,90 @@
 
 Develop anywhere. Orchestrate AI. Stay in control.
 
-From your Android phone you see which projects need something, work with the coding agents on your development server, run tests and builds, merge what is proven and install the app. PocketDev connects directly over SSH to a machine you already have. Nothing has to be installed there for it, and source code and tools stay on the server. It runs no AI itself and works without one.
+Manage your development projects directly from your Android phone. Work with AI coding agents on your development server, manage Git workflows, run tests and builds, review and merge changes, and install integrity-verified APKs.
+
+PocketDev connects directly to your existing development environment over SSH. Your source code, development tools and coding agents remain on the server. No dedicated server component or AI subscription is required to use PocketDev.
 
 <p align="center">
-  <img src="docs/assets/pocketdev.webp" alt="PocketDev: the overview of all projects, the workspace of one project and the terminal" width="840">
+  <img src="docs/assets/pocketdev.webp" alt="PocketDev showing the project overview, a project workspace and the SSH terminal" width="840">
 </p>
 
 ## What it does
 
-**Overview.** One sentence says which projects need something. For each one you see whether the server is behind main, the app has to be built, or the phone has an older version. [More](docs/overview.md)
+**Project overview.** See which projects require attention at a glance, whether your server has the latest commits, a new build is needed, or an app on your phone is out of date. [Project overview](docs/overview.md)
 
-**Workspace.** Every project has its tab with the output, the buttons you use often and a command field.
+**Workspace.** Each project has its own tab with command output, frequently used actions and a command field.
 
-- **Get APK** checks for changes, tests, builds, downloads and verifies the app, and skips what is still valid. You choose the tests, for example unit tests, Playwright or an Android emulator. [More](docs/get-apk.md)
-- The current branch is always visible. Tap it to see the others, also those that only exist on origin, and to switch.
-- Long commands go on while the phone is locked. Tests and builds of Get APK also survive a lost connection.
-- Project buttons, for example for Docker Compose, and favorites for your own commands. [Action profiles](docs/action-profiles.md), [favorites](docs/command-favorites.md)
-- **Update server** for projects with a part that runs on the server. [More](docs/overview.md#projects-with-a-part-on-the-server)
-- After a failure, **Git Issue** prepares a draft for GitHub or Forgejo. You review it before anything is sent.
+- **Get APK** checks for changes, runs your selected tests, builds the app and downloads the APK. It verifies the file before offering it for installation and reuses results that are still valid. Supported test options include unit tests, Playwright and Android emulator tests. [Get APK](docs/get-apk.md)
+- **Git branches:** view the current branch and switch between local and remote branches.
+- **Long-running commands:** keep work running while your phone is locked. Get APK can also reconnect to tests and builds running on the server after a connection loss.
+- **Custom actions:** use project-specific buttons for workflows such as Docker Compose, or save frequently used commands as favorites. [Action profiles](docs/action-profiles.md), [command favorites](docs/command-favorites.md)
+- **Update server:** update projects that include a server-side component. [Server updates](docs/overview.md#projects-with-a-part-on-the-server)
+- **Git Issue:** prepare a GitHub or Forgejo issue draft after a command fails. Review the diagnostic information before sharing it.
 
-**Terminal.** Several SSH terminals side by side, for full-screen programs too. Type live with the Android keyboard or a compact one with the keys a shell needs, or write a longer command in a text field. Bash, zsh and fish are supported. [More](docs/command-input.md)
+**Terminal.** Open multiple SSH terminals, including full-screen terminal applications. Use the Android keyboard, a compact keyboard with shell-specific keys or a separate text field for longer commands. Bash, zsh and fish are supported. [SSH terminal](docs/command-input.md)
 
-**More.** File transfer between phone and server, [several servers](docs/servers.md), an [SSH tunnel](docs/ssh-browser-auth.md) for signing in with the browser, and all settings.
+**Additional tools.** Transfer files between your phone and server, connect to [multiple servers](docs/servers.md), or use an [SSH tunnel](docs/ssh-browser-auth.md) for browser-based authentication.
 
-**Tests and coding agents**, if you use them:
+**Verification and AI-assisted development:**
 
-- **Checks before merge** merges a pull request only with proof for exactly its commits. [More](docs/checks-before-merge.md)
-- **Owner checks** goes through the open points of your acceptance issues. [More](docs/owner-checks.md)
-- **Nightshift** shows and controls coding agents that work through your issues on the server. It is off by default and not public yet. [More](docs/nightshift.md)
+- **Checks before merge:** test the exact candidate that would result from a merge. PocketDev offers a GitHub pull request merge only when the required checks pass and repository protections allow it. [Pre-merge checks](docs/checks-before-merge.md)
+- **Owner checks:** work through outstanding acceptance criteria from your project's acceptance issues. [Owner checks](docs/owner-checks.md)
+- **Nightshift:** view and control external coding agents working through queued issues on your server. This optional integration is disabled by default; Nightshift is still in development and is not publicly available. [Nightshift](docs/nightshift.md)
 
 ## From issue to verified delivery
 
-1. **Issue.** Describe the task as an issue on GitHub or Forgejo.
-2. **Branch and agent.** Start a coding agent such as Codex or Claude Code in the [terminal](docs/command-input.md), or [in tmux](docs/codex-remote-tmux.md) for long jobs. It works on the server, on a branch and with your own subscription.
-3. **Review and test.** Read the pull request on GitHub or Forgejo. [Checks before merge](docs/checks-before-merge.md) runs the tests on exactly its commits.
-4. **Merge.** You decide. For pull requests on GitHub, PocketDev merges only with this proof.
-5. **App.** The [overview](docs/overview.md) shows that the phone is behind, and [Get APK](docs/get-apk.md) builds, verifies and installs the new version. Other projects use their own commands.
+1. **Define the task.** Create an issue on GitHub or Forgejo that describes the change you want to make.
+2. **Implement on a branch.** Launch an external coding agent such as Codex or Claude Code in the [terminal](docs/command-input.md), or use [tmux](docs/codex-remote-tmux.md) for longer sessions. The agent works on the server using your own account or subscription.
+3. **Review and verify.** Review the pull request on GitHub or Forgejo. Run [pre-merge checks](docs/checks-before-merge.md) on the candidate revision, combining the proposed changes with the current target branch.
+4. **Merge.** Decide when the changes are ready. For GitHub pull requests, PocketDev enables merging once the required checks, reviews and repository protections are satisfied.
+5. **Install or integrate.** The [project overview](docs/overview.md) highlights outdated apps. Use [Get APK](docs/get-apk.md) to build, verify and retrieve the new version, then confirm installation on Android. Non-Android projects use their configured commands.
 
-Planned, not available yet: seeing [what is left of your AI subscriptions](https://github.com/fgna/pocketdev/issues/258), and [working through many issues with them](https://github.com/fgna/pocketdev/issues/277) from the phone.
+The roadmap includes a broader [AI usage and subscription overview](https://github.com/fgna/pocketdev/issues/258) and further improvements to [automated issue delivery across AI coding subscriptions](https://github.com/fgna/pocketdev/issues/277). These are ongoing initiatives, separate from the features available today.
 
 ## Getting started
 
-You need Android 8.0 or newer and a server you can reach over SSH, with your development tools installed.
+You need an Android device running Android 8.0 or later and an SSH-accessible server with your development tools installed.
 
-1. Install PocketDev with an APK from the [releases page](https://github.com/fgna/pocketdev/releases), or [build it yourself](#build-and-test).
-2. The setup wizard opens on first launch. Enter your server address, username and password or private key (Ed25519, ECDSA or RSA without a passphrase), then tap **Save and test**. Before anything is sent, PocketDev shows the server's SHA-256 host-key fingerprint. Compare it with the output of `ssh-keygen -lf` for the server's `/etc/ssh/ssh_host_*_key.pub` files. The Forgejo step is optional. Every step can be skipped, and **More → Setup wizard** reopens it.
-3. The workspace shows a notice when a connection needs attention and what to do about it. **More** always shows the state of the servers and Forgejo. For SSH only, choose **Open SSH terminal** or use the command field. No Git account or project is required.
-4. Optionally add a project in **More → Projects**. Enter its remote directory manually or import a GitHub repository by identifier or URL. Cloning needs Git access on the server. **More → Git hosting** creates the SSH key for GitHub there. For this and a self-hosted Forgejo, see [GitHub and Forgejo](docs/git-hosting.md).
-5. Away from home, the server may be reachable only through a VPN. See [Reaching your server while away](docs/remote-access.md).
-6. Choose an action profile and adjust the project commands to match your build environment. Use the command field or saved favorites for other tasks.
-7. For Android projects, tap **Get APK**. It checks for changes, tests, builds and downloads, and skips what is still valid. See [Get APK](docs/get-apk.md). If multiple artifacts are discovered, select the intended file; PocketDev remembers the selection for the project and verifies its SHA-256 before installation.
+1. Install PocketDev using an APK from the [releases page](https://github.com/fgna/pocketdev/releases), or [build it yourself](#build-and-test).
+2. On first launch, the setup wizard opens. Enter the server address, username and password or private key (Ed25519, ECDSA or RSA without a passphrase), then tap **Save and test**. Before sending credentials, PocketDev displays the server's SHA-256 host-key fingerprint. Verify it against the output of `ssh-keygen -lf` for the server's `/etc/ssh/ssh_host_*_key.pub` files. Forgejo setup is optional. You can skip any step and reopen the wizard under **More → Setup wizard**.
+3. The workspace explains connection problems and how to address them. **More** shows the current status of your servers and Forgejo. For a standalone SSH session, select **Open SSH terminal** or use the command field. A Git account or project is not required.
+4. To add a project, open **More → Projects**. Enter the remote project directory or import a GitHub repository by its identifier or URL. Cloning requires Git access on the server. Use **More → Git hosting** to create a GitHub SSH key on the server. For GitHub and self-hosted Forgejo configuration, see [GitHub and Forgejo](docs/git-hosting.md).
+5. If you connect from outside your home network, you may need a VPN. See [Remote access](docs/remote-access.md).
+6. Choose an action profile and configure the project commands to match your development environment. Use the command field or saved favorites for other tasks.
+7. For Android projects, tap **Get APK** to check for changes, run selected tests, build and retrieve the APK. Results that remain valid are reused. If multiple artifacts are found, select the intended file. PocketDev remembers your selection and verifies the APK's SHA-256 digest before installation. See [Get APK](docs/get-apk.md).
 
-PocketDev 1.x is maintained through GitHub issues. This page describes the development branch, which may be newer than the latest published APK.
+PocketDev is maintained through GitHub issues. This README describes the development branch, which may contain features that are not yet included in the latest published APK.
 
 ## Security
 
-PocketDev assumes that you control the server. It is not made to expose a development machine to the public internet.
+PocketDev is designed for development servers you control. It is not designed to expose your development machine to the public internet.
 
-- SSH host keys are pinned; host verification must not be disabled.
+- SSH host keys are pinned; host-key verification must remain enabled.
 - Credentials and private keys must never be logged or committed.
-- Stored authentication secrets use Android-side protected storage rather than ordinary plaintext preferences.
-- Diagnostic flows remain reviewable; PocketDev does not silently upload source, diffs, credentials or arbitrary logs.
-- APK installation requires the downloaded file to match the server-side SHA-256 digest.
+- Authentication secrets are stored using protected Android storage.
+- Diagnostic information is presented for review before sharing. PocketDev does not silently upload source code, diffs, credentials or arbitrary logs.
+- Before an APK can be installed, its SHA-256 digest must match the server-side digest.
 
 ## Build and test
 
-You need JDK 17 and the Android SDK (API 37). The Gradle wrapper is included.
+Building PocketDev requires JDK 17 and the Android SDK (API 37). The Gradle wrapper is included in the repository.
 
 ```bash
 ./gradlew testDebugUnitTest assembleDebug
 adb install -r --user 0 app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Some tests start a local SSH server and are skipped without `sshd`. For tests on an emulator, see [Emulator tests](docs/emulator-tests.md).
+Some tests start a local SSH server and are skipped if `sshd` is unavailable. See [Emulator tests](docs/emulator-tests.md) for instructions on running Android emulator tests.
 
-PocketDev is written in Kotlin with Jetpack Compose and uses [SSHJ](https://github.com/hierynomus/sshj) for SSH. The commands and paths of a project are kept apart from the SSH code.
+PocketDev is written in Kotlin with Jetpack Compose and uses [SSHJ](https://github.com/hierynomus/sshj) for SSH connections. Project-specific commands and paths are kept separate from the SSH transport.
 
 ## Documentation
 
-- [All documentation](docs/README.md)
-- [AGENTS.md](AGENTS.md): product and architecture rules for work on this repository
-- [RELEASING.md](RELEASING.md): versions and releases
-- [F-Droid](docs/fdroid.md): state of the submission
+- [Documentation index](docs/README.md)
+- [Repository guidelines](AGENTS.md): product scope and architecture
+- [Release process](RELEASING.md): versioning and publishing
+- [F-Droid](docs/fdroid.md): submission status
 
 ## License
 
