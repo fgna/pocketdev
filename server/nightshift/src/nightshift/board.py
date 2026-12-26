@@ -16,9 +16,9 @@ from pathlib import Path
 
 from nightshift import control
 from nightshift.agents import sandbox_problem
-from nightshift.config import EFFORTS, SUBSCRIPTIONS
+from nightshift.config import SUBSCRIPTIONS
 from nightshift.control import run_active
-from nightshift.github import GitHubError, has_label
+from nightshift.github import GitHubError
 from nightshift.item import CLOSES, MARKER, WARNING, close_merged, leave_steps, own_steps, trusted
 from nightshift.quota import Quota, choice, choose, choose_models, choose_reset
 from nightshift.records import record, records, results, share
@@ -41,9 +41,7 @@ def gap(item: dict, others: set[int]) -> str:
     needed = {int(n) for found in DEPENDS.findall(item.get("body") or "") for n in re.findall(r"\d+", found)}
     if waits := sorted(needed & others - {item["number"]}):
         return "waits for " + " and ".join(f"#{n}" for n in waits)
-    lacks = ["acceptance criteria"] * (not CRITERIA.search(item.get("body") or ""))
-    lacks += ["an effort label"] * (not any(has_label(item, f"effort: {e}") for e in EFFORTS))
-    return "lacks " + " and ".join(lacks) if lacks else ""
+    return "" if CRITERIA.search(item.get("body") or "") else "lacks acceptance criteria"
 
 
 def cards(cfg, slug: str, opened: list[dict], closed: list[dict], last: dict, running: tuple | None) -> list[dict]:

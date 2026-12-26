@@ -791,7 +791,7 @@ class NightshiftTest {
             board.cards += card(1, "open", "Add a dark theme").put("gap", "").put("labels", effort("medium"))
             board.cards += card(2, "open", "Rename the button").put("gap", "").put("labels", effort("instant"))
             board.cards += card(3, "open", "Update the parser").put("gap", "").put("labels", effort("high"))
-            board.cards += card(4, "open", "Improve everything").put("gap", "lacks acceptance criteria and an effort label")
+            board.cards += card(4, "open", "Improve everything").put("gap", "lacks acceptance criteria")
             board.cards += card(5, "open", "A pull request").put("kind", "PR").put("gap", JSONObject.NULL)
             board.cards += card(6, "open", "Acceptance: is it right?").put("gap", "for you, not for an agent")
             board.refused = 3
@@ -808,7 +808,7 @@ class NightshiftTest {
                 // What is for the owner is not offered in the list, but can still be found.
                 waitFor("Open 5"); compose.onAllNodes(hasText("Acceptance: is it right?")).assertCountEquals(0)
                 click("Queue issues: 3 ready")
-                waitFor("Lacks acceptance criteria and an effort label")
+                waitFor("Lacks acceptance criteria")
                 waitFor("Acceptance: is it right?"); waitFor("For you, not for an agent")
                 compose.onNode(hasText("Queue") and hasClickAction()).assertIsNotEnabled()
                 click("Add a dark theme"); click("Update the parser")
