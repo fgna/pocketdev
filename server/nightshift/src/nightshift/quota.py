@@ -9,11 +9,15 @@ import subprocess
 import time
 from dataclasses import replace
 from pathlib import Path
+from statistics import median
 
 from nightshift.agents import Unavailable, window
 from nightshift.config import OPENCODE, PAID, SUBSCRIPTIONS, Config, check_models, stored
+from nightshift.records import records
 
 ROLES = ("implementer", "reviewer")
+WEEK, SHORT = 10080, 300  # minutes of the windows of a subscription
+FIT = 75  # with so much left, an item may start whatever earlier ones took
 CODEX_SECONDS = 8  # Codex answers without using a model
 
 
@@ -101,26 +105,56 @@ class Quota:
         return [{**w, "used": 0, "resets": 0} if w["resets"] and w["resets"] <= now else w
                 for w in self.snapshot(provider).get("windows", [])]
 
-    def week(self) -> dict[str, float]:
-        """How much of each weekly limit is used, where it is known."""
+    def state(self) -> dict[tuple[str, int], dict]:
+        """The windows of all subscriptions, where they are known."""
         self.refresh()
-        return {name: w["used"] for name in SUBSCRIPTIONS for w in self.windows(name) if w["minutes"] == 10080}
+        return {(name, w["minutes"]): w for name in SUBSCRIPTIONS for w in self.windows(name)}
 
-    def free_at(self, provider: str) -> float:
-        """0 if the provider may start an item now, otherwise when it may."""
+    def taken(self, before: dict, minutes: int) -> dict[str, float]:
+        """What was used of each window since `before`. After a reset nothing can be said."""
+        return {name: round(w["used"] - old["used"], 1) for (name, length), w in self.state().items()
+                if length == minutes and (old := before.get((name, length))) and w["used"] >= old["used"]
+                and (not old["resets"] or abs(w["resets"] - old["resets"]) < 600)}
+
+    def need(self, provider: str, role: str, effort: str | None) -> dict[int, float]:
+        """What an item will probably take of each window: the median of the last ones that were merged, with the same
+        effort if there are any. Empty without them, or if `effort` is None."""
+        rows = [] if effort is None else [
+            r for r in records(self.data) if r["outcome"] == "merged" and r.get(role) == provider
+            and (role == "implementer" or r.get("implementer") != provider)]
+        rows = [r for r in rows if r.get("effort") == effort] or rows
+        found = {minutes: [r[key][provider] for r in rows if provider in r.get(key, {})][-10:]
+                 for minutes, key in ((WEEK, "used"), (SHORT, "short"))}
+        return {minutes: median(values) for minutes, values in found.items() if values}
+
+    def waits(self, pair: tuple[str, str], effort: str | None) -> dict[str, float]:
+        """When implementer and reviewer may start this item, 0 for now. Who does both needs it only once."""
+        return {name: self.free_at(name, self.need(name, role, effort)) for name, role in zip(pair[::-1], ROLES[::-1])}
+
+    def fits(self, effort: str | None) -> bool:
+        times = self.times(set(), effort)
+        return not times or not min(times.values())
+
+    def required(self, w: dict, need: dict[int, float]) -> float:
+        """What must be left of a window. An item that runs beyond the reset needs only a part of it before."""
+        part = min(1, max(0, w["resets"] - time.time()) / 1800) if w["resets"] else 1
+        return max(self.cfg.reserve, min(FIT, self.cfg.reserve + need.get(w["minutes"], 0) * part))
+
+    def free_at(self, provider: str, need: dict[int, float]) -> float:
+        """0 if the provider may start an item now that needs so much of its windows, otherwise when it may."""
         times = [self.blocked.get(provider, 0)]
         if provider in PAID and self.snapshot(provider).get("usd", 0) >= getattr(self.cfg, provider).max_usd:
             times.append(float("inf"))
         times += [w["resets"] or float("inf") for w in self.windows(provider)
-                  if 100 - w["used"] <= self.cfg.reserve]
+                  if 100 - w["used"] <= self.required(w, need)]
         return max(times) if max(times) > time.time() else 0
 
     def expiring_at(self, provider: str) -> float:
         """0 if more of the week's capacity is left than time until its reset, not counting the reserve. Otherwise when
         that will be so if nothing else is used, or infinity if the weekly limit is not known."""
-        now, week = time.time(), 7 * 86400
+        now, week = time.time(), WEEK * 60
         for w in self.snapshot(provider).get("windows", []):
-            if w["minutes"] == 10080 and w["resets"]:
+            if w["minutes"] == WEEK and w["resets"]:
                 passed = max(0, (now - w["resets"]) // week + 1)  # an old snapshot: the weeks since are not used yet
                 left = 100 - (0 if passed else w["used"]) - self.cfg.reserve
                 at = w["resets"] + passed * week - max(0, left) / 100 * week
@@ -135,27 +169,28 @@ class Quota:
                       if w["resets"] else 1.0 for w in windows]
         return min(scores)
 
-    def times(self, authors: set[str]) -> dict[tuple[str, str], float]:
+    def times(self, authors: set[str], effort: str | None = None) -> dict[tuple[str, str], float]:
         """Every possible implementer and reviewer, and when they may start: 0 for now."""
         writers, reviewers = roles(self.cfg, self.data)
         pairs: list[tuple[str, str]] = []
         for first, second in ((writers, reviewers), (reviewers, writers)):  # swapped only if necessary
             pairs = pairs or [(w, r) for w in first for r in second if self.cfg.can_review(r, {w, *authors})]
         if self.only_spare:
-            return {p: float("inf") if {*p} & {*PAID} else max(self.expiring_at(p[0]), *map(self.free_at, p))
+            return {p: float("inf") if {*p} & {*PAID} else
+                    max(self.expiring_at(p[0]), *self.waits(p, effort).values())
                     for p in pairs}
-        return {pair: max(map(self.free_at, pair)) for pair in pairs}
+        return {pair: max(self.waits(pair, effort).values()) for pair in pairs}
 
-    def pick(self, authors: set[str]) -> tuple[str, str] | None:
+    def pick(self, authors: set[str], effort: str | None = None) -> tuple[str, str] | None:
         """Implementer and reviewer for one item, or None if nobody independent is left to review.
 
         `authors` already worked on the branch. They review it only with their other `review_model`, and only if
         no other subscription is free. Subscriptions come before a local model, and that
         comes before paid models. The subscription with the most spare capacity implements, because that needs far
-        more than a review.
+        more than a review. With `effort`, the item must also fit into what is left.
         """
         self.refresh()
-        if not (times := self.times(authors)):
+        if not (times := self.times(authors, effort)):
             return None
         if now := [pair for pair in times if not times[pair]]:
             return min(now, key=lambda p: (sum(10 * (name in PAID) + (name in OPENCODE) for name in p),
@@ -163,8 +198,10 @@ class Quota:
                                           -self.spare(p[0]), -self.spare(p[1])))
         if self.only_spare:
             raise Unavailable("No capacity to spare now.")
-        names = ", ".join(sorted({name for pair in times for name in pair if self.free_at(name)}))
-        raise Unavailable(f"Not available now: {names}.", until=min(times.values()))
+        names = ", ".join(sorted({name for pair in times for name, at in self.waits(pair, effort).items() if at}))
+        empty = all(max(self.waits(pair, None).values()) for pair in times)
+        small = "" if empty else " The next item probably needs more than is left."
+        raise Unavailable(f"Not available now: {names}.{small}", until=min(times.values()))
 
     def overview(self) -> dict:
         return {name: {"windows": self.windows(name), "usd": self.snapshot(name).get("usd", 0),

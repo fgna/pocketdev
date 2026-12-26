@@ -21,14 +21,14 @@ from nightshift.config import OPENCODE
 from nightshift.control import watch_clock
 from nightshift.git import Git, GitError
 from nightshift.github import GitHub, GitHubError, has_label
-from nightshift.item import MARKER, WARNING, Item, Stop, clean, close_merged, leave_steps
-from nightshift.quota import Quota
+from nightshift.item import MARKER, WARNING, Item, Stop, clean, close_merged, effort_of, leave_steps
+from nightshift.quota import SHORT, WEEK, Quota
 from nightshift.repos import add, remove
 from nightshift.records import record, records, results
 
 
 def process(cfg, gh, data: Path, quota: Quota, slug: str, entry: dict, echo=print) -> str:
-    number, start, before = entry["number"], time.monotonic(), quota.week()
+    number, start, before = entry["number"], time.monotonic(), quota.state()
     echo(f"{slug} {'PR' if entry.get('pull_request') else 'issue'} #{number}: {entry['title']}")
     record(data, slug, entry, "started")
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -54,11 +54,10 @@ def process(cfg, gh, data: Path, quota: Quota, slug: str, entry: dict, echo=prin
         outcome, code, reason = "stopped", "internal", f"Unexpected {type(exc).__name__}. See the run log (error.log)."
     pull = item.pull["number"] if item.pull else None
     notes = "".join(f"\n- {clean(note)}" for note in item.notes)
-    # Whatever else used the subscription meanwhile counts too, and after a reset nothing can be said.
-    used = {name: round(now - before[name], 1) for name, now in quota.week().items() if now >= before.get(name, 101)}
+    used, short = quota.taken(before, WEEK), quota.taken(before, SHORT)  # whatever else was used meanwhile counts too
     steps = item.owner_steps()
     record(data, slug, entry, outcome, code=code, reason=reason, pull=pull, head=item.head, steps=steps,
-           notes=item.notes, model=item.model, effort=item.effort, used=used, implementer=item.writer, reviewer=item.reviewer,
+           notes=item.notes, model=item.model, effort=item.effort, used=used, short=short, implementer=item.writer, reviewer=item.reviewer,
            corrections=item.corrections, tokens=item.tokens, minutes=round((time.monotonic() - start) / 60, 1))
     echo(f"  {outcome}{': ' + reason if reason else ''}")
     try:
@@ -166,7 +165,11 @@ def work(cfg, gh, data: Path, only: str, echo, spare: bool = False) -> int:
         if time.time() >= deadline:
             echo(f"Time limit reached; {left}")
             return 0
-        slug, entry = items[0]
+        quota.refresh(60)
+        fitting = (i for i in items if i[1].get("pull_request") or quota.fits(effort_of(i[1])))
+        slug, entry = next(fitting, items[0])
+        if (slug, entry) != items[0]:
+            echo(f"{items[0][0]}#{items[0][1]['number']} needs more than is left now, so another item goes first.")
         try:
             finished[slug, entry["number"]] = process(cfg, gh, data, quota, slug, entry, echo)
         except Unavailable as exc:  # the same item again, with other agents or once the limit has reset
@@ -281,7 +284,11 @@ def show_quota(cfg, data: Path, echo=print) -> None:
                  for w in state["windows"]]
         if state["max_usd"] is not None:
             parts = [f"${state['usd']:.2f} of ${state['max_usd']:.2f} in the last run"]
+        need = quota.need(name, "implementer", "")
+        takes = " and ".join(f"{need[w['minutes']]:.0f} % of {w['name']}" for w in state["windows"] if w["minutes"] in need)
         echo(f"{name}: {', '.join(parts) or 'not known before the first call'}")
+        if takes:
+            echo(f"  an item takes about {takes}")
 
 
 def main(argv: list[str] | None = None) -> int:

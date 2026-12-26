@@ -7,6 +7,7 @@ from conftest import APPROVE
 from nightshift import board, cli, config
 from nightshift.agents import Unavailable
 from nightshift.quota import Quota, choose, choose_models
+from nightshift.records import record
 
 REPO = '[repos."o/r"]\ntest = "true"\n'
 ROUTER = '[openrouter]\nmodel = "qwen/some-coder"\nmax_usd = 1\n'
@@ -195,3 +196,78 @@ def test_board_chooses_the_models(world, monkeypatch, tmp_path):
         with pytest.raises(ValueError):  # the first one is still needed by the chosen roles
             choose_models(cfg, world.data, *bad)
     assert config.load().claude == cfg.claude and cfg.claude.review_model == "sonnet"
+
+
+def took(tmp_path, *rows):
+    """Merged items: effort, share of the week and of the 5-hour window of Claude, which wrote. Codex reviewed for 2 %."""
+    for effort, week, short in rows:
+        record(tmp_path, "o/r", {"number": 1}, "merged", implementer="claude", reviewer="codex", effort=effort,
+               used={"claude": week, "codex": 2}, short={"claude": short, "codex": 2})
+
+
+def five(found, name, used, hours=3):
+    windows = found.snapshot(name).get("windows", [])
+    found.save(name, windows=[*windows, {"name": "5 h", "minutes": 300, "used": used, "resets": time.time() + hours * 3600}])
+
+
+def test_an_item_starts_only_if_it_fits(tmp_path):
+    only = 'implementer = "claude"\nreviewer = "codex"\n'
+    found = quota(tmp_path, only, claude=(20, 80), codex=(87, 80))
+    five(found, "claude", 70)
+    assert found.pick(set(), "medium") == ("claude", "codex")  # nothing is known yet
+    took(tmp_path, ("medium", 3, 90), ("medium", 3, 25), ("medium", 3, 24), ("instant", 1, 5))
+    with pytest.raises(Unavailable, match="claude. The next item probably needs more") as stop:
+        found.pick(set(), "medium")  # 30 % are left, but 25 % and the reserve are needed
+    assert 10700 < stop.value.until - time.time() < 10900 and not stop.value.provider
+    assert found.fits("instant") and not found.fits("medium") and not found.fits("high")  # high: from all of them
+    assert found.pick(set())  # work that is already on a branch
+    five(found, "claude", 70, hours=0.05)
+    found.save("claude", windows=found.snapshot("claude")["windows"][-1:])
+    assert found.fits("medium")  # most of it would run after the reset
+    found.save("codex", windows=[{"name": "week", "minutes": 10080, "used": 88, "resets": time.time() + 300_000}])
+    assert not found.fits("instant")  # the review needs 2 %
+
+
+def test_a_large_estimate_never_keeps_an_item_from_starting(tmp_path):
+    took(tmp_path, ("high", 80, 95))
+    found = quota(tmp_path, claude=(24, 80), codex=(20, 80))
+    assert found.fits("high")
+    assert not quota(tmp_path, claude=(26, 80), codex=(91, 80)).fits("high")
+
+
+def test_a_smaller_item_goes_first_and_the_order_of_the_owner_returns(world, monkeypatch):
+    world.settings += 'implementer = "claude"\nreviewer = "codex"\n'
+    for number, effort in ((7, "high"), (8, "instant")):
+        world.gh.add(number)
+        world.gh.add_label("o/r", number, f"effort: {effort}")
+    world.data.mkdir()
+    took(world.data, ("high", 5, 50), ("instant", 1, 5))
+    five(Quota(config.parse(world.settings + REPO), world.data), "claude", 60)
+
+    def wait(until):
+        now = time.time()
+        monkeypatch.setattr(time, "time", lambda: now + 3 * 3600 + 100)
+
+    monkeypatch.setattr(cli, "wait", wait)
+    world.run(claude=[{**WRITE, "limits": limits(0.66, reset=3 * 3600)}, {"shell": "echo b > other"}], codex=[APPROVE] * 2)
+    rows = [(r["number"], r["outcome"]) for r in cli.records(world.data)]
+    assert [n for n, outcome in rows[2:] if outcome == "merged"] == [8, 7]
+    assert "o/r#7 needs more than is left now, so another item goes first." in world.out
+    row = next(r for r in cli.records(world.data) if r["number"] == 8 and r["outcome"] == "merged")
+    assert row["short"]["claude"] == 6
+
+
+def test_nothing_is_recorded_for_a_window_that_was_reset(tmp_path):
+    found = quota(tmp_path, claude=(5, 1))
+    before = found.state()
+    found.save("claude", windows=[{"name": "week", "minutes": 10080, "used": 20, "resets": time.time() + 160 * 3600}])
+    assert found.taken(before, 10080) == {}
+
+
+def test_quota_shows_what_an_item_takes(tmp_path, monkeypatch):
+    monkeypatch.setattr(Quota, "refresh", lambda *_: None)
+    took(tmp_path, ("medium", 3, 25))
+    quota(tmp_path, claude=(20, 80))
+    said = []
+    cli.show_quota(config.parse(REPO), tmp_path, said.append)
+    assert "  an item takes about 3 % of week" in said
