@@ -92,6 +92,9 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
 
     fun setNightly(at: String) = act("/api/nightly", JSONObject().put("at", at), if (at.isEmpty()) "The nightly start is off." else "A run starts every night at $at.")
 
+    fun setSpare(on: Boolean) =
+        act("/api/spare", JSONObject().put("on", on), if (on) "Runs start by themselves before capacity expires." else "Runs no longer start before capacity expires.")
+
     fun choose(implementer: String, reviewer: String) =
         act("/api/roles", JSONObject().put("implementer", implementer).put("reviewer", reviewer), "Saved. It applies from the next item.")
 
@@ -121,7 +124,7 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
                 val output = run(GitSshAgent.wrap(NightshiftScripts.update()))
                 // The setup also reports problems of the configuration. Whether the update worked is up to the board.
                 val board = NightshiftBoard.parse(NightshiftScripts.parse(run(NightshiftScripts.load(false))), "")
-                if (board.models?.all { it.byEffort != null } != true) {
+                if (board.lacks != null) {
                     _state.update { it.copy(updateLog = output.trim().lines().takeLast(LOG_LINES).joinToString("\n")) }
                     error("The update did not lead to a current version.")
                 }

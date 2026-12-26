@@ -62,6 +62,9 @@ data class AgentModels(
     }
 }
 
+/** Runs that start by themselves before capacity expires. [note] says when and why the next one does. */
+data class SpareStart(val on: Boolean, val note: String)
+
 /** What Nightshift's own board shows. */
 data class NightshiftBoard(
     val items: List<BoardItem>,
@@ -79,7 +82,17 @@ data class NightshiftBoard(
     val log: String,
     /** Null if this version of Nightshift cannot change them. */
     val models: List<AgentModels>? = null,
+    /** Null if this version of Nightshift cannot do that. */
+    val spare: SpareStart? = null,
 ) {
+    /** What PocketDev offers and this version cannot do yet, or null if it can do everything. */
+    val lacks: String? = when {
+        models == null -> "change its models from here"
+        models.any { it.byEffort == null } -> "choose a model for each effort"
+        spare == null -> "start by itself before capacity expires"
+        else -> null
+    }
+
     fun count(column: Column) = items.count { it.column == column }
 
     /** Only for a role with a chosen agent. For the others, Nightshift looks for a free one itself. */
@@ -154,6 +167,7 @@ data class NightshiftBoard(
                         )
                     }.toList()
                 },
+                spare = json.optJSONObject("spare")?.let { SpareStart(it.optBoolean("on"), it.optString("note")) },
             )
         }
 
