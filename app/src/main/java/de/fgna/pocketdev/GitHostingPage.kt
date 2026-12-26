@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -19,10 +21,19 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import de.fgna.pocketdev.project.*
+import de.fgna.pocketdev.ssh.GitHubStep
+import de.fgna.pocketdev.ssh.SshProfile
+import de.fgna.pocketdev.ui.PocketDevHairlineSurface
 import de.fgna.pocketdev.ui.PocketDevPage
+import de.fgna.pocketdev.ui.QuietButton
+import de.fgna.pocketdev.ui.SuggestedButton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -137,6 +148,7 @@ internal fun ForgejoFields(form: ForgejoForm, hasToken: Boolean) {
 
 @Composable
 internal fun GitHostingPage(
+    gitHub: @Composable () -> Unit,
     saved: RepositorySettings,
     hasToken: Boolean,
     forgejoStatus: ServiceStatus,
@@ -145,34 +157,159 @@ internal fun GitHostingPage(
     save: suspend (RepositorySettings, String?) -> String?,
 ) {
     val scope = rememberCoroutineScope()
-    val form = rememberForgejoForm(saved)
+    val form = remember(saved) { ForgejoForm(saved) }
+    var editing by rememberSaveable { mutableStateOf(false) }
+    val changed = form.changed(saved)
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     PocketDevPage(
         SettingsPage.GIT.title, onBack = { if (!form.busy) dismiss() },
-        buttons = {
+        // GitHub needs none: its buttons work at once.
+        buttons = if (!editing && !changed) null else ({
             OutlinedButton(enabled = !form.busy, onClick = dismiss) { Text("Cancel") }
-            Button(enabled = !form.busy, onClick = { form.submit(scope, saved, save, dismiss) }) {
+            Button(enabled = changed && !form.busy, onClick = { form.submit(scope, saved, save, dismiss) }) {
                 Text(if (form.busy) "Checking…" else "Save")
             }
-        },
+        }),
     ) {
-        ServiceStatusRow("Forgejo", forgejoStatus) { if (hasToken) CheckButton(forgejoStatus, testForgejo) }
-        Text("Default for new projects", style = MaterialTheme.typography.titleMedium)
-        ProviderPicker(saved, form.provider, !form.busy) { form.provider = it }
-        if (saved.forgejo == null) Text("Save Forgejo first to choose it as the default.", style = MaterialTheme.typography.bodySmall)
-        Text("Forgejo server", style = MaterialTheme.typography.titleMedium)
-        ForgejoFields(form, hasToken)
-        Text("Changing the server affects all Forgejo links and future clones. The browser and the development server keep their own certificate and host key trust.", style = MaterialTheme.typography.bodySmall)
+        Text("GitHub", style = MaterialTheme.typography.titleMedium)
+        gitHub()
+        Text("Forgejo", style = MaterialTheme.typography.titleMedium)
+        PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (saved.forgejo == null) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Only for projects on your own Forgejo server", modifier = Modifier.weight(1f), color = quiet)
+                    if (!editing) QuietButton(onClick = { editing = true }) { Text("Set up") }
+                } else {
+                    ServiceStatusRow(saved.forgejo.base.substringAfter("://"), forgejoStatus) { if (hasToken) CheckButton(forgejoStatus, testForgejo) }
+                    if (!editing) QuietButton(onClick = { editing = true }) { Text("Edit") }
+                }
+                if (editing) {
+                    ForgejoFields(form, hasToken)
+                    Text("Changing the server affects all Forgejo links and future clones. The browser and the development server keep their own certificate and host key trust.", style = MaterialTheme.typography.bodySmall, color = quiet)
+                    if (saved.forgejo != null) TextButton(enabled = !form.busy, onClick = {
+                        form.base = ""
+                        form.pem = ""
+                        form.token = ""
+                        form.http = false
+                        form.provider = GitProvider.GitHub
+                    }) { Text("Remove Forgejo on save") }
+                } else form.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        }
         if (saved.forgejo != null) {
-            TextButton(enabled = !form.busy, onClick = {
-                form.base = ""
-                form.pem = ""
-                form.token = ""
-                form.http = false
-                form.provider = GitProvider.GitHub
-            }) { Text("Remove Forgejo on save") }
+            Text("Default for new projects", style = MaterialTheme.typography.titleMedium)
+            ProviderPicker(saved, form.provider, !form.busy) { form.provider = it }
         }
     }
 }
+
+private const val NEW_KEY_PAGE = "https://github.com/settings/ssh/new"
+
+/** One line per server: whether it can use GitHub, and the one thing to do if not. */
+@Composable
+internal fun GitHubServers(
+    state: PocketDevState,
+    access: Map<String, GitHubAccess>,
+    onCheck: (SshProfile) -> Unit,
+    onCreate: (SshProfile, passphrase: String) -> Unit,
+    onTrust: (SshProfile) -> Unit,
+    onUnlock: (SshProfile) -> Unit,
+    onAddServer: () -> Unit,
+) {
+    val context = LocalContext.current
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    var creating by remember { mutableStateOf<String?>(null) }
+    Text("Your servers sign in to GitHub, not the phone. Each one has its own SSH key.", style = MaterialTheme.typography.bodySmall, color = quiet)
+    if (state.servers.isEmpty()) {
+        SuggestedButton(true, onClick = onAddServer) { Text("Add server") }
+        return
+    }
+    state.servers.forEach { server ->
+        val gitHub = access[server.id] ?: GitHubAccess()
+        val unlocked = state.connection(server.id).gitKeyStatus == GitKeyStatus.READY
+        LaunchedEffect(server) { if (server.hostKeySha256.isNotBlank()) onCheck(server) }
+        // The key was unlocked from here or from a project.
+        LaunchedEffect(server.id, unlocked) { if (unlocked && gitHub.step == GitHubStep.LOCKED) onCheck(server) }
+        PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(server.label, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    when (gitHub.step) {
+                        GitHubStep.UNKNOWN -> "Not checked yet"
+                        GitHubStep.CHECKING -> "Checking…"
+                        GitHubStep.NO_KEY -> "No key for GitHub yet"
+                        GitHubStep.UNTRUSTED -> if (gitHub.publicKey == null) "No key for GitHub yet" else "This server does not know GitHub yet. PocketDev can add the host key that GitHub publishes."
+                        GitHubStep.LOCKED -> "The key is locked"
+                        GitHubStep.NOT_ACCEPTED -> "GitHub does not know this key yet. Copy it, add it to your GitHub account, then check again."
+                        GitHubStep.READY -> "Signed in as ${gitHub.account}"
+                        GitHubStep.FAILED -> gitHub.problem.orEmpty()
+                    },
+                    style = MaterialTheme.typography.bodyMedium, color = if (gitHub.step == GitHubStep.FAILED) MaterialTheme.colorScheme.error else quiet,
+                )
+                state.connection(server.id).gitKeyMessage?.takeIf { gitHub.step == GitHubStep.LOCKED }?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                val key = gitHub.publicKey
+                if (gitHub.step == GitHubStep.NOT_ACCEPTED && key != null) SelectionContainer {
+                    Text(key, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                }
+                if (creating == server.id) NewKey(onCancel = { creating = null }) { passphrase ->
+                    creating = null
+                    onCreate(server, passphrase)
+                } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    when (gitHub.step) {
+                        GitHubStep.CHECKING -> Unit
+                        GitHubStep.UNTRUSTED if key != null -> SuggestedButton(true, onClick = { onTrust(server) }) { Text("Add host key") }
+                        GitHubStep.NO_KEY, GitHubStep.UNTRUSTED -> SuggestedButton(true, onClick = { creating = server.id }) { Text("Set up GitHub key") }
+                        GitHubStep.LOCKED -> SuggestedButton(true, onClick = { onUnlock(server) }) { Text("Unlock") }
+                        GitHubStep.NOT_ACCEPTED -> {
+                            if (key != null) SuggestedButton(true, onClick = {
+                                copyText(context, key)
+                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(NEW_KEY_PAGE))) }
+                                    .onFailure { Toast.makeText(context, "Could not open browser.", Toast.LENGTH_LONG).show() }
+                            }) { Text("Copy and open GitHub") }
+                            QuietButton(onClick = { onCheck(server) }) { Text("Check") }
+                        }
+                        else -> QuietButton(onClick = { onCheck(server) }) { Text("Check") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** The passphrase is never saveable. */
+@Composable
+private fun NewKey(onCancel: () -> Unit, onCreate: (String) -> Unit) {
+    var passphrase by remember { mutableStateOf("") }
+    var again by remember { mutableStateOf("") }
+    Text(
+        "Creates a key on this server and adds the host key that GitHub publishes. The private key stays there. PocketDev does not store the passphrase, so keep it in your password manager.",
+        style = MaterialTheme.typography.bodySmall,
+    )
+    @Composable fun Secret(value: String, label: String, change: (String) -> Unit) = OutlinedTextField(
+        value, change, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
+    )
+    Secret(passphrase, "Passphrase") { passphrase = it }
+    Secret(again, "Repeat passphrase") { again = it }
+    Text(
+        when {
+            passphrase != again && again.isNotEmpty() -> "The passphrases differ."
+            passphrase.isEmpty() -> "Without one, nobody has to unlock the key, but anyone with access to this account on the server can use it."
+            passphrase.length < MIN_PASSPHRASE -> "At least $MIN_PASSPHRASE characters."
+            else -> "PocketDev asks for it again after a restart of the server."
+        },
+        style = MaterialTheme.typography.bodySmall,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        SuggestedButton(
+            true, onClick = { onCreate(passphrase) },
+            enabled = passphrase == again && (passphrase.isEmpty() || passphrase.length >= MIN_PASSPHRASE),
+        ) { Text(if (passphrase.isEmpty()) "Create without passphrase" else "Create key") }
+        QuietButton(onClick = onCancel) { Text("Cancel") }
+    }
+}
+
+private const val MIN_PASSPHRASE = 8
 
 internal suspend fun openRepository(context: Context, settings: RepositorySettings, project: ProjectConfig, draft: Pair<String, String>? = null): Boolean {
     val endpoint = settings.endpoint(project.provider)

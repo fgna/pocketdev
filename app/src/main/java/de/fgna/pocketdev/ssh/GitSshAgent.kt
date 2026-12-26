@@ -44,7 +44,7 @@ object GitSshAgent {
         """.trimIndent(),
     )
 
-    private val findKey = shell(
+    internal val findKey = shell(
         """
         POCKETDEV_KEY=""
         for candidate in "@HOME/.ssh/id_ed25519" "@HOME/.ssh/id_rsa" "@HOME/.ssh/id_ecdsa"; do

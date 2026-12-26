@@ -1,6 +1,20 @@
 # GitHub and self-hosted Forgejo
 
-GitHub is the initial default. In **More → Git hosting**, enter the shared Forgejo base URL
+## GitHub
+
+The servers sign in to GitHub, not the phone. **More → Git hosting** shows for each server whether that works:
+
+1. **Set up GitHub key** creates an Ed25519 key in `~/.ssh` of that server and adds the host key that GitHub publishes. If a key is already there, PocketDev uses it and never replaces it.
+2. **Copy and open GitHub** copies the public key and opens the page for adding it to your account.
+3. **Check** signs in like Git does and names the account.
+
+The private key never leaves the server. PocketDev sends the passphrase once and does not store it; after a restart of the server, **Unlock** asks for it again. Use a key of its own for each server. If you lose one, you only have to delete that key on GitHub.
+
+If the server knows a different host key for github.com, PocketDev changes nothing and says so. The number of open pull requests and issues needs the command line tool `gh` in addition, see [Overview](overview.md#pull-requests-and-issues).
+
+## Forgejo
+
+GitHub is the initial default. Under **Forgejo** on the same page, tap **Set up** and enter the shared Forgejo base URL
 (e.g. `https://forge.example.org:3443/git`) and Git SSH port. Save, then reopen
 the page to choose Forgejo as the default. An optional access token with the
 `read:user` permission lets PocketDev check the sign-in. It is stored encrypted,

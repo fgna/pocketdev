@@ -128,7 +128,8 @@ fun PocketDevApp(
                 onTest = { withLanPermission { vm.testEditor() } },
                 onSave = {
                     withLanPermission {
-                        if (vm.saveEditor()) onNavigate(SettingsPage.SERVERS.title)
+                        // A new server for the open project settings leads back to them.
+                        if (vm.saveEditor() && !state.projectEditorOpen) onNavigate(SettingsPage.SERVERS.title)
                     }
                 },
             ) else if (state.projectEditorOpen) ProjectEditorPage(
@@ -141,6 +142,7 @@ fun PocketDevApp(
                 onSelectProfile = vm::selectActionProfile,
                 onSaveProfile = vm::saveActionProfile,
                 onChange = vm::updateProjectEditor,
+                onAddServer = { vm.openEditor(null) },
                 onDismiss = vm::closeProjectEditor,
                 onSave = vm::saveProjectEditor,
                 onDelete = vm::deleteEditedProject,
@@ -173,6 +175,17 @@ fun PocketDevApp(
                         onNavigate = onNavigate, onBack = onSettingsBack,
                     )
                     SettingsPage.GIT -> GitHostingPage(
+                        gitHub = {
+                            val access by vm.gitHubKeys.state.collectAsState()
+                            GitHubServers(
+                                state, access,
+                                onCheck = { withLanPermission { vm.gitHubKeys.check(it) } },
+                                onCreate = { server, passphrase -> withLanPermission { vm.gitHubKeys.create(server, passphrase) } },
+                                onTrust = { withLanPermission { vm.gitHubKeys.trustGitHub(it) } },
+                                onUnlock = { vm.openGitKeyUnlock(it.id) },
+                                onAddServer = { vm.openEditor(null) },
+                            )
+                        },
                         saved = state.repositories,
                         hasToken = state.hasForgejoToken,
                         forgejoStatus = state.forgejoStatus,
@@ -223,7 +236,7 @@ fun PocketDevApp(
                     else if (vm.prepareBranch(branch)) runWithLanPermission()
                 },
                 onCopy = { text -> copyText(context, text) },
-                onUnlockGitKey = vm::openGitKeyUnlock,
+                onUnlockGitKey = { vm.openGitKeyUnlock() },
                 onRefreshGitKey = vm::refreshGitKeyStatus,
                 onIssueDraft = {
                     val project = state.project

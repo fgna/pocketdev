@@ -1296,9 +1296,18 @@ class PocketDevViewModel(
         it.copy(pendingHostKeyFingerprint = null, pendingHostKeyServer = null, pendingHostKeyProjectId = null)
     }
 
-    fun openGitKeyUnlock() = updateState { state ->
-        state.copy(gitKeyUnlockServerId = state.profile?.id).let { open ->
-            state.profile?.let { open.withConnection(it.id) { copy(gitKeyMessage = null) } } ?: open
+    /** How each server signs in to GitHub. */
+    val gitHubKeys = GitHubKeys(
+        viewModelScope,
+        run = { server, command, stdin ->
+            repository.loadSecret(server.id)?.takeIf { it.isNotBlank() }?.let { executor.execute(server, it, command, stdinText = stdin).trackConnection(server) }
+        },
+        onChecked = ::refreshGitKeyStatus,
+    )
+
+    fun openGitKeyUnlock(serverId: String? = _state.value.profile?.id) = updateState { state ->
+        state.copy(gitKeyUnlockServerId = serverId).let { open ->
+            state.server(serverId)?.let { open.withConnection(it.id) { copy(gitKeyMessage = null) } } ?: open
         }
     }
 

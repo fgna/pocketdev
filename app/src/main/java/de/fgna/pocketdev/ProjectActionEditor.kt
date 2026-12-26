@@ -21,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import de.fgna.pocketdev.project.RepositorySettings
@@ -34,6 +35,7 @@ import de.fgna.pocketdev.project.AppFolder
 import de.fgna.pocketdev.project.ProjectWebPage
 import de.fgna.pocketdev.project.ActionProfileTemplates
 import de.fgna.pocketdev.ui.PocketDevPage
+import de.fgna.pocketdev.ui.QuietButton
 import java.util.UUID
 
 @Composable
@@ -47,6 +49,7 @@ internal fun ProjectEditorPage(
     onSelectProfile: (String) -> Unit,
     onSaveProfile: (String, Boolean) -> Unit,
     onChange: ((ProjectEditorState) -> ProjectEditorState) -> Unit,
+    onAddServer: () -> Unit,
     onDismiss: () -> Unit,
     onSave: () -> Unit,
     onDelete: () -> Unit,
@@ -80,6 +83,10 @@ internal fun ProjectEditorPage(
     ) {
         OutlinedTextField(modifier = Modifier.fillMaxWidth(), value = state.name, onValueChange = { value -> onChange { it.copy(name = value) } }, label = { Text("Name") }, singleLine = true)
         if (servers.size > 1) Text("Server", style = MaterialTheme.typography.titleSmall)
+        else Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Server · ${servers.firstOrNull()?.label ?: "none yet"}", modifier = Modifier.weight(1f))
+            QuietButton(onClick = onAddServer) { Text("Add server") }
+        }
         ServerPicker(servers, state.serverId) { id -> onChange { it.copy(serverId = id) } }
         OutlinedTextField(
             modifier = Modifier.fillMaxWidth(),
