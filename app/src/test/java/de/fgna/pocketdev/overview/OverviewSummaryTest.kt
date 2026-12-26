@@ -19,7 +19,6 @@ import de.fgna.pocketdev.ServiceStatus
 import de.fgna.pocketdev.SettingsMenu
 import de.fgna.pocketdev.nightshift.NightshiftState
 import de.fgna.pocketdev.project.ApkApp
-import de.fgna.pocketdev.ssh.LocalPortForwardState
 import de.fgna.pocketdev.ssh.SshProfile
 import de.fgna.pocketdev.ui.PocketDevTheme
 import de.fgna.pocketdev.ui.SuggestedKey
@@ -193,7 +192,7 @@ class OverviewSummaryTest {
             servers = listOf(SshProfile("devbox", username = "dev"), SshProfile("testbox", username = "dev", id = "two")),
             connections = mapOf("two" to ServerConnection(sshStatus = ServiceStatus(CheckState.FAILED))),
         )
-        compose.setContent { PocketDevTheme { Surface(color = MaterialTheme.colorScheme.background) { SettingsMenu(state, LocalPortForwardState.Stopped, NightshiftState(), 2, false, {}, { opened += it }, {}) } } }
+        compose.setContent { PocketDevTheme { Surface(color = MaterialTheme.colorScheme.background) { SettingsMenu(state, NightshiftState(), 2, false, {}, { opened += it }, {}) } } }
         picture("more-new")
         compose.onNodeWithText("2 open").assertExists()
         compose.onNodeWithText("1 of 2 not connected").performClick()

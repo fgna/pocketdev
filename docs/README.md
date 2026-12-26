@@ -16,7 +16,7 @@ The [README](../README.md) gives the overview and shows the way [from an issue t
 | [Reaching your server while away](remote-access.md) | VPN and server address |
 | [GitHub and Forgejo](git-hosting.md) | SSH keys for GitHub, and a self-hosted Forgejo |
 | [Git key](git-key-agent.md) | Unlock the Git SSH key on the server |
-| [SSH tunnel](ssh-browser-auth.md) | Sign in to command line tools with the browser |
+| [Signing in Codex and Claude](agent-sign-in.md) | With a link and a code |
 
 ## Tests and coding agents
 
