@@ -1,1 +1,1 @@
-Control your remote development server securely from Android.
+Git-native, mobile-first workflows for AI-assisted development.
