@@ -1,7 +1,11 @@
 package de.fgna.pocketdev.ssh
 
 /** Captures the echoed command and its output only when the shell confirms the boundaries. */
-internal class TerminalCommandTranscript {
+internal class TerminalCommandTranscript(username: String = "") {
+    // Match account prompts such as user@host:~$ and fish's user@host ~/work> at the start of the echo.
+    private val accountPrompt = username.takeIf(String::isNotBlank)?.let {
+        Regex("""\A${Regex.escape(it)}@[^\s>$#%]*?(?: [^\s>$#%]+)?[:>$#%][ \t]""")
+    }
     private var running = false
     private var command: String? = null
 
@@ -11,7 +15,9 @@ internal class TerminalCommandTranscript {
     fun onActivity(activity: ShellActivity, screen: TerminalScreen) {
         when (activity) {
             ShellActivity.RUNNING -> {
-                command = screen.echoedCommand()?.trimEnd()?.takeIf(String::isNotBlank)
+                command = screen.echoedCommand()?.let { echoed ->
+                    accountPrompt?.find(echoed)?.let { echoed.substring(it.range.last + 1) } ?: echoed
+                }?.trimEnd()?.takeIf(String::isNotBlank)
                 screen.commandStarted()
                 running = true
             }

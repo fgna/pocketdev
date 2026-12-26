@@ -96,7 +96,7 @@ class TerminalController(private val application: Application, private val scope
         val previous = session
         // Closing an SSH socket may block; never perform it from a Compose callback.
         cleanupScope.launch { previous.close() }
-        val current = PtyTerminalSession()
+        val current = PtyTerminalSession(profile.username)
         val currentScreen = TerminalScreen(viewport.first, viewport.second)
         // A new shell knows nothing of the lost one, but what that one said stays readable above it.
         val earlier = _state.value.output

@@ -345,7 +345,11 @@ internal fun TerminalCopyMenu(state: PtyTerminalState, onCopy: (String) -> Unit)
     var expanded by remember(state.session) { mutableStateOf(false) }
     Box {
         IconButton(onClick = { expanded = true }) {
-            Icon(painterResource(R.drawable.ic_more), contentDescription = "Copy terminal text")
+            Icon(
+                painterResource(R.drawable.ic_more),
+                contentDescription = "Copy terminal text",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             val command = state.lastCommandAndOutput
