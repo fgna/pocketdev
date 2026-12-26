@@ -77,7 +77,9 @@ class NightshiftTest {
         private var nightly = ""
         /** Versions before the model choice say nothing about models. */
         var old: () -> Boolean = { false }
-        private val models = JSONObject().put("claude", JSONObject().put("model", "").put("review_model", ""))
+        /** Versions with the model choice, but without one for each effort. */
+        fun withoutEfforts() { models.getJSONObject("claude").remove("models") }
+        private val models = JSONObject().put("claude", JSONObject().put("model", "").put("review_model", "").put("models", JSONObject()))
         var roles = JSONObject().put("implementer", "auto").put("reviewer", "auto")
         /** Holds back answers about the board, but not to actions. */
         @Volatile var slow: java.util.concurrent.CountDownLatch? = null
@@ -113,7 +115,7 @@ class NightshiftTest {
             when (path) {
                 "/api/run" -> active = body.getBoolean("start") && !endsAtOnce
                 "/api/roles" -> if (body.getString("implementer") == body.getString("reviewer") && models.optJSONObject(body.getString("reviewer"))?.optString("review_model").isNullOrEmpty()) return 400 to JSONObject().put("error", "To review its own work, claude needs a review_model.") else roles = body
-                "/api/models" -> models.put(body.getString("agent"), JSONObject().put("model", body.getString("model")).put("review_model", body.getString("review_model")))
+                "/api/models" -> models.put(body.getString("agent"), JSONObject().put("model", body.getString("model")).put("review_model", body.getString("review_model")).put("models", body.optJSONObject("models")))
                 "/api/queue" -> cards.first { it.getInt("number") == body.getInt("number") }.put("column", if (body.getBoolean("queued")) "queued" else "open").put("question", false)
                 "/api/merge" -> cards.first { it.getInt("number") == body.getInt("number") }.put("column", "merged").put("ready", false)
             }
@@ -218,11 +220,21 @@ class NightshiftTest {
                 click("Never ▾"); click("Sonnet"); sent(9)
                 waitFor("Sonnet ▾")
                 picture("n3")
-                assertEquals("""{"agent":"claude","model":"opus","review_model":"sonnet"}""", board.requests[8].second.toString())
+                assertEquals("""{"agent":"claude","model":"opus","review_model":"sonnet","models":{}}""", board.requests[8].second.toString())
                 click("Opus ▾"); click("Other…")
                 compose.onNode(hasSetTextAction()).performTextReplacement("claude-x")
                 click("Save"); sent(10)
                 waitFor("claude-x ▾")
+
+                // One tap chooses a model for each effort, without the one that reviews.
+                click("Use Haiku, Opus"); sent(11)
+                assertEquals("""{"instant":"haiku","high":"opus"}""", board.requests[10].second.getJSONObject("models").toString())
+                waitFor("Same as high ▾")
+                picture("n5")
+                click("Haiku ▾")
+                compose.onNodeWithText("Sonnet").assertDoesNotExist()
+                click("None"); sent(12)
+                assertEquals("""{"high":"opus"}""", board.requests[11].second.getJSONObject("models").toString())
                 click("Nightshift")
                 waitFor("No run is active")
 
@@ -441,6 +453,29 @@ class NightshiftTest {
                 waitFor("Name a model to let Claude review its own work")
                 waitFor("Nightshift is up to date.")
                 compose.onNode(hasText("Update Nightshift")).assertDoesNotExist()
+            }
+        }
+    }
+
+    @Test fun aVersionWithoutModelsForEachEffortKeepsWorking(): Unit = LocalSshd().use { sshd ->
+        FakeBoard().use { board ->
+            install(sshd, "echo '${board.url}'")
+            board.withoutEfforts()
+            SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+            app.getSharedPreferences("pocketdev-nightshift", Context.MODE_PRIVATE).edit().putBoolean("enabled", true).commit()
+            ActivityScenario.launch(InteractiveMainActivity::class.java).use {
+                fun waitFor(text: String) = compose.waitUntilAtLeastOneExists(hasText(text, substring = true), 90_000)
+                fun click(matcher: SemanticsMatcher) {
+                    val button = matcher and hasClickAction() and isEnabled()
+                    compose.waitUntilAtLeastOneExists(button, 90_000)
+                    compose.onAllNodes(button).onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+                }
+                click(hasText("More")); click(hasText("Nightshift") and hasText("On"))
+                waitFor("cannot choose a model for each effort yet"); waitFor("Update Nightshift")
+                compose.onNode(hasText("effort: high")).assertDoesNotExist()
+                click(hasText("Default ▾")); click(hasText("Opus"))
+                waitFor("Opus ▾")
+                assertEquals("""{"agent":"claude","model":"opus","review_model":""}""", board.requests.single().second.toString())
             }
         }
     }

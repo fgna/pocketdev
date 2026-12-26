@@ -96,7 +96,8 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
         act("/api/roles", JSONObject().put("implementer", implementer).put("reviewer", reviewer), "Saved. It applies from the next item.")
 
     fun setModels(models: AgentModels) = act(
-        "/api/models", JSONObject().put("agent", models.agent.id).put("model", models.model).put("review_model", models.review),
+        "/api/models", JSONObject().put("agent", models.agent.id).put("model", models.model).put("review_model", models.review)
+            .apply { models.byEffort?.let { put("models", JSONObject(it)) } },
         "Saved. It applies from the next run.",
     )
 
@@ -120,7 +121,7 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
                 val output = run(GitSshAgent.wrap(NightshiftScripts.update()))
                 // The setup also reports problems of the configuration. Whether the update worked is up to the board.
                 val board = NightshiftBoard.parse(NightshiftScripts.parse(run(NightshiftScripts.load(false))), "")
-                if (board.models == null) {
+                if (board.models?.all { it.byEffort != null } != true) {
                     _state.update { it.copy(updateLog = output.trim().lines().takeLast(LOG_LINES).joinToString("\n")) }
                     error("The update did not lead to a current version.")
                 }
