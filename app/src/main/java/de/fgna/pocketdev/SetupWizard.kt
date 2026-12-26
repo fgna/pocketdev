@@ -74,7 +74,7 @@ internal fun SetupWizard(
         ) {
             if (step == 0) {
                 Text("Your development server", style = MaterialTheme.typography.titleLarge)
-                Text("PocketDev connects directly over SSH. Nothing needs to be installed on the server.", style = MaterialTheme.typography.bodyMedium)
+                Text("Manage Git workflows, coding agents and builds from your phone. PocketDev connects directly over SSH without a custom server daemon.", style = MaterialTheme.typography.bodyMedium)
                 SshProfileFields(state.editor, state.keepsStoredSecret, onEditor)
                 ServiceStatusRow("SSH server", sshStatus)
             } else {
