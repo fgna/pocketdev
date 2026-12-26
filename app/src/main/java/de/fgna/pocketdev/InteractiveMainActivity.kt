@@ -56,12 +56,14 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import de.fgna.pocketdev.artifact.InstallFailures
 import de.fgna.pocketdev.nightshift.NightshiftScreen
+import de.fgna.pocketdev.nightshift.open
 import de.fgna.pocketdev.nightshift.NightshiftState
 import de.fgna.pocketdev.nightshift.NightshiftViewModel
 import de.fgna.pocketdev.nightshift.NightshiftWatch
 import de.fgna.pocketdev.ssh.SshjCommandExecutor
 import de.fgna.pocketdev.ssh.PtyActivityRegistry
 import de.fgna.pocketdev.ssh.InputPromptDetector
+import de.fgna.pocketdev.project.GitProvider
 import de.fgna.pocketdev.project.gitHubRepositories
 import de.fgna.pocketdev.overview.OverviewScreen
 import de.fgna.pocketdev.overview.OverviewViewModel
@@ -359,7 +361,14 @@ private fun PocketDevInteractiveApp(
                 onNavigate = ::navigate,
             )
         } else if (showNightshift) {
-            NightshiftScreen(nightshift, nightshiftState, state.projects.gitHubRepositories(), ::navigate)
+            NightshiftScreen(nightshift, nightshiftState, state.projects.gitHubRepositories(), ::navigate) { steps ->
+                val project = state.projects.firstOrNull { it.provider == GitProvider.GitHub && it.githubRepository.equals(steps.repository, ignoreCase = true) }
+                if (project != null) {
+                    vm.selectProject(project.id)
+                    showNightshift = false
+                    acceptanceProjectId = project.id
+                } else open(context, "https://github.com/${steps.repository}/issues/${steps.number}")
+            }
         } else if (showOverview) {
             fun leaveFor(open: () -> Unit) {
                 open()

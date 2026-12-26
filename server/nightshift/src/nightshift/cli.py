@@ -21,7 +21,7 @@ from nightshift.config import OPENCODE
 from nightshift.control import watch_clock
 from nightshift.git import Git, GitError
 from nightshift.github import GitHub, GitHubError, has_label
-from nightshift.item import MARKER, WARNING, Item, Stop, clean, close_merged
+from nightshift.item import MARKER, WARNING, Item, Stop, clean, close_merged, leave_steps
 from nightshift.quota import Quota
 from nightshift.repos import add, remove
 from nightshift.records import record, records, results
@@ -56,14 +56,17 @@ def process(cfg, gh, data: Path, quota: Quota, slug: str, entry: dict, echo=prin
     notes = "".join(f"\n- {clean(note)}" for note in item.notes)
     # Whatever else used the subscription meanwhile counts too, and after a reset nothing can be said.
     used = {name: round(now - before[name], 1) for name, now in quota.week().items() if now >= before.get(name, 101)}
-    record(data, slug, entry, outcome, code=code, reason=reason, pull=pull, head=item.head,
+    steps = item.owner_steps()
+    record(data, slug, entry, outcome, code=code, reason=reason, pull=pull, head=item.head, steps=steps,
            notes=item.notes, model=item.model, effort=item.effort, used=used, implementer=item.writer, reviewer=item.reviewer,
            corrections=item.corrections, tokens=item.tokens, minutes=round((time.monotonic() - start) / 60, 1))
     echo(f"  {outcome}{': ' + reason if reason else ''}")
     try:
         if outcome == "merged":
-            gh.comment(slug, pull, f"**Nightshift merged this.** {item.checks}\n{notes}\n\n{MARKER}")
+            left = "\nLeft for you:" + "".join(f"\n- {step}" for step in steps) + "\n" if steps else ""
+            gh.comment(slug, pull, f"**Nightshift merged this.** {item.checks}\n{left}{notes}\n\n{MARKER}")
             close_merged(gh, cfg.label, slug, number, item.branch)
+            leave_steps(gh, slug, pull, steps)
         elif outcome == "stopped":
             text = f"**Nightshift stopped:** {reason.replace('@', '@' + chr(0x200b))}\n"
             if details:

@@ -86,6 +86,8 @@ Only one thing blocks: **a check fails because of the change.** The agent then c
 | The reviewer finds something small, such as a rare edge case or a missing test for a detail | merged with a note |
 | The rules cannot be read | the configured `test` runs, with a note |
 
+If something is left that only you can do, such as registering the app with a service, Nightshift merges anyway and adds the step to the issue `Acceptance: steps left for you`. PocketDev shows it on the Nightshift page and under **Owner checks**.
+
 If no check can pass on the default branch either, the item stops as before, because nothing would have been tested. `nightshift test` runs every check on the default branch and shows this beforehand.
 
 To tell new failures from old ones, Nightshift compares the lines in which Gradle, pytest, Playwright, Jest, Go and similar tools name a failed test. If a tool names none, a check that is red on the default branch says nothing about the change. Keep the default branch green on this host, or the warning ⚠ in the merge comment and on the board stays.

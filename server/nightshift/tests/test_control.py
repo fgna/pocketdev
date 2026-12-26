@@ -115,6 +115,55 @@ def test_ready_item_is_merged_from_the_board_but_only_the_reviewed_commit(world)
         found.merge("o/r", 7)
 
 
+def steps(world):
+    return next((i for i in world.gh.items.values() if i["title"] == "Acceptance: steps left for you"), None)
+
+
+def test_steps_for_the_owner_are_collected_and_nothing_waits_for_them(world):
+    for number in (7, 8):
+        world.gh.add(number)
+    first = "Done.\n- **OWNER:** Register the app, see #3 and @someone\nOWNER: Add the key\nOWNER: Third\nOWNER: Fourth"
+    world.run(claude=[{**WRITE, "answer": first}, {"shell": "echo b > other", "answer": "OWNER: Sign in"}], codex=[APPROVE] * 2)
+    assert len(world.gh.merged) == 2 and world.gh.labels(7) == ["nightshift-merged"]
+    issue, body = steps(world), steps(world)["body"]
+    assert body.index("### From #100") < body.index("Register") < body.index("### From #101") < body.index("Sign in")
+    assert body.count("- [ ] ") == 4 and "Fourth" not in body and "#3" not in body and "@someone" not in body
+    assert any("Left for you:" in text and "Add the key" in text for n, text in world.gh.said if n == 100)
+    _, found = make(world)
+    assert found.state()["steps"] == [{"repo": "o/r", "number": issue["number"], "count": 4}]
+    issue["body"] = body.replace("[ ]", "[x]")
+    assert found.state(fresh=True)["steps"] == []
+
+
+def test_without_steps_there_is_no_issue_and_an_issue_of_a_stranger_is_not_used(world):
+    world.gh.add(7)
+    world.run(claude=[WRITE], codex=[APPROVE])
+    assert not steps(world)
+    world.gh.add(3, title="Acceptance: steps left for you", body="- [ ] Mine", login="stranger", association="NONE")
+    world.gh.remove_label("o/r", 3, "nightshift")
+    world.gh.add(8)
+    world.run(claude=[{"shell": "echo b > other", "answer": "OWNER: Sign in"}], codex=[APPROVE])
+    assert world.gh.items[3]["body"] == "- [ ] Mine"
+    _, found = make(world)
+    assert [s["count"] for s in found.state()["steps"]] == [1]
+
+
+def test_steps_are_kept_until_the_owner_or_a_later_run_merges(world):
+    world.repo += "merge = false\n"
+    for number, shell in ((7, "echo a > one"), (8, "echo b > two")):
+        world.gh.add(number)
+        assert world.run(claude=[{"shell": shell, "answer": f"OWNER: Step {number}"}], codex=[APPROVE])["code"] == "manual"
+    assert not steps(world)
+    world.gh.prs[100]["title"] = "Task"
+    make(world)[1].merge("o/r", 7)
+    assert "### From #100\n- [ ] Step 7" in steps(world)["body"]
+    world.repo = world.repo.replace("merge = false\n", "")
+    world.gh.add_label("o/r", 8, "nightshift")
+    world.gh.remove_label("o/r", 8, "nightshift-stopped")
+    assert world.run(claude=[], codex=[APPROVE] * 2)["outcome"] == "merged"
+    assert "### From #101\n- [ ] Step 8" in steps(world)["body"]
+
+
 def test_stopped_item_that_was_not_approved_cannot_be_merged(world):
     world.gh.add(7)
     world.run(claude=[{"answer": "nothing"}])

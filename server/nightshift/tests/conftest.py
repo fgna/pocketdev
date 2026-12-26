@@ -92,6 +92,13 @@ class FakeGitHub:
     def comment(self, slug, n, body): self.said.append((n, body))
     def delete_branch(self, slug, branch): sh(f"git branch -D {branch}", self.remote)
     def labels(self, n): return [label["name"] for label in self.items[n]["labels"]]
+    def write_issue(self, slug, n, title, body):
+        if not n:
+            n = 200 + len(self.items)
+            self.add(n)
+            self.items[n]["labels"] = []
+        self.items[n].update(title=title, body=body)
+
     def add_label(self, slug, n, label): self.items[n]["labels"].append({"name": label})
 
     def open_items(self, slug): return [i for i in self.items.values() if i["state"] == "open"]

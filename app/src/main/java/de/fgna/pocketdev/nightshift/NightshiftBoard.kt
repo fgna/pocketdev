@@ -84,6 +84,11 @@ data class AgentModels(
 /** Runs that start by themselves before capacity expires. [note] says when and why the next one does. */
 data class SpareStart(val on: Boolean, val note: String)
 
+/** What only the owner can do after merges in [repository]. It is collected in issue [number] and blocks nothing. */
+data class OwnerSteps(val repository: String, val number: Int, val count: Int) {
+    val inWords get() = "Left for you in ${repository.substringAfter('/')}: $count ${if (count == 1) "step" else "steps"}"
+}
+
 /** What Nightshift's own board shows. */
 data class NightshiftBoard(
     val items: List<BoardItem>,
@@ -107,6 +112,7 @@ data class NightshiftBoard(
     val byRepository: List<Results> = emptyList(),
     /** PocketDev brings its own version along and only knows that one. Empty for older ones. */
     val version: String = "",
+    val ownerSteps: List<OwnerSteps> = emptyList(),
 ) {
     /** Open issues that can be queued, each with what it lacks. */
     val candidates: List<BoardItem> = items.filter { it.column == Column.OPEN && it.canQueue && it.gap != null }
@@ -195,6 +201,7 @@ data class NightshiftBoard(
                 }.orEmpty(),
                 byRepository = json.optJSONObject("results")?.optJSONArray("repos")?.objects()?.map { results(it, it.optString("repo").substringAfter('/')) }.orEmpty(),
                 version = json.optString("version"),
+                ownerSteps = json.optJSONArray("steps").objects().map { OwnerSteps(it.getString("repo"), it.getInt("number"), it.getInt("count")) },
                 spare = json.optJSONObject("spare")?.let { SpareStart(it.optBoolean("on"), it.optString("note")) } ?: SpareStart(false, ""),
             )
         }

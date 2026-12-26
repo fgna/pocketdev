@@ -19,7 +19,7 @@ from nightshift.agents import sandbox_problem
 from nightshift.config import EFFORTS, SUBSCRIPTIONS
 from nightshift.control import run_active
 from nightshift.github import GitHubError, has_label
-from nightshift.item import CLOSES, MARKER, WARNING, close_merged, trusted
+from nightshift.item import CLOSES, MARKER, WARNING, close_merged, leave_steps, own_steps, trusted
 from nightshift.quota import Quota, choice, choose, choose_models
 from nightshift.records import record, records, results, share
 
@@ -122,11 +122,15 @@ class Board:
             running = (current["repo"], current["number"])
         if fresh or self.problem is None:
             self.problem = sandbox_problem(self.cfg)
-        errors = [self.problem] if self.problem else []
+        errors, left = [self.problem] if self.problem else [], []
 
         def load(slug: str) -> list[dict]:
             try:
-                return cards(self.cfg, slug, *self.fetch(slug, fresh), last, running)
+                opened, closed = self.fetch(slug, fresh)
+                issue = own_steps(opened)
+                if count := len(re.findall(r"^- \[ \] ", issue["body"] or "", re.M)) if issue else 0:
+                    left.append({"repo": slug, "number": issue["number"], "count": count})
+                return cards(self.cfg, slug, opened, closed, last, running)
             except GitHubError as exc:
                 errors.append(str(exc))
                 return []
@@ -139,6 +143,7 @@ class Board:
         failed = {(r["repo"], r["number"]) for r in recent if r["outcome"] == "error"}  # not again on the same day
         waiting = any(c["column"] == "queued" and (c["repo"], c["number"]) not in failed for c in found)
         return {"version": PAGE.parents[1].name, "cards": sorted(found, key=lambda c: c["updated"] or "", reverse=True), "errors": errors,
+                "steps": sorted(left, key=lambda s: s["repo"]),
                 "repos": list(self.cfg.repos), "quota": self.quota.overview(),
                 "roles": choice(self.cfg, self.data), "nightly": control.nightly(self.data),
                 "spare": self.spare(waiting, active),
@@ -234,6 +239,7 @@ class Board:
                                 "minutes") if k in row})
         close_merged(self.gh, self.cfg.label, slug, number, pull["head"]["ref"])
         self.forget(slug)
+        leave_steps(self.gh, slug, row["pull"], row.get("steps", []))
 
     def forget(self, slug: str) -> None:
         with self.lock:

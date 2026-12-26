@@ -135,6 +135,17 @@ class AcceptanceTest {
         await { !state.loading }
     }
 
+    /** Written by leave_steps in server/nightshift. */
+    @Test fun stepsLeftByNightshiftAreOwnerChecks() {
+        val body = "Nightshift merged these changes.\n\n### From #17\n- [ ] Register the app with the service\n\n### From #21\n- [x] Done\n- [ ] Add the key"
+        val json = com.google.gson.JsonArray().apply {
+            add(com.google.gson.JsonObject().apply { addProperty("number", 19); addProperty("title", "Acceptance: steps left for you"); addProperty("body", body) })
+        }.toString()
+        val items = AcceptanceIssue.parse(json).single().items
+        assertEquals(listOf("Register the app with the service", "Add the key"), items.map { it.text })
+        assertEquals(listOf(setOf(17), setOf(21)), items.map { it.references })
+    }
+
     @Test fun resultsReachTheIssueOnlyAsReviewed() = withProject { sshd ->
         load { vm.refresh("app") }
         assertNull(state.error)

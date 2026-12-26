@@ -12,6 +12,8 @@ From open GitHub issues whose title starts with `Acceptance:` or with a tag such
 - [ ] **Totals:** the sums are right. Covered by check `unit`.
 ```
 
+[Nightshift](nightshift.md) uses this too: what only you can do after one of its merges is in `Acceptance: steps left for you`.
+
 `gh` has to be signed in on the server. Forgejo is not supported.
 
 ## Which version

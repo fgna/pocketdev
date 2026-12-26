@@ -78,7 +78,7 @@ import kotlinx.coroutines.delay
 private const val FOLLOW_MS = 15_000L
 
 @Composable
-internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, projects: List<String>, onNavigate: (String) -> Unit) {
+internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, projects: List<String>, onNavigate: (String) -> Unit, onOwnerSteps: (OwnerSteps) -> Unit) {
     val owner = LocalLifecycleOwner.current
     val context = LocalContext.current
     val active = state.board?.active == true
@@ -169,7 +169,7 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, p
                 item(key = "run") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Section("Run")
-                        RunCard(board, state.acting, mayStandOut = next == null && !needsModel && !state.outdated, vm, onNavigate, onQueue = { queueing = true }) { choosing = true }
+                        RunCard(board, state.acting, mayStandOut = next == null && !needsModel && !state.outdated, vm, onNavigate, onOwnerSteps, onQueue = { queueing = true }) { choosing = true }
                         Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                             lists.forEach { entry -> FilterChip(entry == selected, { column = entry }, { Text("${entry.label} ${shown.count { it.column == entry }}") }) }
                         }
@@ -210,7 +210,7 @@ private fun Line(text: String, expanded: Boolean? = null, enabled: Boolean = tru
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RunCard(board: NightshiftBoard, acting: Boolean, mayStandOut: Boolean, vm: NightshiftViewModel, onNavigate: (String) -> Unit, onQueue: () -> Unit, onRepositories: () -> Unit) = Card {
+private fun RunCard(board: NightshiftBoard, acting: Boolean, mayStandOut: Boolean, vm: NightshiftViewModel, onNavigate: (String) -> Unit, onOwnerSteps: (OwnerSteps) -> Unit, onQueue: () -> Unit, onRepositories: () -> Unit) = Card {
     var choosingTime by remember { mutableStateOf(false) }
     var showLog by rememberSaveable { mutableStateOf(false) }
     var showAgents by rememberSaveable { mutableStateOf(false) }
@@ -254,6 +254,7 @@ private fun RunCard(board: NightshiftBoard, acting: Boolean, mayStandOut: Boolea
         Text("In the last run, the login of ${loggedOut.label} on the server was missing or expired.$login", style = MaterialTheme.typography.bodyMedium)
         QuietButton(onClick = { onNavigate("Terminal") }) { Text("Open terminal") }
     } else if (shortage == null) board.notAvailable?.let { Quiet("Last run: $it") }
+    board.ownerSteps.forEach { steps -> Line(steps.inWords) { onOwnerSteps(steps) } }
     board.candidates.takeIf { it.isNotEmpty() }?.let { found -> Line("Queue issues: ${found.count { it.gap.isNullOrEmpty() }} ready", onClick = onQueue) }
     Line(board.rolesInWords, showAgents, onClick = { showAgents = !showAgents })
     if (showAgents) Roles(board, acting, vm::choose)

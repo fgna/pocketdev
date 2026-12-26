@@ -19,6 +19,8 @@ Rules:
   that starts with `QUESTION:`. Do not use this for anything you can find out or decide yourself, or for its size.
 
 Finish with at most ten lines: what changed, what you decided, how you tested it, what is untested or still open.
+Only if a part cannot work before the owner does something that needs their own account or device, such as registering
+the app with a service, add one line for each step that starts with `OWNER:`, at most three. No tests or checks.
 """
 
 
