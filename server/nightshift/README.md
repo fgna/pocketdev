@@ -170,7 +170,9 @@ board_host = "192.168.1.2"
 
 ## When this project counts as a success
 
-At least 80 % of 20 or more queued items across several repositories are merged. `nightshift report` counts every item that was ever queued. No new features are added before that. If the goal is missed, the project ends.
+The goal is to merge at least 80 % of 20 or more items across several repositories without help. `nightshift report` gives two rates. The first includes all merges, even those finished by the owner on the board. The second counts merges without a recorded stop. A stop before `--since` still counts. Automatic corrections and quota waits do not count as stops. Both rates exclude withdrawn items. The log cannot tell whether someone helped outside Nightshift.
+
+No new features are added before that. If the goal is missed, the project ends.
 
 ## Development
 
