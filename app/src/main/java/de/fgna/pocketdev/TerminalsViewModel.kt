@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import de.fgna.pocketdev.ssh.PtyTerminalSession
 import de.fgna.pocketdev.ssh.SshProfile
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -14,7 +15,23 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /** Where a terminal starts. [tabId] is the workspace tab it was opened from. */
-data class TerminalPlace(val tabId: String, val name: String, val profile: SshProfile, val directory: String)
+data class TerminalPlace(val tabId: String, val name: String, val profile: SshProfile, val directory: String) {
+    companion object {
+        fun homeOf(server: SshProfile) = TerminalPlace(serverSessionId(server.id), server.label, server, PtyTerminalSession.HOME)
+    }
+}
+
+/** A server that a new terminal can connect to. [problem] says why it cannot. */
+data class TerminalServer(val profile: SshProfile, val problem: String? = null)
+
+/** The servers for a new terminal. The first one is [current]. */
+internal fun PocketDevState.terminalServers(current: String): List<TerminalServer> = servers.sortedByDescending { it.id == current }.map {
+    TerminalServer(it, when {
+        it.hostKeySha256.isBlank() -> "Check it under Servers first"
+        !connection(it.id).hasSecret -> "No sign-in data"
+        else -> null
+    })
+}
 
 data class OpenTerminal(val id: Int, val title: String, val place: TerminalPlace, val controller: TerminalController)
 
@@ -28,6 +45,8 @@ data class TerminalsState(
     val useTextField: Boolean = false,
 ) {
     val selected: OpenTerminal? get() = open.firstOrNull { it.id == selectedId }
+    /** Only then the server says something about a terminal. */
+    val severalServers: Boolean get() = open.map { it.place.profile.id }.distinct().size > 1
     val full: Boolean get() = open.size >= MAXIMUM
 
     companion object {

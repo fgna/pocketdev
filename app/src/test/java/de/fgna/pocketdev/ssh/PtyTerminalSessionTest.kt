@@ -19,8 +19,13 @@ class PtyTerminalSessionTest {
         assertTrue(script.startsWith("cd '/home/dev/it'\\''s-work' || "))
     }
 
+    @Test fun startsAtHomeWithoutKnowingItsPath() {
+        assertTrue(PtyTerminalSession.projectStartupCommand("~").startsWith("cd || "))
+        assertTrue(PtyTerminalSession.projectStartupCommand("~", fish = true).startsWith("cd && exec fish "))
+    }
+
     @Test fun rejectsRelativeAndMultilineProjectPaths() {
-        for (directory in listOf("../repo", "repo", "/tmp\nbad", "/tmp\rbad")) {
+        for (directory in listOf("../repo", "repo", "~/repo", "/tmp\nbad", "/tmp\rbad")) {
             assertThrows(IllegalArgumentException::class.java) {
                 PtyTerminalSession.projectStartupCommand(directory)
             }
