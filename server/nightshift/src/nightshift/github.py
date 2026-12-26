@@ -111,4 +111,8 @@ class GitHub:
                  {"sha": head, "merge_method": "squash", "commit_title": title})
 
     def delete_branch(self, slug: str, branch: str) -> None:
-        self.api("DELETE", f"repos/{slug}/git/refs/heads/{quote(branch)}")
+        try:
+            self.api("DELETE", f"repos/{slug}/git/refs/heads/{quote(branch)}")
+        except GitHubError as exc:
+            if "Reference does not exist" not in str(exc):  # GitHub can delete merged branches itself
+                raise

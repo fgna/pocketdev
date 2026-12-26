@@ -155,7 +155,7 @@ class Board:
                                   "review_model": getattr(self.cfg, name).review_model,
                                   "models": getattr(self.cfg, name).models} for name in SUBSCRIPTIONS},
                 "results": results(last.values()),
-                "run": {"active": active, "status": self.status() if active else ""},
+                "run": {"active": active, "status": self.status(active, waiting)},
                 "day": {name: sum(r["outcome"] == name for r in recent) for name in ("merged", "stopped")}}
 
     def spare(self, waiting: bool, active: bool) -> dict:
@@ -192,11 +192,17 @@ class Board:
         except Exception as exc:  # the clock must go on for the nightly run
             print(f"Run with spare capacity: {exc}", flush=True)
 
-    def status(self) -> str:
+    def status(self, active: bool, waiting: bool) -> str:
+        """What the run does, or why the last one ended although something is queued."""
         try:
-            return (self.data / "status").read_text()
+            text = (self.data / "status").read_text()
         except OSError:
             return ""
+        if active:
+            return text
+        if not waiting or not text or text.startswith(("Finished.", "Nothing is queued.")):
+            return ""
+        return text.removeprefix("Run ended: ") if text.startswith(("Run ended: ", "Time limit")) else f"Ended unexpectedly at: {text}"
 
     def queue(self, slug: str, number: int, wanted: bool, first: bool = False, answer: str = "") -> None:
         """Queue an item, with an answer to its question, or take it back. ValueError if a run would refuse it."""

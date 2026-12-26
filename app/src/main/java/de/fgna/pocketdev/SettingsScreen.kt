@@ -305,18 +305,22 @@ internal fun NightshiftPage(
 private fun WeeklyResets(nightshift: NightshiftState, onReset: (Agent, WeeklyReset?) -> Unit) {
     val board = nightshift.board ?: return
     var editing by remember { mutableStateOf<Agent?>(null) }
+    var changed by remember { mutableStateOf<String?>(null) }
     Text("Weekly reset", style = MaterialTheme.typography.titleMedium)
     Text(
         "Set it only if a subscription reports the wrong time, for example after you have used a limit reset. Nightshift then plans with your time.",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+    if (nightshift.outdated) Text("Update Nightshift above first. The version on the server does not know this setting.", color = MaterialTheme.colorScheme.error)
+    // The same as further up, which may be out of sight here.
+    else changed?.let { if (!nightshift.acting) Text(nightshift.error ?: it, color = if (nightshift.error == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error) }
     board.agents.filter { it.id != "local" && it.maxUsd == null }.forEach { agent ->
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(agent.label, modifier = Modifier.weight(1f))
-            QuietButton(onClick = { editing = agent }, enabled = !nightshift.acting) { Text(agent.reset?.inWords ?: "As reported") }
+            QuietButton(onClick = { editing = agent }, enabled = !nightshift.acting && !nightshift.outdated) { Text(agent.reset?.inWords ?: "As reported") }
         }
     }
-    editing?.let { agent -> ResetDialog(agent, { editing = null }) { editing = null; onReset(agent, it) } }
+    editing?.let { agent -> ResetDialog(agent, { editing = null }) { editing = null; changed = "Saved for ${agent.label}."; onReset(agent, it) } }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

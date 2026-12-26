@@ -335,8 +335,16 @@ class Item:
         return result
 
     def attempt(self, command: str, name: str, key: tuple = ()) -> str:
-        if not command or (result := self.shell(command, name)).ok:
-            return ""
+        for again in (False, True):
+            before = proc.killed_for_memory()
+            if not command or (result := self.shell(command, name)).ok:
+                return ""
+            if proc.killed_for_memory() == before:
+                break
+            if again:
+                raise Stop("memory", f"The server ran out of memory twice during `{command}`. End other builds there first.")
+            self.echo("  the server ran out of memory; testing again in a minute")
+            time.sleep(60)
         found = failures(result.out + "\n" + result.err) | ({"timed out"} if result.timed_out else set())
         self.failed[key] = found & self.failed.get(key, found)  # once is flaky
         state = "timed out" if result.timed_out else f"ended with exit code {result.code}"

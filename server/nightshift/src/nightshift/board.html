@@ -158,7 +158,7 @@ function drawAgents() {
 function drawRun() {
   const {active, status} = state.run, button = $("#run button");
   const night = state.nightly ? `Next run tonight at ${state.nightly}` : "No run is active";
-  $("#run p").textContent = active ? status || "Running" : [night, state.spare.note.replace("{at}",
+  $("#run p").textContent = active ? status || "Running" : [night, status && `Last run: ${status}`, state.spare.note.replace("{at}",
     new Date(state.spare.at * 1000).toLocaleString([], {weekday: "short", hour: "2-digit", minute: "2-digit"}))].filter(Boolean).join(". ");
   button.textContent = active ? "Stop" : "Start now";
   button.className = active ? "" : "primary";

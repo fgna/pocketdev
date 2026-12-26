@@ -32,11 +32,12 @@ def start(data: Path, *options: str) -> None:
     """A unit of its own, so a run survives a restart of the board. The login shell finds the agents.
 
     KillMode=mixed: only Nightshift gets the stop signal, so it can save the work and end the agent itself.
+    OOMPolicy=continue: a test that is killed for lack of memory does not end the run.
     """
     if run_active(data):
         raise ValueError("A run is already active.")
     result = proc.run(["systemd-run", "--user", "--collect", f"--unit={UNIT}",
-                       "--property=KillMode=mixed", "bash", "-lc",
+                       "--property=KillMode=mixed", "--property=OOMPolicy=continue", "bash", "-lc",
                        'exec "$0" "$@"', sys.executable, str(Path(__file__).parent), "run", *options], timeout=20)
     if not result.ok:
         raise ValueError(f"The run could not be started: {(result.err or result.out).strip()[-200:]}")

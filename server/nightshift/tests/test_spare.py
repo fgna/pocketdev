@@ -91,7 +91,7 @@ def test_a_run_with_spare_capacity_ends_when_nothing_would_expire(world):
     assert cli.run(cfg, world.gh, world.data, echo=out.append, spare=True) == 1
     assert [c["name"] for c in world.calls] == ["claude", "codex"]
     assert world.gh.labels(7) == ["nightshift-merged"] and world.gh.labels(8) == ["nightshift"]
-    assert out[-1] == "Run ended, 1 item(s) stay queued."
+    assert out[-1] == "Run ended: No capacity to spare now. 1 item(s) stay queued."
 
 
 def test_it_is_off_until_the_owner_turns_it_on(found):

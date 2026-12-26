@@ -128,7 +128,11 @@ def run(cfg, gh, data: Path, only: str = "", echo=print, spare: bool = False) ->
             (data / "status").write_text(text.strip())  # for the board
             echo(text)
 
-        return work(cfg, gh, data, only, say, spare)
+        try:
+            return work(cfg, gh, data, only, say, spare)
+        except KeyboardInterrupt:
+            (data / "status").write_text("Run ended: Stopped, or the server shut down.")
+            raise
 
 
 def work(cfg, gh, data: Path, only: str, echo, spare: bool = False) -> int:
@@ -180,7 +184,7 @@ def work(cfg, gh, data: Path, only: str, echo, spare: bool = False) -> int:
                 echo(f"  waiting until {datetime.fromtimestamp(exc.until).astimezone():%H:%M %Z}")
                 wait(exc.until + 60)
             else:
-                echo(f"Run ended, {left}")
+                echo(f"Run ended: {exc} {left}")
                 return 1
 
 
@@ -192,7 +196,10 @@ def report(data: Path, since: str = "", echo=print) -> None:
             stopped.add(key)
         if line["at"] >= since and (line["outcome"] != "queued" or key not in last):
             last[key] = line
-    last = {key: row for key, row in last.items() if row["outcome"] != "withdrawn"}
+    pending = [key for key, row in last.items() if row["outcome"] in ("queued", "started")]
+    last = {key: row for key, row in last.items() if row["outcome"] not in ("withdrawn", "queued", "started")}
+    if pending:
+        echo("Not finished, so not counted: " + ", ".join(f"{slug}#{number}" for slug, number in pending))
     if not last:
         return echo("No items recorded.")
     merged = {key for key, row in last.items() if row["outcome"] == "merged"}

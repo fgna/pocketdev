@@ -163,8 +163,8 @@ data class NightshiftBoard(
 
     private val lastRun = log.substringAfterLast("Started nightshift.service").lines().map(String::trim)
 
-    /** What the last run said if no agent was free. Nightshift also keeps a reserve that the board does not show. */
-    val notAvailable: String? = if (active) null else
+    /** Why the last run ended although something is queued. Nightshift also keeps a reserve that the board does not show. */
+    val whyEnded: String? = if (active) null else status.ifBlank { null } ?:
         lastRun.lastOrNull { line -> listOf("Not available now: ", "No capacity left for ").any(line::startsWith) }
 
     /** The agent whose login on the server failed in the last run. Older versions of Nightshift only repeat what Claude said. */

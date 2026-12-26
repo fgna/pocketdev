@@ -28,6 +28,7 @@ import de.fgna.pocketdev.nightshift.NightshiftScripts
 import de.fgna.pocketdev.nightshift.QuotaWindow
 import de.fgna.pocketdev.nightshift.Substitute
 import de.fgna.pocketdev.nightshift.WeeklyReset
+import de.fgna.pocketdev.nightshift.endInWords
 import de.fgna.pocketdev.project.ProjectConfig
 import de.fgna.pocketdev.ssh.LocalSshd
 import de.fgna.pocketdev.ssh.SshjCommandExecutor
@@ -93,6 +94,9 @@ class NightshiftTest {
         val monday = (System.currentTimeMillis() / 1000 + 3 * 86_400)
         @Volatile var nightly = ""
         val spareAt = monday + 3_600
+        var version = NightshiftPackage.of(app).version
+        /** Why the last run ended. */
+        var ended = ""
         /** What the owner has set for Codex. */
         var reset: JSONObject? = null
         /** Null for versions that do not tell what an item costs. */
@@ -124,10 +128,10 @@ class NightshiftTest {
         @Synchronized fun state(): JSONObject {
             val windows = JSONArray().put(JSONObject().put("name", "5 h").put("used", 40.0).put("resets", 1_800_000_000)).put(JSONObject().put("name", "week").put("used", 71.0).put("resets", JSONObject.NULL))
             fun agent(windows: JSONArray) = JSONObject().put("windows", windows).put("usd", 0).put("max_usd", JSONObject.NULL)
-            return JSONObject().put("version", NightshiftPackage.of(app).version).put("cards", JSONArray(cards)).put("repos", JSONArray(repositories.readLines())).put("errors", JSONArray())
+            return JSONObject().put("version", version).put("cards", JSONArray(cards)).put("repos", JSONArray(repositories.readLines())).put("errors", JSONArray())
                 .put("quota", JSONObject().put("claude", agent(windows).put("at", readAt ?: JSONObject.NULL)).put("codex", agent(if (codexUsed == 0.0) JSONArray() else JSONArray().put(JSONObject().put("name", "week").put("used", codexUsed).put("resets", monday).put("set", reset != null))).put("reset", reset ?: JSONObject.NULL)))
                 .put("roles", roles).put("models", models).put("nightly", nightly).put("spare", spare).put("results", results).put("day", JSONObject().put("merged", 2).put("stopped", 1))
-                .put("run", JSONObject().put("active", active).put("status", if (active) "me/app issue #1: testing" else ""))
+                .put("run", JSONObject().put("active", active).put("status", if (active) "me/app issue #1: testing" else ended))
         }
 
         @Synchronized private fun post(path: String, body: JSONObject): Pair<Int, JSONObject> {
@@ -307,6 +311,16 @@ class NightshiftTest {
         }
     }
 
+    /** #342 */
+    @Test fun theReasonWhyARunEndedIsKnown() = FakeBoard().use { fake ->
+        fun board() = NightshiftBoard.parse(fake.state(), "Started nightshift.service - x\n  Not available now: codex.")
+        fake.ended = "Stopped, or the server shut down."
+        assertEquals("Stopped, or the server shut down.", board().whyEnded)
+        assertTrue(board().endInWords, "Stopped, or the server shut down · " in board().endInWords)
+        fake.active = true
+        assertEquals(null, board().whyEnded)
+    }
+
     @Test fun onlyAFreeAgentWithoutExtraCostIsOffered() {
         val now = 1_000_000L
         fun agent(id: String, used: Float = 0f, resets: Long? = now + 1, max: Double? = null) =
@@ -324,11 +338,11 @@ class NightshiftTest {
         board("codex", "claude", agent("claude"), full, agent("local")).shortage(now)!!.let { assertFalse(it.reviews); assertEquals("local", it.substitute!!.agent.id) }
 
         val short = "Started nightshift.service - x\nme/app issue #1: x\n  No capacity left for codex.\nRun ended, 1 item(s) stay queued."
-        assertEquals("No capacity left for codex.", board("auto", "auto", log = short).notAvailable)
-        assertEquals("an earlier run", null, board("auto", "auto", log = "$short\nStarted nightshift.service - x\nQueue empty.").notAvailable)
+        assertEquals("No capacity left for codex.", board("auto", "auto", log = short).whyEnded)
+        assertEquals("an earlier run", null, board("auto", "auto", log = "$short\nStarted nightshift.service - x\nQueue empty.").whyEnded)
         val codexOut = "Started nightshift.service - x\n  codex: Login missing or expired. 401 Unauthorized\n  Not available now: codex."
         assertEquals("codex", board("auto", "auto", agent("claude"), full, log = codexOut).loggedOut?.id)
-        assertEquals("Not available now: codex.", board("auto", "auto", log = codexOut).notAvailable)
+        assertEquals("Not available now: codex.", board("auto", "auto", log = codexOut).whyEnded)
         assertEquals("before the login", null, board("auto", "auto", full, log = "$codexOut\nStarted nightshift.service - x\n  codex is working").loggedOut)
         // The words of Claude itself, from a Nightshift that does not recognize them.
         val claudeOut = "  claude is working\n  stopped: claude failed: Failed to authenticate: OAuth session expired and could not be refreshed\nFinished. Nothing else is queued."
@@ -665,10 +679,15 @@ class NightshiftTest {
                     assertEquals("/api/reset", path)
                     assertEquals(listOf("codex", 5, "09:00", zone), listOf("agent", "day", "at", "zone").map(body::get))
                 }
-                waitFor("Fri 09:00")
+                waitFor("Fri 09:00"); waitFor("Saved for Codex.")
                 screenshot(scenario, "n10")
                 click("Fri 09:00"); waitFor("Friday ▾"); click("As reported"); sent(2)
                 assertEquals("", board.requests[1].second.getString("at"))
+                // #343: an older version refuses this, so it is not offered.
+                waitFor("Saved for Codex.")
+                board.version = "older"
+                click("More"); click("Nightshift"); waitFor("Update Nightshift above first.")
+                compose.onAllNodes(hasText("As reported") and hasClickAction() and isEnabled()).assertCountEquals(0)
             }
         }
     }
