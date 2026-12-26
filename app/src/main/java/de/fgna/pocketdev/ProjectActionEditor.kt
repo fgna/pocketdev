@@ -111,7 +111,7 @@ internal fun ProjectEditorPage(
             value = state.serverUpdate,
             onValueChange = { value -> onChange { it.copy(serverUpdate = value) } },
             label = { Text("Server update command (optional)") },
-            supportingText = { Text("For a part of the project that runs on the server, e.g. bash deploy.sh. Adds an Update server button.") },
+            supportingText = { Text("For a part of the project that runs on the server, e.g. bash deploy.sh. Not needed if the repository has .pocketdev/server-update.sh.") },
         )
         if (selectedProfile?.supportsApk == true) {
             OutlinedTextField(

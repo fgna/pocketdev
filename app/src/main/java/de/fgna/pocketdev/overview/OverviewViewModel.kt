@@ -212,11 +212,11 @@ class OverviewViewModel(application: Application) : AndroidViewModel(application
     /** The versions that the server has to compare with main. */
     private fun commits(server: SshProfile, project: ProjectConfig): List<String> {
         val apps = if (project.appFolder.isBlank()) emptyList() else evidence.load(server, project).revisions.values.map { it.commit }.distinct().takeLast(MAX_COMMITS)
-        return (apps + listOfNotNull(running(server, project)?.commit)).distinct()
+        return (apps + listOfNotNull(serverUpdates.load(server, project))).distinct()
     }
 
-    private fun running(server: SshProfile, project: ProjectConfig) =
-        if (project.serverUpdate.isBlank()) null else ServerPart(serverUpdates.load(server, project))
+    private fun running(server: SshProfile, project: ProjectConfig, probe: ProjectProbe) =
+        if (project.serverUpdate.isBlank() && !probe.serverScript) null else ServerPart(serverUpdates.load(server, project))
 
     private suspend fun show(entry: Entry, report: String?, failure: String?) {
         val probe = report?.let(ProjectProbeScript::probe)
@@ -257,7 +257,7 @@ class OverviewViewModel(application: Application) : AndroidViewModel(application
         val steps = probe?.let {
             if (known == null) return@let null
             val installed = if (hasApp) InstalledPackage.read(getApplication(), known.packageOf(project.apkPath)) else InstalledApp.NoPackage
-            ProjectSteps.of(it, hasApp, project.apkPath, known, installed, running(entry.server!!, project))
+            ProjectSteps.of(it, hasApp, project.apkPath, known, installed, running(entry.server!!, project, it))
         }
         val web = entry.endpoint?.let { runCatching { it.web(project.githubRepository) }.getOrNull() }
         return ProjectOverview(

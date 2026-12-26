@@ -43,9 +43,17 @@ Only conflicts, an unfinished merge and own commits directly on main are red. Co
 
 ## Projects with a part on the server
 
-Some projects have a part that runs on the server, for example a game or a website, and maybe an app that only shows it. Enter the command that updates this part as **Server update command** in the project settings, for example `bash scripts/update-server.sh`.
+Some projects have a part that runs on the server, for example a game or a website, and maybe an app that only shows it. Put the commands that update and restart this part into the script `.pocketdev/server-update.sh` on main. Then **Update server** appears by itself, also for everybody else who uses this repository:
 
-- **Update server** gets the new commits of main, if that is safe, and then runs this command in the project folder. If the command fails, its output says why. Nothing else is started instead.
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+systemctl --user restart weather-web.service
+```
+
+The script runs with Bash in the project folder, after the new commits are there, and only after a tap. It should fail if the update did not work. Without such a script, enter a **Server update command** in the project settings, for example `bash scripts/update-server.sh`. A command entered there takes precedence.
+
+- **Update server** gets the new commits of main, if that is safe, and then runs the script or command in the project folder. If it fails, its output says why. Nothing else is started instead.
 - The stage **Server** shows which commit runs there and how many newer ones main has. PocketDev remembers the commit when the command succeeds. An update without PocketDev is not noticed.
 
 If the project also has an app, enter its folder as **App folder**, for example `android`. Then only changes in this folder make the APK outdated, and new commits elsewhere do not ask for a new one. If the app is built from more than this folder, leave the field empty.

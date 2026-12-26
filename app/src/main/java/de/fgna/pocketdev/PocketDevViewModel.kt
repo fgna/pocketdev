@@ -1202,7 +1202,7 @@ class PocketDevViewModel(
     /** Updates the checkout and then the part of the active project that runs on the server. */
     fun updateServer() {
         val target = apkTarget(anyProject = true) ?: return
-        val command = target.project.serverUpdate.ifBlank { return }
+        val command = target.project.serverUpdate.ifBlank { ServerUpdateRunner.SCRIPT_COMMAND }
         if (!free(target)) return
         val runner = ServerUpdateRunner(target.project.remotePath, command, workflowHost(target)) { serverUpdateStore.save(target.profile, target.project, it) }
         launchWorkflow(target, ApkWorkflow.serverUpdate(), keepsApk = true) { runner.run() }

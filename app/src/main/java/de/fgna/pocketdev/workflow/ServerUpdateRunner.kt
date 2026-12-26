@@ -13,6 +13,12 @@ class ServerUpdateRunner(
     private var workflow = ApkWorkflow.serverUpdate()
     private var stage = ApkStage.CHECK
 
+    companion object {
+        /** A repository can bring its own command. */
+        const val SCRIPT = ".pocketdev/server-update.sh"
+        const val SCRIPT_COMMAND = "bash $SCRIPT"
+    }
+
     suspend fun run() {
         try {
             set(StageStatus.RUNNING)

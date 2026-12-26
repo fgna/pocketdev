@@ -145,6 +145,18 @@ class ProjectOverviewTest {
         assertEquals(StepState.UNKNOWN, steps(probe().copy(apks = mapOf("app.apk" to "new")), InstalledApp.Found("new"), "new" to clean).build.state)
     }
 
+    @Test fun aServerScriptOnMainIsFoundBeforeThePull() {
+        prepare()
+        fun found() = listOf("bash", "dash").map { ProjectProbeScript.probe(ProjectProbeScript.reports(run(ProjectProbeScript.build(listOf(ProjectProbeScript.Request("id", app.path, false, "", null))), it)).getValue("id")).serverScript }
+        assertEquals(listOf(false, false), found())
+        // Only what is on main counts, because main is what the button puts into service.
+        git("mkdir .pocketdev; echo true > .pocketdev/server-update.sh")
+        assertEquals(listOf(false, false), found())
+        git("rm -r .pocketdev")
+        run("cd other && git pull -q && mkdir -p .pocketdev && echo true > .pocketdev/server-update.sh && git add . && git commit -q -m script && git push -q")
+        assertEquals(listOf(true, true), found())
+    }
+
     @Test fun aServerPartAndAnAppAreComparedByWhatChanged() {
         prepare()
         git("mkdir android; echo one > android/app; git add .; git commit -q -m app; git push -q")
