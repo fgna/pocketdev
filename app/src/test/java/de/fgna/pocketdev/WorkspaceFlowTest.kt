@@ -100,11 +100,12 @@ class WorkspaceFlowTest {
             waitFor("Step 2 of 2")
             click("Skip")
             // Working connections and an unused Forgejo take no space in the workspace.
-            waitFor("Server only")
+            waitFor("Add a project")
             assertTrue(compose.onAllNodesWithText("Forgejo", substring = true).fetchSemanticsNodes().isEmpty())
             assertTrue(compose.onAllNodesWithText("SSH · Connected", substring = true).fetchSemanticsNodes().isEmpty())
-            waitFor("Open SSH terminal")
-            compose.onNodeWithText("Open SSH terminal").performScrollTo().performClick()
+            // It opens once the home directory of the server is known.
+            compose.waitUntilAtLeastOneExists(hasText("Terminal") and hasClickAction() and isEnabled(), 90_000)
+            click("Terminal")
             waitFor("Use text field")
             try {
                 compose.waitUntil(90_000) { compose.onAllNodes(hasText("Enter ↵") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
@@ -265,8 +266,8 @@ class WorkspaceFlowTest {
         ActivityScenario.launch(InteractiveMainActivity::class.java).use {
             compose.waitForOverview()
             click("Workspace")
-            waitFor("No project is open. Choose one in the overview.")
-            click("Open a project")
+            waitFor("All projects")
+            click("All projects")
             compose.openProject("other")
             waitFor(sshd.home.path)
             click("Overview")
@@ -410,9 +411,6 @@ class WorkspaceFlowTest {
             click("Set up")
             waitFor("Base URL")
             click("Cancel")
-            click("SSH tunnel")
-            waitFor("Start tunnel")
-            back()
             click("About PocketDev")
             waitFor("Build ID")
             if (BuildConfig.COMMIT.isNotEmpty()) waitFor("Built from ${BuildConfig.COMMIT}")
@@ -502,6 +500,7 @@ class WorkspaceFlowTest {
             click("VPN settings")
             assertEquals(Settings.ACTION_VPN_SETTINGS, Shadows.shadowOf(app).nextStartedActivity.action)
             // A failed command shows the reason and the same help next to its output.
+            compose.onNode(hasSetTextAction()).performTextInput("uptime")
             compose.onNode(hasText("Run") and hasClickAction()).performClick()
             waitFor("Could not connect to 127.0.0.1")
             assertEquals(2, compose.onAllNodesWithText("VPN settings").fetchSemanticsNodes().size)

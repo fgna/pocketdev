@@ -45,7 +45,6 @@ import de.fgna.pocketdev.nightshift.Choice
 import de.fgna.pocketdev.nightshift.NightshiftState
 import de.fgna.pocketdev.nightshift.InstallNightshift
 import de.fgna.pocketdev.nightshift.NightshiftSetup
-import de.fgna.pocketdev.ssh.LocalPortForwardState
 import de.fgna.pocketdev.ui.MORE_PAGE
 import de.fgna.pocketdev.ui.PocketDevHairlineSurface
 import de.fgna.pocketdev.ui.PocketDevPage
@@ -60,7 +59,7 @@ import java.util.Locale
 
 /** What is not needed all the time: files, the terminal and the settings. The titles are also the destinations used for navigation. */
 enum class SettingsPage(val title: String) {
-    MENU(MORE_PAGE), PROJECTS("Projects"), SERVERS("Servers"), GIT("Git hosting"), TUNNEL("SSH tunnel"),
+    MENU(MORE_PAGE), PROJECTS("Projects"), SERVERS("Servers"), GIT("Git hosting"),
     /** Not only "Nightshift", which is the main page. */
     NIGHTSHIFT("Nightshift settings"), ABOUT("About PocketDev"),
 }
@@ -68,7 +67,6 @@ enum class SettingsPage(val title: String) {
 @Composable
 internal fun SettingsMenu(
     state: PocketDevState,
-    tunnel: LocalPortForwardState,
     nightshift: NightshiftState,
     openTerminals: Int,
     usePocketDevKeyboard: Boolean,
@@ -110,17 +108,6 @@ internal fun SettingsMenu(
                 if (state.repositories.forgejo == null) "GitHub" else "GitHub and Forgejo · ${state.forgejoStatus.label}",
                 attention = state.forgejoStatus.state == CheckState.FAILED,
             ) { onNavigate(SettingsPage.GIT.title) }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Entry(
-                SettingsPage.TUNNEL.title,
-                when (tunnel) {
-                    is LocalPortForwardState.Starting -> "Starting"
-                    is LocalPortForwardState.Active -> "Active"
-                    is LocalPortForwardState.Failed -> "Failed and stopped"
-                    else -> "Off"
-                },
-                attention = tunnel is LocalPortForwardState.Failed,
-            ) { onNavigate(SettingsPage.TUNNEL.title) }
         }
         Group("App") {
             TerminalKeyboardSetting(usePocketDevKeyboard, onPocketDevKeyboard)
@@ -152,7 +139,7 @@ internal fun TerminalKeyboardSetting(enabled: Boolean, onChange: (Boolean) -> Un
 }
 
 @Composable
-private fun Group(title: String, content: @Composable ColumnScope.() -> Unit) {
+internal fun Group(title: String, content: @Composable ColumnScope.() -> Unit) {
     Text(
         title, modifier = Modifier.padding(start = 4.dp, top = 4.dp).semantics { heading() },
         style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -161,7 +148,7 @@ private fun Group(title: String, content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-private fun Entry(title: String, detail: String = "", attention: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun Entry(title: String, detail: String = "", attention: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         modifier = Modifier.fillMaxWidth().clickable(enabled = enabled, role = Role.Button, onClick = onClick).heightIn(min = 52.dp).padding(horizontal = 14.dp, vertical = 8.dp),

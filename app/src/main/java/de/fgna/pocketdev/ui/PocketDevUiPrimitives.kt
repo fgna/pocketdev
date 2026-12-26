@@ -60,19 +60,3 @@ fun SuggestedButton(suggested: Boolean, onClick: () -> Unit, modifier: Modifier 
 /** Lets tests see what stands out. */
 val SuggestedKey = SemanticsPropertyKey<Boolean>("Suggested")
 internal var SemanticsPropertyReceiver.suggested by SuggestedKey
-
-@Composable
-fun PocketDevCompactMeta(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier,
-) {
-    Row(
-        modifier = modifier.padding(vertical = 1.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.bodySmall)
-    }
-}

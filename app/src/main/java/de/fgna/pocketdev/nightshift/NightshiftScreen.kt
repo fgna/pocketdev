@@ -248,7 +248,7 @@ private fun RunCard(board: NightshiftBoard, acting: Boolean, mayStandOut: Boolea
     if (loggedOut != null) {
         val login = when (loggedOut.id) {
             "claude" -> " Run claude there and enter /login."
-            "codex" -> " Run codex login there."
+            "codex" -> " Run codex login --device-auth there and open the link."
             else -> ""
         }
         Text("In the last run, the login of ${loggedOut.label} on the server was missing or expired.$login", style = MaterialTheme.typography.bodyMedium)
