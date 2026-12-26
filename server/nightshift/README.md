@@ -10,7 +10,7 @@ You queue an issue or pull request on the board, or add the label `nightshift` i
 
 1. **One agent** does the whole task in its own Git worktree. Nightshift pushes the result and opens a pull request.
 2. **Your tests** run on the exact commit, in a clean worktree: one command, or [those that fit the change](#tests-that-fit-the-change).
-3. **A different agent**, or at least a different model, reviews that commit once.
+3. **A different agent**, or at least a different model, reviews that commit once. Only serious problems block: the core of the task is missing, normal use fails, data is lost, security suffers, or a test was removed or made useless. Everything smaller becomes a note on the pull request.
 4. If the tests fail, the agent works on them **until they are green**. It stops if two corrections in a row leave the same failure, or after five. For what the review finds, it gets **at most two corrections**. A correction continues the earlier session of the agent, so the project is not read again. Every correction is tested and reviewed again. That review concentrates on the open problems and the correction.
 5. Nightshift **merges**, or it comments with one reason and changes the label to `nightshift-stopped`.
 
@@ -83,7 +83,7 @@ Only one thing blocks: **a check fails because of the change.** The agent then c
 | A check fails, then passes when repeated | merged with a note |
 | A check fails on the default branch too, or cannot run on this machine | merged with a warning if another check passed. Failures that only the change has go back to the agent |
 | The change edits the rules or a `.sh` script that a check starts | tested with the version from the default branch, then merged with a note |
-| The reviewer misses a test | merged with a note |
+| The reviewer finds something small, such as a rare edge case or a missing test | merged with a note |
 | The rules cannot be read | the configured `test` runs, with a note |
 
 If no check can pass on the default branch either, the item stops as before, because nothing would have been tested. `nightshift test` runs every check on the default branch and shows this beforehand.
