@@ -177,8 +177,9 @@ def read_claude(lines: list[dict], seen: Seen) -> None:
     commands, refused = set(), []
     for event in lines:
         seen.session = str(event.get("session_id") or seen.session)
-        content = (event.get("message") or {}).get("content")
-        for part in content if isinstance(content, list) else []:
+        content = msg.get("content") if isinstance(msg := event.get("message"), dict) else None
+        parts = content if isinstance(content, list) else []
+        for part in (p for p in parts if isinstance(p, dict)):
             if part.get("type") == "tool_use" and part.get("name") == "Bash":
                 commands.add(part.get("id"))
             elif part.get("type") == "tool_result" and part.get("tool_use_id") in commands:

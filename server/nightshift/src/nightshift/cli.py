@@ -9,14 +9,13 @@ import signal
 import sys
 import tempfile
 import time
+import traceback
 from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
-from nightshift import board as board_mod
-from nightshift import config as config_mod
-from nightshift import proc
+from nightshift import board as board_mod, config as config_mod, proc
 from nightshift.agents import Unavailable, sandbox_problem
 from nightshift.config import OPENCODE
 from nightshift.control import watch_clock
@@ -29,10 +28,8 @@ from nightshift.records import record, records, results
 
 
 def process(cfg, gh, data: Path, quota: Quota, slug: str, entry: dict, echo=print) -> str:
-    """Run one item and leave its result on GitHub. Unavailable is for the caller."""
     number, start, before = entry["number"], time.monotonic(), quota.week()
-    kind = "PR" if entry.get("pull_request") else "issue"
-    echo(f"{slug} {kind} #{number}: {entry['title']}")
+    echo(f"{slug} {'PR' if entry.get('pull_request') else 'issue'} #{number}: {entry['title']}")
     record(data, slug, entry, "started")
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     (data / "logs").mkdir(parents=True, exist_ok=True)
@@ -52,6 +49,9 @@ def process(cfg, gh, data: Path, quota: Quota, slug: str, entry: dict, echo=prin
     except Unavailable as exc:
         record(data, slug, entry, "unavailable", code="agent", reason=str(exc))
         raise
+    except Exception as exc:
+        (logs / "error.log").write_text(proc.redact(traceback.format_exc()))
+        outcome, code, reason = "stopped", "internal", f"Unexpected {type(exc).__name__}. See the run log (error.log)."
     pull = item.pull["number"] if item.pull else None
     notes = "".join(f"\n- {clean(note)}" for note in item.notes)
     # Whatever else used the subscription meanwhile counts too, and after a reset nothing can be said.
@@ -69,8 +69,7 @@ def process(cfg, gh, data: Path, quota: Quota, slug: str, entry: dict, echo=prin
             if details:
                 text += (f"\n<details>\n<summary>Details</summary>\n\n<pre>\n{clean(proc.tail(details))}\n</pre>\n"
                          "</details>\n")
-            if notes:
-                text += f"\nAlso worth knowing:\n{notes}\n"
+            text += f"\nAlso worth knowing:\n{notes}\n" if notes else ""
             text += f"\nTo try again, add the label `{cfg.label}`. Comments here are part of the next attempt."
             gh.comment(slug, pull or number, f"{text}\n\n{MARKER}")
             gh.add_label(slug, number, f"{cfg.label}-stopped")
