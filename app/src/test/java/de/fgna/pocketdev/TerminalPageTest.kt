@@ -10,6 +10,8 @@ import java.io.File
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -80,6 +82,52 @@ class TerminalPageTest {
         assertTrue(TerminalsViewModel(app).state.value.useTextField)
         assertFalse(terminal.state.value.secretPrompt)
         vm.close(vm.state.value.selectedId!!)
+    }
+
+    /** #276 */
+    @Test fun aNewTerminalAsksForTheServerIfThereAreSeveral() = LocalSshd().use { sshd ->
+        FakeAndroidKeyStore.install()
+        val app = RuntimeEnvironment.getApplication()
+        val one = sshd.profile.copy(name = "build-box")
+        val two = sshd.profile.copy(name = "web-box", id = "two")
+        for (server in listOf(one, two)) SshProfileRepository(app).save(server, sshd.clientKey)
+        val project = File(sshd.home, "app").apply { mkdirs() }
+        val vm = TerminalsViewModel(app)
+        vm.add(TerminalPlace("t", "app", one, project.path))
+        val signedIn = ServerConnection(hasSecret = true)
+        var state by androidx.compose.runtime.mutableStateOf(PocketDevState(servers = listOf(one), connections = mapOf(one.id to signedIn)))
+        compose.setContent { PocketDevTheme { PtyTerminalScreen(vm, state::terminalServers) {} } }
+        fun new() = compose.onNodeWithContentDescription("New terminal").performClick()
+        new()
+        assertTrue(vm.state.value.open.map { it.place }.let { it.size == 2 && it[0] == it[1] })
+
+        state = PocketDevState(
+            servers = listOf(two, one, one.copy(name = "new-box", id = "three", hostKeySha256 = ""), one.copy(name = "old-box", id = "four")),
+            connections = mapOf(one.id to signedIn, "two" to signedIn, "three" to signedIn),
+        )
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(listOf("build-box", "web-box", "new-box", "old-box"), state.terminalServers(one.id).map { it.profile.label })
+        new()
+        compose.onNode(hasText("new-box") and hasText("Check it under Servers first")).assertIsNotEnabled()
+        compose.onNode(hasText("old-box") and hasText("No sign-in data")).assertIsNotEnabled()
+        compose.onNode(hasText("web-box") and hasText("Home directory")).performClick()
+        val other = vm.state.value.selected!!
+        // Compose's own waiting does not run what comes back to Android's main thread.
+        fun waitFor(condition: () -> Boolean) = compose.waitUntil(30_000) { org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); condition() }
+        waitFor { other.controller.state.value.activity == de.fgna.pocketdev.ssh.ShellActivity.READY }
+        // The path itself would be wrapped on this narrow screen.
+        other.controller.sendLine("[ \"\$PWD\" = '${sshd.home.path}' ] && echo at\"\"home")
+        waitFor { "athome" in other.controller.state.value.output }
+        compose.onNodeWithText("app · build-box", substring = true).assertExists()
+        compose.onNodeWithText("web-box", substring = true).assertExists()
+        picture("terminal-servers")
+        compose.onNodeWithContentDescription("New terminal").assertIsDisplayed()
+        // The current server keeps the folder.
+        compose.onNodeWithText("app · build-box", substring = true).performScrollTo().performClick()
+        new()
+        compose.onNode(hasText("build-box") and hasText(project.path)).performClick()
+        org.junit.Assert.assertEquals(project.path, vm.state.value.selected!!.place.directory)
+        vm.state.value.open.forEach { vm.close(it.id) }
     }
 
     /** #256 */
