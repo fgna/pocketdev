@@ -109,6 +109,21 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
         if (queued) "#${item.number} is queued." else "#${item.number} is no longer queued.",
     )
 
+    /** One after the other. What cannot be queued is named, and the others stay queued. */
+    fun queueAll(items: List<BoardItem>) {
+        val asked = generation
+        act(if (items.size == 1) "1 issue is queued." else "${items.size} issues are queued.") {
+            val failed = items.mapNotNull { item ->
+                val result = attempt { NightshiftScripts.parse(run(NightshiftScripts.post("/api/queue", item.json().put("queued", true).put("next", false).put("answer", "")))) }
+                result.exceptionOrNull()?.let { "${item.repository.substringAfter('/')} #${item.number}: ${it.message}" }
+            }
+            if (failed.isNotEmpty()) {
+                load(asked, fresh = false)
+                error("${items.size - failed.size} of ${items.size} are queued.\n" + failed.joinToString("\n"))
+            }
+        }
+    }
+
     fun merge(item: BoardItem) = act("/api/merge", item.json(), "#${item.number} is merged.")
 
     fun addRepository(name: String) = act("$name is added.") { changeRepository(name, add = true) }

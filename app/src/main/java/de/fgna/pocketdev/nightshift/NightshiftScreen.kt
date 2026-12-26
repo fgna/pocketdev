@@ -93,9 +93,15 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, p
     var column by rememberSaveable { mutableStateOf<Column?>(null) }
     var repository by rememberSaveable { mutableStateOf<String?>(null) }
     var choosing by rememberSaveable { mutableStateOf(false) }
+    var queueing by rememberSaveable { mutableStateOf(false) }
     var answering by rememberSaveable { mutableStateOf<String?>(null) }
     if (choosing && state.board != null) {
         NightshiftRepositories(state.board.repositories, projects, state, vm::addRepository, vm::removeRepository, vm::update) { choosing = false }
+        return
+    }
+    val candidates = state.board?.candidates
+    if (queueing && candidates != null) {
+        NightshiftReady(candidates, state, vm::queueAll) { queueing = false }
         return
     }
     Column(modifier = Modifier.fillMaxSize()) {
@@ -143,7 +149,7 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, p
                 item(key = "run") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Section("Run")
-                        RunCard(board, state.acting, mayStandOut = next == null && !needsModel, vm, onNavigate) { choosing = true }
+                        RunCard(board, state.acting, mayStandOut = next == null && !needsModel, vm, onNavigate, onQueue = { queueing = true }) { choosing = true }
                         Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                             lists.forEach { entry -> FilterChip(entry == selected, { column = entry }, { Text("${entry.label} ${shown.count { it.column == entry }}") }) }
                         }
@@ -184,7 +190,7 @@ private fun Line(text: String, expanded: Boolean? = null, enabled: Boolean = tru
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RunCard(board: NightshiftBoard, acting: Boolean, mayStandOut: Boolean, vm: NightshiftViewModel, onNavigate: (String) -> Unit, onRepositories: () -> Unit) = Card {
+private fun RunCard(board: NightshiftBoard, acting: Boolean, mayStandOut: Boolean, vm: NightshiftViewModel, onNavigate: (String) -> Unit, onQueue: () -> Unit, onRepositories: () -> Unit) = Card {
     var choosingTime by remember { mutableStateOf(false) }
     var showLog by rememberSaveable { mutableStateOf(false) }
     var showAgents by rememberSaveable { mutableStateOf(false) }
@@ -228,6 +234,7 @@ private fun RunCard(board: NightshiftBoard, acting: Boolean, mayStandOut: Boolea
         Text("In the last run, the login of ${loggedOut.label} on the server was missing or expired.$login", style = MaterialTheme.typography.bodyMedium)
         QuietButton(onClick = { onNavigate("Terminal") }) { Text("Open terminal") }
     } else if (shortage == null) board.notAvailable?.let { Quiet("Last run: $it") }
+    board.candidates?.takeIf { it.isNotEmpty() }?.let { found -> Line("Queue issues: ${found.count { it.gap.isNullOrEmpty() }} ready", onClick = onQueue) }
     Line(board.rolesInWords, showAgents, onClick = { showAgents = !showAgents })
     if (showAgents) Roles(board, acting, vm::choose)
     if (board.agents.isNotEmpty()) {
@@ -378,7 +385,7 @@ private fun ItemRow(item: BoardItem, acting: Boolean, vm: NightshiftViewModel) =
         Column(modifier = Modifier.weight(1f)) {
             Quiet(item.origin)
             Text(item.title, style = MaterialTheme.typography.bodyLarge)
-            if (item.note.isNotBlank()) Quiet(item.note)
+            if (item.note.isNotBlank()) Quiet(item.note) else if (!item.gap.isNullOrEmpty()) Quiet("Not ready: ${item.gap}")
         }
         if (item.column == Column.OPEN && item.canQueue) SuggestedButton(false, enabled = !acting, onClick = { vm.queue(item, true) }) { Text("Queue") }
         Box {
@@ -396,7 +403,7 @@ private fun ItemRow(item: BoardItem, acting: Boolean, vm: NightshiftViewModel) =
     }
 }
 
-private fun open(context: Context, url: String) {
+internal fun open(context: Context, url: String) {
     val uri = Uri.parse(url)
     runCatching { require(uri.scheme == "https"); context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
         .onFailure { Toast.makeText(context, "Could not open browser.", Toast.LENGTH_LONG).show() }

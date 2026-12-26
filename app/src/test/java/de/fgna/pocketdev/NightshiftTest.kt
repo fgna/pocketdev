@@ -58,7 +58,7 @@ class NightshiftTest {
 
     private fun card(number: Int, column: String, title: String) = JSONObject().put("repo", "me/app").put("number", number).put("title", title)
         .put("column", column).put("kind", "Issue").put("url", "https://github.com/me/app/issues/$number").put("labels", JSONArray())
-        .put("can_queue", column == "open").put("note", "").put("minutes", JSONObject.NULL)
+        .put("can_queue", column == "open").put("note", "").put("minutes", JSONObject.NULL).apply { if (column == "open") put("gap", "") }
 
     /** Keeps what a board keeps: columns, roles and whether a run is active. */
     private inner class FakeBoard : AutoCloseable {
@@ -73,6 +73,8 @@ class NightshiftTest {
         /** A run that ends at once, as without capacity. */
         var endsAtOnce = false
         var codexUsed = 0.0
+        /** An issue that cannot be queued. */
+        var refused = 0
         /** When the limits of Claude were read, in seconds. */
         var readAt: Long? = null
         val monday = (System.currentTimeMillis() / 1000 + 3 * 86_400)
@@ -123,7 +125,7 @@ class NightshiftTest {
                 "/api/roles" -> if (body.getString("implementer") == body.getString("reviewer") && models.optJSONObject(body.getString("reviewer"))?.optString("review_model").isNullOrEmpty()) return 400 to JSONObject().put("error", "To review its own work, claude needs a review_model.") else roles = body
                 "/api/models" -> models.put(body.getString("agent"), JSONObject().put("model", body.getString("model")).put("review_model", body.getString("review_model")).put("models", body.optJSONObject("models")))
                 "/api/spare" -> spare = JSONObject().put("on", body.getBoolean("on")).put("note", if (body.getBoolean("on")) "Starts Sun 21:40 if nothing else is used until then." else "")
-                "/api/queue" -> cards.first { it.getInt("number") == body.getInt("number") }.put("column", if (body.getBoolean("queued")) "queued" else "open").put("question", false)
+                "/api/queue" -> if (body.getInt("number") == refused) return 400 to JSONObject().put("error", "This item is closed.") else cards.first { it.getInt("number") == body.getInt("number") }.put("column", if (body.getBoolean("queued")) "queued" else "open").put("question", false)
                 "/api/merge" -> cards.first { it.getInt("number") == body.getInt("number") }.put("column", "merged").put("ready", false)
             }
             return 200 to JSONObject()
@@ -534,6 +536,7 @@ class NightshiftTest {
             board.results = JSONObject().put("weeks", JSONArray().put(with("week", "2026 week 52")))
                 .put("models", JSONArray().put(with("model", "opus").put("effort", "high")).put(with("model", "haiku").put("effort", "instant")))
             board.cards[2].put("column", "merged").put("ready", false).put("note", "").put("model", "opus").put("used", 4.24)
+            board.cards.removeAt(1) // leaves room for the list below
             board.readAt = System.currentTimeMillis() / 1000 - 7_200
             SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
             app.getSharedPreferences("pocketdev-nightshift", Context.MODE_PRIVATE).edit().putBoolean("enabled", true).commit()
@@ -554,6 +557,58 @@ class NightshiftTest {
                 waitFor("opus · about 4.2 % of the week")
                 picture(scenario, "n8")
             }
+        }
+    }
+
+    @Test fun severalReadyIssuesAreQueuedAtOnce(): Unit = LocalSshd().use { sshd ->
+        FakeBoard().use { board ->
+            install(sshd, "echo '${board.url}'")
+            board.cards.clear()
+            fun effort(name: String) = JSONArray().put("effort: $name")
+            board.cards += card(1, "open", "Add a dark theme").put("gap", "").put("labels", effort("medium"))
+            board.cards += card(2, "open", "Rename the button").put("gap", "").put("labels", effort("instant"))
+            board.cards += card(3, "open", "Update the parser").put("gap", "").put("labels", effort("high"))
+            board.cards += card(4, "open", "Improve everything").put("gap", "lacks acceptance criteria and an effort label")
+            board.cards += card(5, "open", "A pull request").put("kind", "PR").put("gap", JSONObject.NULL)
+            board.refused = 3
+            SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+            app.getSharedPreferences("pocketdev-nightshift", Context.MODE_PRIVATE).edit().putBoolean("enabled", true).commit()
+            ActivityScenario.launch(InteractiveMainActivity::class.java).use { scenario ->
+                fun waitFor(text: String) = compose.waitUntilAtLeastOneExists(hasText(text, substring = true), 90_000)
+                fun click(text: String) {
+                    val button = hasText(text, substring = true) and hasClickAction() and isEnabled()
+                    compose.waitUntilAtLeastOneExists(button, 90_000)
+                    compose.onAllNodes(button).onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+                }
+                click("Nightshift")
+                click("Queue issues: 3 ready")
+                waitFor("Lacks acceptance criteria and an effort label")
+                compose.onNode(hasText("Queue") and hasClickAction()).assertIsNotEnabled()
+                click("Add a dark theme"); click("Update the parser")
+                waitFor("Queue 2")
+                picture(scenario, "n9")
+                click("Queue 2")
+                waitFor("1 of 2 are queued.")
+                waitFor("app #3: This item is closed.")
+                assertEquals(listOf(1, 3), board.requests.filter { it.first == "/api/queue" }.map { it.second.getInt("number") })
+                compose.waitUntil(90_000) { compose.onAllNodes(hasText("Add a dark theme")).fetchSemanticsNodes().isEmpty() }
+                // What could not be queued is still chosen.
+                board.refused = 0
+                click("Select all"); click("Queue 2"); waitFor("2 issues are queued."); waitFor("No other issue is ready for an agent.")
+            }
+        }
+    }
+
+    @Test fun aVersionThatDoesNotTellWhatIsReadyKeepsWorking() {
+        FakeBoard().use { fake ->
+            fake.cards[0].remove("gap")
+            val old = NightshiftBoard.parse(fake.state(), "")
+            assertEquals(null, old.candidates)
+            assertEquals("tell which issues are ready", old.lacks)
+            fake.cards[0].put("gap", "")
+            val board = NightshiftBoard.parse(fake.state(), "")
+            assertEquals(listOf(1), board.candidates?.map { it.number })
+            assertEquals(null, board.lacks)
         }
     }
 
