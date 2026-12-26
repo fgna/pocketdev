@@ -1,8 +1,10 @@
 # PocketDev
 
-Control your development server from your Android phone: pull, test, build, install the app, answer a prompt, stop a command.
+**A Git-native, mobile-first workflow tool for AI-assisted software development.**
 
-PocketDev connects directly over SSH to a machine you already have. Nothing has to be installed there for it. It is a control panel for the short steps between other things, not an IDE: source code and tools stay on the server.
+Develop anywhere. Orchestrate AI. Stay in control.
+
+PocketDev brings Git-based development workflows to your Android phone. Coordinate external coding agents, inspect project state, run tests and builds, verify changes and install APKs from your existing development server. Source code and development tools stay on the server; PocketDev connects directly over SSH without requiring its own server daemon.
 
 <p align="center">
   <img src="docs/assets/pocketdev.webp" alt="PocketDev: the overview of all projects, the workspace of one project and the terminal" width="840">
@@ -29,6 +31,15 @@ PocketDev connects directly over SSH to a machine you already have. Nothing has 
 - **Checks before merge** merges a pull request only with proof for exactly its commits. [More](docs/checks-before-merge.md)
 - **Owner checks** goes through the open points of your acceptance issues. [More](docs/owner-checks.md)
 - **Nightshift** shows and controls coding agents that work through your issues on the server. It is off by default and not public yet. [More](docs/nightshift.md)
+
+## From issue to verified delivery
+
+1. Define the task in a Git issue and use a focused branch on your development server.
+2. Run an external coding agent, such as Codex or Claude Code, through the SSH terminal, or work with an agent separately. PocketDev does not embed a coding agent.
+3. Inspect changes and review the pull request using your Git hosting workflow. Use Checks before merge for exact-revision verification where configured.
+4. After integration, use the project overview and Get APK to update, test, build and retrieve a verified Android artifact. For other projects, use configured commands and action profiles.
+
+The development direction is tighter coordination of agent sessions, Git workflows and verified delivery. Dedicated AI usage tracking and broader agent orchestration are roadmap work, not guarantees of the current release.
 
 ## Getting started
 
