@@ -5,6 +5,7 @@
   "checks": [
     {"id": "unit", "name": "Unit tests", "command": "./gradlew testDebugUnitTest", "required": true},
     {"id": "app", "name": "App build", "command": "./gradlew assembleDebug", "required": true},
-    {"id": "release", "name": "Lint and release build", "command": "./gradlew lintRelease assembleRelease"}
+    {"id": "release", "name": "Lint and release build", "command": "./gradlew lintRelease assembleRelease"},
+    {"id": "nightshift", "name": "Nightshift tests", "command": "cd server/nightshift && python3 -m venv .venv && .venv/bin/pip install -q pytest && .venv/bin/python -m pytest -q", "paths": ["server/nightshift/**"]}
   ]
 }

@@ -66,11 +66,11 @@ data class Substitute(val agent: Agent, val needsModel: Boolean)
 /** Empty means the default of the agent. With [review], it may also review its own work. */
 data class AgentModels(
     val agent: Agent, val model: String, val review: String,
-    /** The model that writes for a label `effort: …`. Null if this version of Nightshift does not know them. */
-    val byEffort: Map<String, String>? = null,
+    /** The model that writes for a label `effort: …`. */
+    val byEffort: Map<String, String> = emptyMap(),
 ) {
     /** The effort whose model is used, which is the next higher one if [effort] has none. Null means [model]. */
-    fun source(effort: String): String? = EFFORTS.dropWhile { it != effort }.firstOrNull { byEffort.orEmpty().containsKey(it) }
+    fun source(effort: String): String? = EFFORTS.dropWhile { it != effort }.firstOrNull { it in byEffort }
 
     companion object {
         /** From the simplest task to the hardest. */
@@ -96,27 +96,17 @@ data class NightshiftBoard(
     val mergedToday: Int,
     val stoppedToday: Int,
     val log: String,
-    /** Null if this version of Nightshift cannot change them. */
-    val models: List<AgentModels>? = null,
-    /** Null if this version of Nightshift cannot do that. */
-    val spare: SpareStart? = null,
-    /** The newest week comes first. Both are null if this version of Nightshift does not tell. */
-    val weeks: List<Results>? = null,
-    val byModel: List<Results>? = null,
-    private val tellsGaps: Boolean = false,
+    val models: List<AgentModels> = emptyList(),
+    val spare: SpareStart = SpareStart(false, ""),
+    /** The newest week comes first. */
+    val weeks: List<Results> = emptyList(),
+    val byModel: List<Results> = emptyList(),
+    val byRepository: List<Results> = emptyList(),
+    /** PocketDev brings its own version along and only knows that one. Empty for older ones. */
+    val version: String = "",
 ) {
-    /** What PocketDev offers and this version cannot do yet, or null if it can do everything. */
-    val lacks: String? = when {
-        models == null -> "change its models from here"
-        models.any { it.byEffort == null } -> "choose a model for each effort"
-        spare == null -> "start by itself before capacity expires"
-        weeks == null -> "tell what an item costs"
-        !tellsGaps && items.any { it.column == Column.OPEN && it.kind == "Issue" } -> "tell which issues are ready"
-        else -> null
-    }
-
-    /** Open issues that can be queued. Null if this version of Nightshift does not tell which of them are ready. */
-    val candidates: List<BoardItem>? = items.filter { it.column == Column.OPEN && it.canQueue && it.gap != null }.takeIf { tellsGaps }
+    /** Open issues that can be queued, each with what it lacks. */
+    val candidates: List<BoardItem> = items.filter { it.column == Column.OPEN && it.canQueue && it.gap != null }
 
     fun count(column: Column) = items.count { it.column == column }
 
@@ -128,7 +118,7 @@ data class NightshiftBoard(
         val substitutes = agents
             // An agent that costs money for each use is the owner's own decision.
             .filter { it.id != id && it.maxUsd == null && it.usedUp(now).isEmpty() }
-            .map { free -> Substitute(free, needsModel = free.id == other && models?.firstOrNull { it.agent.id == free.id }?.review.isNullOrEmpty()) }
+            .map { free -> Substitute(free, needsModel = free.id == other && models.firstOrNull { it.agent.id == free.id }?.review.isNullOrEmpty()) }
         val until = limits.map { it.resetsAtMs }
         Shortage(agent, reviews, if (null in until) null else until.filterNotNull().max(), substitutes.minByOrNull { it.needsModel })
     }
@@ -188,17 +178,18 @@ data class NightshiftBoard(
                         val chosen = models.getJSONObject(id)
                         AgentModels(
                             Agent(id, emptyList(), 0.0, null), chosen.optString("model"), chosen.optString("review_model"),
-                            chosen.optJSONObject("models")?.let { all -> all.keys().asSequence().associateWith(all::getString) },
+                            chosen.optJSONObject("models")?.let { all -> all.keys().asSequence().associateWith(all::getString) }.orEmpty(),
                         )
                     }.toList()
-                },
-                weeks = json.optJSONObject("results")?.optJSONArray("weeks")?.objects()?.map { results(it, it.optString("week").substringAfter(' ').replaceFirstChar(Char::uppercase)) }?.reversed(),
+                }.orEmpty(),
+                weeks = json.optJSONObject("results")?.optJSONArray("weeks")?.objects()?.map { results(it, it.optString("week").substringAfter(' ').replaceFirstChar(Char::uppercase)) }?.reversed().orEmpty(),
                 byModel = json.optJSONObject("results")?.optJSONArray("models")?.objects()?.map {
                     val model = it.optString("model").ifEmpty { Agent(it.optString("agent"), emptyList(), 0.0, null).label + ", default model" }
                     results(it, model + it.optString("effort").let { effort -> if (effort.isEmpty()) "" else ", effort: $effort" })
-                },
-                tellsGaps = json.getJSONArray("cards").objects().any { it.has("gap") },
-                spare = json.optJSONObject("spare")?.let { SpareStart(it.optBoolean("on"), it.optString("note")) },
+                }.orEmpty(),
+                byRepository = json.optJSONObject("results")?.optJSONArray("repos")?.objects()?.map { results(it, it.optString("repo").substringAfter('/')) }.orEmpty(),
+                version = json.optString("version"),
+                spare = json.optJSONObject("spare")?.let { SpareStart(it.optBoolean("on"), it.optString("note")) } ?: SpareStart(false, ""),
             )
         }
 

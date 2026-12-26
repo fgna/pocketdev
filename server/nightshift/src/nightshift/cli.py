@@ -1,0 +1,349 @@
+"""Commands: add, test, check, list, run, report, quota, board."""
+from __future__ import annotations
+
+import argparse
+import fcntl
+import os
+import shutil
+import signal
+import sys
+import tempfile
+import time
+import traceback
+from collections import Counter
+from contextlib import contextmanager
+from datetime import datetime
+from pathlib import Path
+
+from nightshift import board as board_mod, config as config_mod, proc
+from nightshift.agents import Unavailable, sandbox_problem
+from nightshift.config import OPENCODE
+from nightshift.control import watch_clock
+from nightshift.git import Git, GitError
+from nightshift.github import GitHub, GitHubError, has_label
+from nightshift.item import MARKER, WARNING, Item, Stop, clean, close_merged
+from nightshift.quota import Quota
+from nightshift.repos import add, remove
+from nightshift.records import record, records, results
+
+
+def process(cfg, gh, data: Path, quota: Quota, slug: str, entry: dict, echo=print) -> str:
+    number, start, before = entry["number"], time.monotonic(), quota.week()
+    echo(f"{slug} {'PR' if entry.get('pull_request') else 'issue'} #{number}: {entry['title']}")
+    record(data, slug, entry, "started")
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    (data / "logs").mkdir(parents=True, exist_ok=True)
+    logs = Path(tempfile.mkdtemp(prefix=f"{stamp}-{slug.replace('/', '-')}-{number}-", dir=data / "logs"))
+    git = Git(data / "repos" / f"{slug.replace('/', '--')}.git", gh.url(slug))
+    item = Item(slug, entry, cfg, cfg.repos[slug], gh, git, logs, echo, pick=quota.pick, learn=quota.learn,
+                wrote=lambda name, branch: record(data, slug, entry, "started", writer=name, branch=branch),
+                authors=lambda branch: {r["writer"] for r in records(data)
+                                        if r["repo"] == slug and r.get("branch") == branch})
+    outcome, code, reason, details = "merged", "", "", ""
+    try:
+        item.deliver()
+    except Stop as stop:
+        outcome, code, reason, details = "stopped", stop.code, stop.reason, stop.details
+    except (GitHubError, GitError) as exc:
+        outcome, code, reason = "error", "github", str(exc)  # stays queued for the next run
+    except Unavailable as exc:
+        record(data, slug, entry, "unavailable", code="agent", reason=str(exc))
+        raise
+    except Exception as exc:
+        (logs / "error.log").write_text(proc.redact(traceback.format_exc()))
+        outcome, code, reason = "stopped", "internal", f"Unexpected {type(exc).__name__}. See the run log (error.log)."
+    pull = item.pull["number"] if item.pull else None
+    notes = "".join(f"\n- {clean(note)}" for note in item.notes)
+    # Whatever else used the subscription meanwhile counts too, and after a reset nothing can be said.
+    used = {name: round(now - before[name], 1) for name, now in quota.week().items() if now >= before.get(name, 101)}
+    record(data, slug, entry, outcome, code=code, reason=reason, pull=pull, head=item.head,
+           notes=item.notes, model=item.model, effort=item.effort, used=used, implementer=item.writer, reviewer=item.reviewer,
+           corrections=item.corrections, minutes=round((time.monotonic() - start) / 60, 1))
+    echo(f"  {outcome}{': ' + reason if reason else ''}")
+    try:
+        if outcome == "merged":
+            gh.comment(slug, pull, f"**Nightshift merged this.** {item.checks}\n{notes}\n\n{MARKER}")
+            close_merged(gh, cfg.label, slug, number, item.branch)
+        elif outcome == "stopped":
+            text = f"**Nightshift stopped:** {reason.replace('@', '@' + chr(0x200b))}\n"
+            if details:
+                text += (f"\n<details>\n<summary>Details</summary>\n\n<pre>\n{clean(proc.tail(details))}\n</pre>\n"
+                         "</details>\n")
+            text += f"\nAlso worth knowing:\n{notes}\n" if notes else ""
+            text += f"\nTo try again, add the label `{cfg.label}`. Comments here are part of the next attempt."
+            gh.comment(slug, pull or number, f"{text}\n\n{MARKER}")
+            gh.add_label(slug, number, f"{cfg.label}-stopped")
+            for old in (cfg.label, f"{cfg.label}-next"):
+                gh.remove_label(slug, number, old)
+    except GitHubError as exc:
+        echo(f"  could not update GitHub: {exc}")
+        return "error"
+    return outcome
+
+
+def queue(cfg, gh, only: str = "", echo=print) -> list[tuple[str, dict]]:
+    """Everything queued: what the owner moved up first, then in the order of the configuration."""
+    found = []
+    for slug in cfg.repos:
+        if not only or slug == only:
+            try:
+                found += [(slug, entry) for entry in gh.queue(slug, cfg.label)]
+            except GitHubError as exc:
+                echo(f"{slug}: {exc}")
+    return sorted(found, key=lambda pair: not has_label(pair[1], f"{cfg.label}-next"))
+
+
+def wait(until: float) -> None:
+    while (left := until - time.time()) > 0:
+        time.sleep(min(left, 60))  # short steps, because the host may have been asleep
+
+
+@contextmanager
+def locked(data: Path):
+    """Only one process may work with the clones. Yields False if another one does."""
+    data.mkdir(parents=True, exist_ok=True)
+    data.chmod(0o700)
+    with (data / "lock").open("w") as lock:
+        for attempt in range(10):  # the board holds the lock for an instant when it looks for a run
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                time.sleep(0.1)
+        else:
+            yield False
+            return
+        yield True
+
+
+def run(cfg, gh, data: Path, only: str = "", echo=print, spare: bool = False) -> int:
+    with locked(data) as mine:
+        if not mine:
+            echo("Another run is active.")
+            return 1
+
+        def say(text: str) -> None:
+            (data / "status").write_text(text.strip())  # for the board
+            echo(text)
+
+        return work(cfg, gh, data, only, say, spare)
+
+
+def work(cfg, gh, data: Path, only: str, echo, spare: bool = False) -> int:
+    """Take the next item until nothing is left. Items queued during the run are included. With `spare`, every item
+    needs capacity that would expire otherwise, and the run ends instead of waiting for more."""
+    deadline, quota = time.time() + cfg.max_hours * 3600, Quota(cfg, data, spare)
+    quota.new_run()
+    if problem := sandbox_problem(cfg):
+        echo(f"{WARNING}{problem}")
+    known: dict[tuple, dict] = {}  # recorded before any result is known, so the report cannot cherry-pick
+    finished: dict[tuple, str] = {}
+
+    def waiting(slug: str, entry: dict) -> bool:
+        outcome = finished.get((slug, entry["number"]))
+        if outcome and outcome != "error":  # queued again, or only an outdated list?
+            try:
+                entry = gh.issue(slug, entry["number"])
+            except GitHubError:
+                return False
+        return outcome != "error" and entry["state"] == "open" and has_label(entry, cfg.label)
+
+    while True:
+        items = [(slug, entry) for slug, entry in queue(cfg, gh, only, echo) if waiting(slug, entry)]
+        for slug, entry in items:
+            if (slug, entry["number"]) not in known:
+                record(data, slug, entry, "queued")
+                known[slug, entry["number"]] = entry
+        if not items:
+            for key in known.keys() - finished.keys():
+                record(data, key[0], known[key], "withdrawn")
+            echo("Finished. Nothing else is queued." if finished else "Nothing is queued.")
+            return 0
+        left = f"{len(items)} item(s) stay queued."
+        if time.time() >= deadline:
+            echo(f"Time limit reached; {left}")
+            return 0
+        slug, entry = items[0]
+        try:
+            finished[slug, entry["number"]] = process(cfg, gh, data, quota, slug, entry, echo)
+        except Unavailable as exc:  # the same item again, with other agents or once the limit has reset
+            echo(f"  {exc}")
+            if exc.provider:
+                quota.block(exc.provider, exc.until)
+            elif exc.until < deadline:
+                echo(f"  waiting until {datetime.fromtimestamp(exc.until):%H:%M}")
+                wait(exc.until + 60)
+            else:
+                echo(f"Run ended, {left}")
+                return 1
+
+
+def report(data: Path, since: str = "", echo=print) -> None:
+    last: dict[tuple, dict] = {}
+    for line in records(data):
+        if line["at"] < since:
+            continue
+        key = (line["repo"], line["number"])
+        if line["outcome"] != "queued" or key not in last:
+            last[key] = line
+    last = {key: row for key, row in last.items() if row["outcome"] != "withdrawn"}
+    total = len(last)
+    merged = sum(r["outcome"] == "merged" for r in last.values())
+    if not total:
+        echo("No items recorded.")
+        return
+    echo(f"{merged} of {total} items merged ({100 * merged / total:.0f} %). Goal: 80 % of at least 20.")
+    reasons = Counter(r.get("code") or r["outcome"] for r in last.values() if r["outcome"] != "merged")
+    for code, count in reasons.most_common():
+        echo(f"  {count} x {code}")
+    found = results(last.values())
+    for r in found["models"]:
+        share = "" if r["used"] is None else f", about {r['used']:.1f} % of the week each"
+        echo(f"  {r['agent']}, {r['model'] or 'default model'}{', effort ' + r['effort'] if r['effort'] else ''}: "
+             f"{r['merged']} of {r['items']} merged, {r['corrections']:.1f} corrections each{share}")
+    for r in found["weeks"]:
+        share = "" if r["used"] is None else f", about {r['used']:.1f} % of the implementer's week each"
+        echo(f"  {r['week']}: {r['merged']} of {r['items']} merged, {r['corrections']:.1f} corrections each{share}")
+    for (slug, number), row in last.items():
+        if row["outcome"] != "merged":
+            echo(f"  {slug}#{number}: {row.get('reason') or 'not reached yet'}")
+        elif row.get("notes"):
+            echo(f"  {slug}#{number}: merged. " + " ".join(row["notes"]))
+
+
+def check(cfg, gh, echo=print) -> int:
+    problems = 0
+
+    def line(good: bool, text: str) -> None:
+        nonlocal problems
+        problems += not good
+        echo(f"{'ok  ' if good else 'FAIL'} {text}")
+
+    used = [name for name in cfg.providers() if name in (*cfg.implementer, *cfg.reviewer)]
+    tools = ["git", "gh", "bash", *dict.fromkeys("opencode" if name in OPENCODE else name for name in used)]
+    if sys.platform.startswith("linux") and "claude" in used:
+        tools += ["bwrap", "socat"]  # Claude's sandbox
+    for tool in tools:
+        line(shutil.which(tool) is not None, tool)
+    if problem := sandbox_problem(cfg):
+        line(False, problem)
+    for key in ("user.name", "user.email"):
+        line(proc.run(["git", "config", "--global", key]).ok, f"git {key}")
+    for slug in cfg.repos:
+        try:
+            line(bool((gh.repo(slug).get("permissions") or {}).get("push")), f"{slug}: write access")
+        except GitHubError as exc:
+            line(False, f"{slug}: {exc}")
+    return 1 if problems else 0
+
+
+def try_tests(cfg, gh, data: Path, only: str = "", echo=print) -> int:
+    """What a run would do before and after an agent, on the default branch. It uses no quota."""
+    failed = 0
+    for slug in cfg.repos:
+        if only and slug != only:
+            continue
+        (data / "logs").mkdir(parents=True, exist_ok=True)
+        logs = Path(tempfile.mkdtemp(prefix=f"test-{slug.replace('/', '-')}-", dir=data / "logs"))
+        git = Git(data / "repos" / f"{slug.replace('/', '--')}.git", gh.url(slug))
+        item = Item(slug, {"number": 0}, cfg, cfg.repos[slug], gh, git, logs, echo)
+        try:
+            item.prepare_env()
+            item.base_name = gh.repo(slug)["default_branch"]
+            base, _ = git.fetch(item.base_name)
+            git.checkout(logs / "tree", base)
+            item.plan(base)
+            echo(f"{slug}: {item.rules.text()}")
+            problem = "\n\n".join(filter(None, [item.rules_problem, *item.failing(base, item.rules.checks).values()]))
+        except (GitError, GitHubError) as exc:
+            problem = str(exc)
+        finally:
+            git.remove()
+        echo(f"FAIL {slug}\n{problem}" if problem else f"ok   {slug}")
+        failed += bool(problem)
+    return 1 if failed else 0
+
+
+def show_quota(cfg, data: Path, echo=print) -> None:
+    quota = Quota(cfg, data)
+    quota.refresh()
+    for name, state in quota.overview().items():
+        parts = [f"{w['name']}: {100 - w['used']:.0f} % left"
+                 + (f" until {datetime.fromtimestamp(w['resets']):%a %H:%M}" if w["resets"] else "")
+                 for w in state["windows"]]
+        if state["max_usd"] is not None:
+            parts = [f"${state['usd']:.2f} of ${state['max_usd']:.2f} in the last run"]
+        echo(f"{name}: {', '.join(parts) or 'not known before the first call'}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="nightshift", description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("check", help="check tools, logins and repository access")
+    adding = commands.add_parser("add", help="add a repository; without a test command, it is detected")
+    adding.add_argument("slug", metavar="OWNER/NAME")
+    adding.add_argument("test", nargs="?", default="", metavar="TEST COMMAND")
+    adding.add_argument("--setup", default="", metavar="COMMAND")
+    commands.add_parser("remove", help="remove a repository").add_argument("slug", metavar="OWNER/NAME")
+    for name, text in (("test", "run setup and tests on the default branch, without an agent"),
+                       ("list", "show the queue"), ("run", "work through the queue once")):
+        command = commands.add_parser(name, help=text)
+        command.add_argument("--repo", default="", metavar="OWNER/NAME")
+        if name == "run":
+            command.add_argument("--spare", action="store_true", help="only with capacity that would expire otherwise")
+    commands.add_parser("quota", help="what is left of each subscription")
+    commands.add_parser("report", help="merge rate and reasons").add_argument(
+        "--since", default="", metavar="YYYY-MM-DD")
+    commands.add_parser("board", help="serve the board").add_argument(
+        "--url", action="store_true", help="print the private link and exit")
+    args = parser.parse_args(argv)
+    os.umask(0o077)
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(line_buffering=True)  # progress must reach a log while the run is active
+    if args.command == "run":
+        signal.signal(signal.SIGTERM, signal.default_int_handler)  # a stopped run cleans up and saves its work
+    data = config_mod.data_dir()
+    try:
+        if args.command in ("add", "remove"):
+            print(add(GitHub(), args.slug, args.test, args.setup) if args.command == "add" else remove(args.slug))
+            for action in ("enable", "restart"):  # the first repository starts the board
+                proc.run(["systemctl", "--user", action, "nightshift-board"], timeout=30)
+            return 0
+        if args.command == "report":
+            report(data, args.since)
+            return 0
+        cfg, gh = config_mod.load(), GitHub()
+        if args.command == "board":
+            if args.url:
+                print(board_mod.url(cfg, data))
+                return 0
+            try:
+                httpd = board_mod.server(cfg, gh, data)
+            except OSError as exc:
+                raise config_mod.ConfigError(f"board on {cfg.board_host}:{cfg.board_port}: {exc.strerror}") from None
+            print(f"Board on {cfg.board_host}:{cfg.board_port}. Link: nightshift board --url")
+            watch_clock(data, httpd.start_spare)
+            httpd.serve_forever()
+        if args.command == "quota":
+            show_quota(cfg, data)
+            return 0
+        if args.command == "check":
+            return check(cfg, gh)
+        if args.repo and args.repo not in cfg.repos:
+            raise config_mod.ConfigError(f"{args.repo} is not configured")
+        if args.command == "test":
+            with locked(data) as mine:
+                if not mine:
+                    raise config_mod.ConfigError("a run is active, try again later")
+                return try_tests(cfg, gh, data, args.repo)
+        if args.command == "list":
+            for slug, entry in queue(cfg, gh, args.repo):
+                print(f"{slug} {'PR' if entry.get('pull_request') else 'issue'} #{entry['number']}: {entry['title']}")
+            return 0
+        return run(cfg, gh, data, args.repo, spare=args.spare)
+    except (config_mod.ConfigError, GitHubError) as exc:
+        print(f"nightshift: {exc}", file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        print("Interrupted. Unfinished items stay queued.", file=sys.stderr)
+        return 130

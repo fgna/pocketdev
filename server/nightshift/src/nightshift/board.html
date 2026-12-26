@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Nightshift</title>
+<style>
+:root { --bg: #f3f4f7; --card: #fff; --text: #1b1f2a; --soft: #5b6375; --line: #dde0e8; --accent: #3b4fc4;
+  --on-accent: #fff; --note: #8a4b00; }
+@media (prefers-color-scheme: dark) { :root { --bg: #11141c; --card: #1b202c; --text: #e8eaf1; --soft: #a0a8ba;
+  --line: #2e3545; --accent: #a5b2ff; --on-accent: #11141c; --note: #f0b465; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.4 system-ui, sans-serif; }
+header { position: sticky; top: 0; z-index: 1; background: var(--bg); border-bottom: 1px solid var(--line);
+  padding: 12px 16px 0; }
+.top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+h1 { font-size: 20px; margin: 0; }
+#day { color: var(--soft); font-size: 14px; margin: 0; }
+button, select, input { font: inherit; color: inherit; min-height: 44px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--card); padding: 0 14px; }
+button { cursor: pointer; }
+button:disabled { opacity: .5; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.filters { display: flex; gap: 8px; margin: 10px 0; }
+.filters > * { flex: 1; min-width: 0; }
+nav { display: flex; overflow-x: auto; margin: 0 -16px; padding: 0 8px; scrollbar-width: none; }
+nav button { border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: none; padding: 0 9px;
+  color: var(--soft); white-space: nowrap; font-size: 15px; }
+nav button[aria-selected=true] { color: var(--text); border-color: var(--accent); font-weight: 600; }
+#agents { margin: 12px 16px 0; background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+  padding: 0 14px; font-size: 14px; }
+#agents summary { padding: 12px 0; cursor: pointer; }
+#agents label { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+#agents select { flex: 0 1 220px; min-width: 0; }
+.window { margin-bottom: 12px; }
+.window progress { display: block; width: 100%; height: 8px; margin-top: 4px; accent-color: var(--accent); }
+main { padding: 12px 16px 80px; }
+section h2 { display: none; }
+section[hidden] { display: none; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px;
+  margin-bottom: 10px; }
+.meta { color: var(--soft); font-size: 13px; overflow-wrap: anywhere; }
+.title { display: block; margin: 2px 0 6px; color: inherit; font-weight: 600; text-decoration: none;
+  overflow-wrap: anywhere; }
+.note { color: var(--note); font-size: 14px; margin: 6px 0; overflow-wrap: anywhere; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 8px; }
+.actions a { color: var(--accent); padding: 10px 0; }
+.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
+textarea { width: 100%; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line);
+  border-radius: 10px; padding: 10px 12px; margin-top: 4px; }
+#run { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 16px 0; }
+#run p { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
+#run button { flex: none; }
+input[type=time] { flex: 0 1 220px; min-width: 0; }
+.empty { color: var(--soft); padding: 24px 0; }
+#message { position: fixed; left: 16px; right: 16px; bottom: 16px; background: var(--text); color: var(--bg);
+  border-radius: 10px; padding: 12px 14px; }
+#message:empty { display: none; }
+@media (min-width: 1000px) {
+  nav { display: none; }
+  main { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; }
+  section, section[hidden] { display: block; }
+  section h2 { display: block; font-size: 16px; margin: 4px 0 10px; }
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="top"><div><h1>Nightshift</h1><p id="day">Loading …</p></div>
+    <button id="refresh">Refresh</button></div>
+  <div class="filters">
+    <select id="repo" aria-label="Repository"><option value="">All repositories</option></select>
+    <input id="search" type="search" placeholder="Filter" aria-label="Filter by title or label">
+  </div>
+  <nav role="tablist" aria-label="Columns"></nav>
+</header>
+<div id="run"><p></p><button></button></div>
+<details id="agents"><summary></summary>
+  <label>Implements <select id="implementer"></select></label>
+  <label>Reviews <select id="reviewer"></select></label>
+  <label>Start every night at <input id="nightly" type="time"></label>
+  <label>Start before capacity expires <input id="spare" type="checkbox"></label>
+  <div id="windows"></div>
+</details>
+<main></main>
+<div id="message" role="status"></div>
+<script>
+"use strict";
+const COLUMNS = [["open", "Open", "No open items."], ["queued", "Queued", "Nothing is queued. Queue items from Open."],
+  ["running", "Running", "Nothing is running."], ["stopped", "Needs you", "Nothing needs you."],
+  ["merged", "Merged", "Nothing merged yet."]];
+const $ = (selector) => document.querySelector(selector);
+if (location.hash.length > 1) {
+  localStorage.setItem("nightshift-key", decodeURIComponent(location.hash.slice(1)));
+  history.replaceState(null, "", "/");
+}
+let state = {cards: [], repos: [], errors: []};
+let tab = localStorage.getItem("nightshift-tab") || "open";
+let timer;
+
+function make(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+function say(text) {
+  $("#message").textContent = text;
+  clearTimeout(timer);
+  timer = setTimeout(() => { $("#message").textContent = ""; }, 5000);
+}
+async function call(path, body) {
+  const options = {headers: {"X-Nightshift-Key": localStorage.getItem("nightshift-key") || ""}};
+  if (body) Object.assign(options, {method: "POST", body: JSON.stringify(body)});
+  let answer;
+  try { answer = await fetch(path, options); }
+  catch { throw new Error("The host does not answer. Are you in the home network or VPN?"); }
+  const data = await answer.json();
+  if (!answer.ok) throw new Error(data.error);
+  return data;
+}
+const NAMES = {claude: "Claude", codex: "Codex", local: "Local model", openrouter: "OpenRouter"};
+function drawAgents() {
+  const parts = [], rows = [];
+  for (const [name, quota] of Object.entries(state.quota)) {
+    const left = quota.windows.map((w) => 100 - w.used);
+    if (quota.max_usd !== null) {
+      parts.push(`${NAMES[name]} $${quota.usd.toFixed(2)}`);
+      rows.push([`${NAMES[name]}: $${quota.usd.toFixed(2)} of $${quota.max_usd.toFixed(2)} in the last run`,
+        quota.max_usd - quota.usd, quota.max_usd]);
+    } else if (name !== "local") {
+      parts.push(`${NAMES[name]} ${left.length ? Math.round(Math.min(...left)) + " % left" : "not known yet"}`);
+    }
+    for (const w of quota.windows) {
+      const reset = w.resets ? ", resets " + new Date(w.resets * 1000).toLocaleString([],
+        {weekday: "short", hour: "2-digit", minute: "2-digit"}) : "";
+      rows.push([`${NAMES[name]}, ${w.name}: ${Math.round(100 - w.used)} % left${reset}`, 100 - w.used, 100]);
+    }
+  }
+  $("#agents summary").textContent = parts.join(" · ");
+  $("#windows").replaceChildren(...rows.map(([text, value, max]) => {
+    const row = make("div", "window", text), bar = make("progress");
+    bar.max = max || 1;
+    bar.value = Math.max(0, value);
+    bar.setAttribute("aria-label", text);
+    row.append(bar);
+    return row;
+  }));
+  for (const role of ["implementer", "reviewer"]) {
+    $("#" + role).replaceChildren(new Option("Automatic", "auto"),
+      ...Object.keys(state.quota).map((name) => new Option(NAMES[name], name)));
+    $("#" + role).value = state.roles[role];
+  }
+  $("#nightly").value = state.nightly;
+  $("#spare").checked = state.spare.on;
+}
+function drawRun() {
+  const {active, status} = state.run, button = $("#run button");
+  const night = state.nightly ? `Next run tonight at ${state.nightly}` : "No run is active";
+  $("#run p").textContent = active ? status || "Running" : [night, state.spare.note].filter(Boolean).join(". ");
+  button.textContent = active ? "Stop" : "Start now";
+  button.className = active ? "" : "primary";
+  button.disabled = false;
+  button.onclick = async () => {
+    button.disabled = true;
+    try {
+      await call("/api/run", {start: !active});
+      say(active ? "Stopping. Unfinished work is saved first." : "The run is starting.");
+      setTimeout(() => load(true), 3000);
+    } catch (error) { say(error.message); button.disabled = false; }
+  };
+}
+async function setNightly() {
+  const at = $("#nightly").value;
+  try {
+    await call("/api/nightly", {at});
+    state.nightly = at;
+    say(at ? `A run starts every night at ${at}.` : "The nightly start is off.");
+    drawRun();
+  } catch (error) { say(error.message); }
+}
+async function setSpare() {
+  try {
+    await call("/api/spare", {on: $("#spare").checked});
+    load(false);
+  } catch (error) { say(error.message); $("#spare").checked = state.spare.on; }
+}
+async function setRoles() {
+  const roles = {implementer: $("#implementer").value, reviewer: $("#reviewer").value};
+  try {
+    await call("/api/roles", roles);
+    state.roles = roles;
+    say("Saved. It applies from the next item.");
+  } catch (error) { say(error.message); }
+  drawAgents();
+}
+async function load(fresh) {
+  $("#refresh").disabled = true;
+  try {
+    state = await call("/api/board" + (fresh ? "?fresh" : ""));
+    $("#day").textContent = `Last 24 h: ${state.day.merged} merged, ${state.day.stopped} stopped`;
+    const select = $("#repo"), chosen = select.value || localStorage.getItem("nightshift-repo") || "";
+    select.replaceChildren(new Option("All repositories", ""),
+      ...state.repos.map((repo) => new Option(repo.split("/")[1], repo)));
+    select.value = state.repos.includes(chosen) ? chosen : "";
+    if (state.errors.length) say(state.errors.join("; "));
+    draw();
+    drawAgents();
+    drawRun();
+  } catch (error) { $("#day").textContent = "Not loaded"; say(error.message); }
+  $("#refresh").disabled = false;
+}
+async function queue(card, queued, button, more = {}) {
+  button.disabled = true;
+  try {
+    await call("/api/queue", {repo: card.repo, number: card.number, queued, ...more});
+    card.column = queued ? "queued" : "open";
+    card.can_queue = !queued;
+    card.note = "";
+    card.ready = card.question = false;
+    card.next = queued && Boolean(more.next);
+    say(queued ? `#${card.number} is queued for the next run.` : `#${card.number} is no longer queued.`);
+    draw();
+  } catch (error) { say(error.message); button.disabled = false; }
+}
+async function merge(card, button) {
+  button.disabled = true;
+  try {
+    await call("/api/merge", {repo: card.repo, number: card.number});
+    say(`#${card.number} is merged.`);
+    load(true);
+  } catch (error) { say(error.message); button.disabled = false; }
+}
+function drawCard(card) {
+  const node = make("article", "card");
+  const facts = [card.repo.split("/")[1], `${card.kind} #${card.number}`, ...card.labels];
+  if (card.next) facts.push("next");
+  if (card.minutes != null) facts.push(`${Math.round(card.minutes)} min`);
+  if (card.model) facts.push(card.model);
+  if (card.used != null) facts.push(`${card.used} % of the week`);
+  node.append(make("div", "meta", facts.join(" · ")));
+  const title = make("a", "title", card.title);
+  title.href = card.url;
+  node.append(title);
+  if (card.note) node.append(make("p", "note", card.note));
+  else if (card.gap) node.append(make("p", "note", `Not ready: ${card.gap}.`));
+  const actions = make("div", "actions"), answer = make("textarea");
+  const button = (text, primary, action) => {
+    const b = make("button", primary ? "primary" : "", text);
+    b.onclick = () => action(b);
+    actions.append(b);
+  };
+  if (card.column === "stopped" && !card.ready) {
+    answer.rows = 2;
+    answer.placeholder = card.question ? "Your answer" : "Add a hint for the next attempt (optional)";
+    answer.setAttribute("aria-label", answer.placeholder);
+    node.append(answer);
+  }
+  if (card.ready) button("Merge", true, (b) => merge(card, b));
+  if (card.column === "open" && card.can_queue) button("Queue", true, (b) => queue(card, true, b));
+  if (card.column === "stopped") {
+    button(card.question ? "Answer" : "Try again", card.question, (b) => {
+      if (card.question && !answer.value.trim()) { say("Please write an answer first."); return; }
+      queue(card, true, b, {answer: answer.value});
+    });
+  }
+  if (card.column === "queued" && !card.next) button("Do next", false, (b) => queue(card, true, b, {next: true}));
+  if (card.column === "queued") button("Remove", false, (b) => queue(card, false, b));
+  if (card.pull_url) {
+    const link = make("a", "", "Pull request");
+    link.href = card.pull_url;
+    actions.append(link);
+  }
+  if (actions.children.length) node.append(actions);
+  return node;
+}
+function draw() {
+  const repo = $("#repo").value, words = $("#search").value.toLowerCase();
+  const shown = state.cards.filter((c) => (!repo || c.repo === repo)
+    && [c.title, c.number, ...c.labels].join(" ").toLowerCase().includes(words));
+  $("nav").replaceChildren(...COLUMNS.map(([key, name]) => {
+    const b = make("button", "", `${name} ${shown.filter((c) => c.column === key).length}`);
+    b.setAttribute("role", "tab");
+    b.setAttribute("aria-selected", key === tab);
+    b.onclick = () => { tab = key; localStorage.setItem("nightshift-tab", key); draw(); scrollTo(0, 0); };
+    return b;
+  }));
+  $("main").replaceChildren(...COLUMNS.map(([key, name, empty]) => {
+    const section = make("section"), cards = shown.filter((c) => c.column === key);
+    section.hidden = key !== tab;
+    section.append(make("h2", "", `${name} ${cards.length}`));
+    section.append(...(cards.length ? cards.map(drawCard) : [make("p", "empty", empty)]));
+    return section;
+  }));
+}
+$("#refresh").onclick = () => load(true);
+$("#search").oninput = draw;
+$("#nightly").onchange = setNightly;
+$("#spare").onchange = setSpare;
+$("#implementer").onchange = $("#reviewer").onchange = setRoles;
+$("#repo").onchange = () => { localStorage.setItem("nightshift-repo", $("#repo").value); draw(); };
+document.addEventListener("visibilitychange", () => { if (!document.hidden) load(false); });
+// While a run is active the page follows it, unless the owner is writing.
+setInterval(() => {
+  const writing = document.activeElement.matches("input, select, textarea")
+    || [...document.querySelectorAll("textarea")].some((area) => area.value);
+  if (!document.hidden && !writing && state.run && state.run.active) load(false);
+}, 15000);
+draw();
+load(false);
+</script>
+</body>
+</html>

@@ -1,0 +1,476 @@
+"""One labelled issue or pull request, from the queue to a merge or one reason."""
+from __future__ import annotations
+
+import re
+import time
+from dataclasses import dataclass, field, replace
+from fnmatch import fnmatch
+from pathlib import Path
+
+from nightshift import git as git_mod
+from nightshift import proc, prompts
+from nightshift.agents import Agent, AgentError, Unavailable, Verdict, parse_verdict
+from nightshift.checks import FILE, Check, Rules, condensed, failures, parse
+from nightshift.config import EFFORTS, PROTECTED, PROVIDERS, Config, RepoConfig
+from nightshift.github import has_label
+
+TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
+CLOSES = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#(\d+)\b", re.I)
+MARKER = "<!-- nightshift -->"
+QUESTION = "**Nightshift stopped:** Question:"
+UNFINISHED = "Unfinished: "  # subject of a commit that saves work an interrupted agent left behind
+WARNING = "\u26a0 "  # a note that belongs on the board, because something was not really tested
+REFRESHES = 2  # how often a base branch that moved may be merged in without counting as a correction
+
+
+class Stop(Exception):
+    """The item ends here, with a short code for the report and one reason for the owner."""
+
+    def __init__(self, code: str, reason: str, details: str = ""):
+        super().__init__(reason)
+        self.code, self.reason, self.details = code, reason, details
+
+
+def clean(text: str) -> str:
+    """Agent or test text for GitHub: no secrets, mentions, issue links or premature end of a block."""
+    text = proc.redact(text).replace("@", "@\u200b").replace("#", "#\u200b")
+    return text.replace("<", "&lt;")
+
+
+def protected(paths: list[str], extra: list[str]) -> list[str]:
+    def hit(path: str, pattern: str) -> bool:
+        pattern = pattern.rstrip("/")
+        name = path.rsplit("/", 1)[-1]
+        return fnmatch(path, pattern) or path.startswith(pattern + "/") or ("/" not in pattern and (
+            fnmatch(name, pattern) or f"/{pattern}/" in f"/{path}"))
+    return [p for p in paths if any(hit(p, pattern) for pattern in (*PROTECTED, *extra))]
+
+
+def trusted(record: dict, repo: RepoConfig) -> bool:
+    if repo.authors:
+        return (record.get("user") or {}).get("login") in repo.authors
+    return record.get("author_association") in TRUSTED
+
+
+@dataclass
+class Item:
+    slug: str
+    entry: dict  # the queue's issue record; pull requests are issues too
+    config: Config
+    repo: RepoConfig
+    gh: object
+    git: git_mod.Git
+    logs: Path
+    echo: object = print
+    pick: object = None  # authors of the branch -> (implementer, reviewer)
+    learn: object = None
+    wrote: object = None  # called with implementer and branch before an agent writes
+    authors: object = None  # branch -> providers that wrote on it before
+    pull: dict | None = None
+    head: str = ""
+    session: tuple = ("", "", "")  # agent, model and session that wrote last
+    reviewed: tuple = ("", "", ())  # base, commit and findings of the last review that found problems
+    corrections: int = 0
+    checks: str = ""
+    steps: int = 0
+    summary: str = ""
+    effort: str = ""  # from the label of the task
+    writer: str = ""
+    model: str = ""  # the last one that wrote
+    reviewer: str = ""
+    review_model: str = ""  # only when an agent reviews its own work
+    env: dict = field(default_factory=dict)
+    notes: list[str] = field(default_factory=list)  # what the owner should know although it does not block
+    red: dict = field(default_factory=dict)  # (base commit, check) -> whether it fails there
+    failed: dict = field(default_factory=dict)  # (commit, check) -> what failed in every run of it
+    blocked: str = ""
+
+    @property
+    def number(self) -> int:
+        return self.entry["number"]
+
+    # --- the whole flow ---
+
+    def deliver(self) -> None:
+        self.prepare_env()
+        task, base_name, branch = self.load()
+        self.base_name, self.branch = base_name, branch
+        base, head = self.git.fetch(base_name, branch)
+        authors = {name for name in PROVIDERS if branch.startswith(name + "/")}
+        authors |= self.authors(branch) if head else set()
+        pair = self.pick(authors)
+        if not pair:
+            raise Stop("scope", "Every configured agent has already worked on this, so none can review it.")
+        self.writer, self.reviewer = pair
+        if self.reviewer in {self.writer, *authors}:
+            self.review_model = getattr(self.config, self.reviewer).review_model
+        self.echo(f"  {self.writer} implements, {self.review_name()} reviews")
+        if self.pull and not head:
+            raise Stop("github", f"The branch {branch} no longer exists.")
+        started = bool(head)
+        self.plan(base)
+        self.git.checkout(self.logs / "tree", head or base)
+        try:
+            conflicts = self.git.merge(base) if head and not self.git.contains(head, base) else []
+            self.head = head or base
+            if not conflicts:
+                self.head = self.git.rev("HEAD")
+                self.setup(self.head)
+            unfinished = started and self.git.subject(head).startswith(UNFINISHED)
+            if conflicts or unfinished or not self.git.changed(base, self.head):
+                self.write(prompts.implement(task, self.rules.text(), conflicts, started), base, conflicts)
+            self.publish(base)
+            self.finish(task, base)
+        finally:
+            self.git.remove()
+
+    def finish(self, task: str, base: str) -> None:
+        refreshes = 0
+        while True:
+            if problem := self.test(self.head):
+                self.correct(task, base, "tests", "The tests fail", problem)
+                continue
+            verdict = self.review(task, base)
+            if not verdict.approved:
+                self.correct(task, base, "review", "The review found problems", "\n".join(
+                    f"- {f}" for f in verdict.findings))
+                continue
+            now, _ = self.git.fetch(self.base_name)
+            if now == base:
+                break
+            refreshes += 1
+            if refreshes > REFRESHES:
+                raise Stop("conflict", f"{self.base_name} kept changing during the run.")
+            self.echo(f"  {self.base_name} moved: merging it in and checking again")
+            self.git.pristine(self.head)
+            base = now
+            self.plan(base)
+            if conflicts := self.git.merge(base):
+                self.count("conflict", "The branch conflicts with " + self.base_name, ", ".join(conflicts))
+                self.write(prompts.implement(task, self.rules.text(), conflicts, True), base, conflicts)
+            self.head = self.git.rev("HEAD")
+            self.publish(base)
+        self.checks = (f"Passed: {self.tests(self.passed)}. {self.review_name()} approved "
+                       f"{self.head[:12]} after {self.corrections} correction(s).")
+        self.merge(base)
+
+    # --- reading the task ---
+
+    def load(self) -> tuple[str, str, str]:
+        main = self.gh.repo(self.slug)["default_branch"]
+        kind, sources = "Issue", [self.entry]
+        if self.entry.get("pull_request"):
+            kind, self.pull = "Pull request", self.gh.pull(self.slug, self.number)
+            for number in list(dict.fromkeys(CLOSES.findall(self.pull.get("body") or "")))[:3]:
+                sources.append(self.gh.issue(self.slug, int(number)))
+        else:
+            for pull in self.gh.pulls(self.slug):
+                if pull["head"]["ref"] == f"nightshift/issue-{self.number}":
+                    self.pull = self.gh.pull(self.slug, pull["number"])
+                elif self.trusted(pull) and str(self.number) in CLOSES.findall(pull.get("body") or ""):
+                    raise Stop("scope", f"PR #{pull['number']} already covers this issue. Label that PR instead.")
+        for source in sources:
+            self.require_trust(source)
+        self.effort = next((e for e in reversed(EFFORTS) if any(has_label(s, f"effort: {e}") for s in sources)), "")
+        branch = f"nightshift/issue-{self.number}"
+        if self.pull:
+            if ((self.pull["head"].get("repo") or {}).get("full_name") or "").lower() != self.slug.lower():
+                raise Stop("scope", "The pull request comes from a fork.")
+            if self.pull["base"]["ref"] != main:
+                raise Stop("scope", f"The pull request targets {self.pull['base']['ref']}, not {main}.")
+            branch = self.pull["head"]["ref"]
+        extra = "".join(f"\nIssue #{s['number']}: {s['title']}\n{s.get('body') or ''}\n" for s in sources[1:])
+        notes = self.gh.comments(self.slug, self.number)
+        if self.pull:
+            notes += [r for r in self.gh.reviews(self.slug, self.pull["number"]) if r.get("body")]
+            notes += self.gh.review_comments(self.slug, self.pull["number"])
+            if self.pull["number"] != self.number:
+                notes += self.gh.comments(self.slug, self.pull["number"])
+        notes = [n for n in notes if self.trusted(n) and (
+            MARKER not in (n.get("body") or "") or QUESTION in n["body"])]
+        for note in notes[-15:]:
+            where = f" on {note['path']}" if note.get("path") else ""
+            extra += f"\nComment by {note['user']['login']}{where}:\n{(note.get('body') or '')[:4000]}\n"
+        text = prompts.task_text(kind, self.number, self.entry["title"], self.entry.get("body") or "", extra)
+        return text, main, branch
+
+    def trusted(self, record: dict) -> bool:
+        return trusted(record, self.repo)
+
+    def require_trust(self, record: dict) -> None:
+        if not self.trusted(record):
+            raise Stop("scope", f"#{record['number']} was written by {(record.get('user') or {}).get('login')}, "
+                                "who is not an allowed author for this repository.")
+
+    # --- agent, tests, review ---
+
+    def prepare_env(self) -> None:
+        empty = self.logs / "no-login"
+        empty.mkdir(exist_ok=True)
+        self.env = proc.child_env(empty, tuple(self.repo.pass_env))
+
+    def log(self, name: str) -> Path:
+        self.steps += 1
+        return self.logs / f"{self.steps:02d}-{name}.log"
+
+    def review_name(self) -> str:
+        return f"{self.reviewer} ({self.review_model})" if self.review_model else self.reviewer
+
+    def agent(self, name: str, model: str = "") -> Agent:
+        settings = getattr(self.config, name)
+        return Agent(name, replace(settings, model=model or settings.model), self.repo, self.env,
+                     self.config.agent_minutes * 60,
+                     self.learn)
+
+    def write(self, prompt: str, base: str, conflicts: list[str], again: str = "") -> None:
+        """Let the implementer work, then commit. No change is a reason to stop. `again` is the shorter prompt for
+        the session that wrote before, which does not have to read the project again."""
+        before, name = self.head, self.writer
+        # A correction that did not help calls for a stronger model.
+        self.model = getattr(self.config, name).writes_with(self.effort, max(0, self.corrections - 1))
+        self.echo(f"  {name} is working" + f" with {self.model}" * bool(self.model))
+        self.wrote(name, self.branch)
+        try:
+            agent = self.agent(name, self.model)
+            self.summary = self.resume(agent, again) if again else None
+            if self.summary is None:
+                self.summary = agent.run(prompt, self.git.tree, write=True, log=self.log(name))
+            self.session = (name, self.model, agent.session)
+            self.blocked = f"{WARNING}{name} could not run any command, so it tested nothing itself." * agent.blocked
+        except AgentError as exc:
+            raise Stop("agent", str(exc)) from None
+        except (Unavailable, KeyboardInterrupt):
+            if not conflicts:
+                self.keep(base)
+            raise
+        left = [p for p in conflicts if (self.git.tree / p).is_file() and re.search(
+            r"^(<{7}|>{7}) ", (self.git.tree / p).read_text(errors="replace"), re.M)]
+        if left:
+            raise Stop("conflict", "Conflicts remain in " + ", ".join(left))
+        self.head = self.git.commit(self.title())
+        if self.head == before or not self.git.changed(base, self.head):
+            if (question := self.summary.rpartition("QUESTION:")[2].strip()) != self.summary.strip():
+                raise Stop("question", f"Question: {clean(' '.join(question.split())[:600])}")
+            raise Stop("no-change", f"{name} changed nothing.", self.summary)
+        if not self.git.contains(self.head, before) or not self.git.contains(self.head, base):
+            raise Stop("agent", f"{name} rewrote the branch history.")
+
+    def resume(self, agent: Agent, prompt: str) -> str | None:
+        """Continue the session of the same agent and model. None if there is none or it cannot be continued."""
+        name, model, session = self.session
+        if not session or (name, model) != (self.writer, self.model):
+            return None
+        try:
+            return agent.run(prompt, self.git.tree, write=True, log=self.log(name), resume=session)
+        except AgentError as exc:
+            self.echo(f"  starting again, the earlier session cannot be continued: {exc}")
+            return None
+
+    def keep(self, base: str) -> None:
+        """Save what an interrupted agent has done so far, for the next attempt."""
+        if not self.branch.startswith("nightshift/"):
+            return
+        before = self.head
+        try:
+            head = self.git.commit(UNFINISHED + self.title())
+            if head != before and self.git.contains(head, before) and not proc.has_secret(self.git.diff(base, head)):
+                self.git.push(head, self.branch)
+                self.echo("  saved the unfinished work")
+        except git_mod.GitError as exc:
+            self.echo(f"  could not save the unfinished work: {exc}")
+
+    def count(self, code: str, reason: str, details: str) -> None:
+        if self.corrections >= self.config.corrections:
+            raise Stop(code, f"{reason} after {self.corrections} correction(s).", details)
+        self.corrections += 1
+
+    def correct(self, task: str, base: str, code: str, reason: str, problem: str) -> None:
+        if code == "tests" and self.corrections >= self.config.corrections and (
+                len(checks := self.wanted(self.head)) == len(self.known(self.head, checks))):
+            reason += f", and they fail on {self.base_name} without this change too,"
+        self.count(code, reason, problem)
+        self.echo(f"  {reason.lower()}: correction {self.corrections}")
+        self.git.pristine(self.head)
+        self.setup(self.head)
+        try:
+            self.write(prompts.correct(task, self.rules.text(), problem), base, [], prompts.correct_again(problem))
+        except Stop as stop:
+            if stop.code == "no-change":
+                raise Stop(code, f"{reason}, and {self.writer} changed nothing in response.",
+                           f"{problem}\n\nAnswer:\n{self.summary}") from None
+            raise
+        self.publish(base)
+
+    def shell(self, command: str, name: str) -> proc.Result:
+        result = proc.run(["bash", "-c", command], cwd=self.git.tree, env=self.env,
+                          timeout=self.config.test_minutes * 60)
+        self.log(name).write_text(proc.redact(f"$ {command}\nexit {result.code} timeout {result.timed_out}\n"
+                                              f"{result.out}\n{result.err}"))
+        return result
+
+    def attempt(self, command: str, name: str, key: tuple = ()) -> str:
+        if not command or (result := self.shell(command, name)).ok:
+            return ""
+        found = failures(result.out + "\n" + result.err) | ({"timed out"} if result.timed_out else set())
+        self.failed[key] = found & self.failed.get(key, found)  # once is flaky
+        state = "timed out" if result.timed_out else f"ended with exit code {result.code}"
+        return f"`{command}` {state}.\n" + proc.redact(condensed(result.out + "\n" + result.err))
+
+    def setup(self, commit: str) -> None:
+        if problem := self.attempt(self.rules.setup, "setup"):
+            raise Stop("setup", f"`{self.rules.setup}` fails on {commit[:12]}.", problem)
+
+    def plan(self, base: str) -> None:
+        """Read the rules of this base commit. Without usable rules the configured command is the only test."""
+        self.base, self.rules_problem = base, ""
+        self.rules, self.shared = Rules([Check("test", self.repo.test)], self.repo.setup), False
+        if text := self.git.read(base, FILE):
+            try:
+                self.rules, self.shared = parse(text), True
+                self.rules.setup = self.rules.setup or self.repo.setup
+            except ValueError as exc:
+                self.rules_problem = f"{FILE} on {self.base_name} cannot be read ({exc}). Only the usual test ran."
+
+    def wanted(self, commit: str) -> list[Check]:
+        return self.rules.fitting(self.git.changed(self.base, commit))
+
+    def own_scripts(self, commit: str) -> list[str]:
+        return self.rules.scripts(self.git.changed(self.base, commit)) if self.shared else []
+
+    def tests(self, checks: list[Check]) -> str:
+        return ", ".join(f"`{c.command}`" for c in checks) or "no test, because only low-risk files changed"
+
+    def failing(self, commit: str, checks: list[Check]) -> dict[str, str]:
+        """Run checks on exactly this commit from a pristine tree. Return their problems; the setup has no name."""
+        self.git.pristine(commit)
+        self.git.restore(self.base, self.own_scripts(commit))  # a change does not decide how it is tested
+        problems = {"": self.attempt(self.rules.setup, "setup")}
+        for check in checks if not problems[""] else []:
+            self.echo(f"  testing {commit[:12]}: {check.name}")
+            problems[check.name] = self.attempt(check.command, "test", (commit, check))
+        self.git.pristine(commit)
+        return {name: problem for name, problem in problems.items() if problem}
+
+    def fails_on_base(self, checks: list[Check]) -> set[str]:
+        """Names of the checks that fail on the base branch too. A setup that fails there proves nothing."""
+        if new := [c for c in checks if (self.base, c) not in self.red]:
+            problems = self.failing(self.base, new)
+            self.red.update({(self.base, c): c.name in problems for c in new})
+        return {c.name for c in checks if self.red[self.base, c]}
+
+    def new(self, commit: str, check: Check) -> set[str]:
+        return self.failed.get((commit, check), set()) - self.failed.get((self.base, check), set())
+
+    def known(self, commit: str, checks: list[Check]) -> set[str]:
+        """Those that fail on the base branch too, without anything that only fails with the change."""
+        red = self.fails_on_base(checks)
+        return {c.name for c in checks if c.name in red and not self.new(commit, c)}
+
+    def test(self, commit: str) -> str:
+        """Return the problem this change has to solve, or an empty string. With the repository's own rules, a check
+        blocks only if it fails twice here and not on the base branch, as long as at least one check has passed."""
+        self.notes = [note for note in (self.rules_problem, self.blocked) if note]
+        checks = self.passed = self.wanted(commit)
+        problems = self.failing(commit, checks) if checks else {}
+        if own := self.own_scripts(commit):
+            self.notes.append(f"This changes how the repository is tested ({', '.join(own)}). "
+                              f"It was tested with the version from {self.base_name}.")
+        if self.shared and problems:
+            again = [c for c in checks if "" in problems or c.name in problems]
+            first, problems = problems, self.failing(commit, again)
+            if "" not in problems:
+                self.notes += [f"{name or 'Setup'}: failed once and passed when repeated."
+                               for name in first if name not in problems]
+                again = [c for c in again if c.name in problems]
+                known, red = self.known(commit, again), self.fails_on_base(again)
+                for check in again:
+                    if check.name in red and check.name not in known:
+                        new = "\n".join(sorted(self.new(commit, check))[:50])
+                        problems[check.name] = (f"{check.name} fails on {self.base_name} too, but only with this change:\n"
+                                                f"{new}\nLeave the older failures alone.\n\n{problems[check.name]}")
+                if len(known) < len(checks):
+                    self.passed = [c for c in checks if c.name not in known]
+                    self.notes += [
+                        f"{WARNING}{c.name}: fails on {self.base_name} without this change too" + (
+                            ". This change adds no failure." if self.failed.get((self.base, c)) else
+                            ", or cannot run on this machine.") for c in again if c.name in known]
+                    problems = {name: text for name, text in problems.items() if name not in known}
+        return "\n\n".join(problems.values())
+
+    def review(self, task: str, base: str) -> Verdict:
+        name = self.reviewer
+        self.echo(f"  {self.review_name()} is reviewing")
+        diff, earlier = self.git.diff(base, self.head), ""
+        if self.reviewed[0] == base:
+            since = self.git.diff(self.reviewed[1], self.head)
+            earlier = prompts.earlier_review(self.reviewed[2], since if len(since) < len(diff) else "")
+        prompt = prompts.review(task, self.tests(self.passed), self.notes, self.git.changed(base, self.head), diff, earlier)
+        for _ in range(2):  # one retry for an answer that cannot be read
+            try:
+                answer = self.agent(name, self.review_model).run(prompt, self.git.tree, write=False,
+                                                                log=self.log(name))
+            except AgentError as exc:
+                raise Stop("review", f"The review did not finish: {exc}") from None
+            if verdict := parse_verdict(answer):
+                self.notes += [f"{self.review_name()} notes: {note}" for note in verdict.notes]
+                if verdict.findings:
+                    self.reviewed = (base, self.head, verdict.findings)
+                return verdict
+        raise Stop("review", f"{name} gave no clear verdict.", answer)
+
+    # --- GitHub ---
+
+    def title(self) -> str:
+        return " ".join(self.entry["title"].split())[:200]
+
+    def publish(self, base: str) -> None:
+        """Push the candidate, so finished work is never only on this machine."""
+        if proc.has_secret(self.git.diff(base, self.head)):
+            raise Stop("secret", "The change contains something that looks like a credential. It was not pushed.")
+        self.git.push(self.head, self.branch)
+        if not self.pull:
+            body = (f"Closes #{self.number}\n\nWritten by {self.writer} in an unattended Nightshift run. "
+                    f"Nightshift merges it after {self.tests(self.wanted(self.head))} and approval by "
+                    f"{self.review_name()}.\n\n"
+                    f"<details>\n<summary>AI-generated implementation summary</summary>\n\n"
+                    f"{clean(proc.tail(self.summary, 4000))}\n\n</details>\n\n{MARKER}")
+            self.pull = self.gh.create_pull(self.slug, self.title(), body, self.branch, self.base_name)
+            self.echo(f"  opened PR #{self.pull['number']}")
+
+    def merge(self, base: str) -> None:
+        number = self.pull["number"]
+        if paths := protected(self.git.changed(base, self.head), self.repo.protected):
+            raise Stop("protected", "Ready, but it changes protected files. Please merge it yourself.",
+                       "\n".join(paths))
+        if not self.repo.merge:
+            raise Stop("manual", "Ready. Automatic merging is off for this repository.")
+        latest = {}
+        for review in self.gh.reviews(self.slug, number):
+            if review["state"] in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED") and self.trusted(review):
+                latest[review["user"]["login"]] = review["state"]
+        if blockers := [login for login, state in latest.items() if state == "CHANGES_REQUESTED"]:
+            raise Stop("github", f"{', '.join(blockers)} requested changes on GitHub.")
+        if self.pull.get("draft"):
+            self.gh.ready(self.slug, number)
+        deadline = time.monotonic() + self.config.merge_wait_minutes * 60
+        while True:
+            pull = self.gh.pull(self.slug, number)
+            if pull["state"] != "open":
+                raise Stop("github", "The pull request was closed during the run.")
+            if pull["head"]["sha"] == self.head and pull.get("mergeable_state") in ("clean", "has_hooks"):
+                break
+            if time.monotonic() >= deadline:
+                if pull["head"]["sha"] != self.head:
+                    raise Stop("github", "Someone else pushed to the branch during the run.")
+                raise Stop("github", f"GitHub does not allow the merge (state: {pull.get('mergeable_state')}). "
+                                     "Check required reviews, failed checks and branch rules.")
+            time.sleep(10)
+        self.gh.merge(self.slug, number, self.head, f"{self.title()} (#{number})")
+
+
+def close_merged(gh, label: str, slug: str, number: int, branch: str) -> None:
+    gh.add_label(slug, number, f"{label}-merged")
+    for old in (label, f"{label}-stopped", f"{label}-next"):
+        gh.remove_label(slug, number, old)
+    if branch.startswith("nightshift/"):
+        gh.delete_branch(slug, branch)

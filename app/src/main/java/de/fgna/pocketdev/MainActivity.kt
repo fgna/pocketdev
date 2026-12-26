@@ -65,10 +65,11 @@ fun PocketDevApp(
     onPocketDevKeyboard: (Boolean) -> Unit = {},
     nightshift: NightshiftState = NightshiftState(),
     onNightshiftEnabled: (Boolean) -> Unit = {},
+    onNightshiftNotify: (Boolean) -> Unit = {},
     onNightshiftServer: (String) -> Unit = {},
     onNightshiftRefresh: () -> Unit = {},
     onNightshiftModels: (AgentModels) -> Unit = {},
-    onNightshiftUpdate: () -> Unit = {},
+    onNightshiftInstall: () -> Unit = {},
     tabsWithNews: List<String> = emptyList(),
     onSettingsBack: () -> Unit = {},
     onChecks: (projectId: String) -> Unit = {},
@@ -195,7 +196,7 @@ fun PocketDevApp(
                         dismiss = onSettingsBack,
                         save = vm::connectRepositories,
                     )
-                    SettingsPage.NIGHTSHIFT -> NightshiftPage(state, nightshift, onNightshiftEnabled, onNightshiftServer, onNightshiftRefresh, onNightshiftModels, onNightshiftUpdate, onNavigate, onSettingsBack)
+                    SettingsPage.NIGHTSHIFT -> NightshiftPage(state, nightshift, onNightshiftEnabled, onNightshiftNotify, onNightshiftServer, onNightshiftRefresh, onNightshiftModels, onNightshiftInstall, onNavigate, onSettingsBack)
                     SettingsPage.ABOUT -> AboutPage(state.servers, onNavigate, onSettingsBack)
                     SettingsPage.TUNNEL -> LocalPortForwardPage(state.profile, state.servers, state.hasStoredSecret, tunnelState, onNavigate, onSettingsBack)
                 }

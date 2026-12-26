@@ -1,0 +1,4 @@
+# Only for the tests: python -m pytest. PocketDev installs the files as they are, see setup/nightshift-setup/install.py.
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

@@ -2,9 +2,11 @@
 
 Nightshift lets coding agents work through queued issues and pull requests on your server. PocketDev can show its board and control it.
 
-It is optional, and PocketDev works fully without it. Nightshift is still in development and not public yet.
+It is optional and still experimental, and PocketDev works fully without it. Its [code](../server/nightshift) and [description](../server/nightshift/README.md) are part of this repository.
 
-Install Nightshift on the server first. Then open **More → Nightshift** and turn on **Show Nightshift at the top**. With several servers, choose the one it runs on.
+Open **More → Nightshift** and turn on **Show Nightshift at the top**. With several servers, choose the one it runs on. **Install Nightshift** then puts it there: PocketDev brings the files along and transfers them over your SSH connection, and the server checks them before it uses them. Administrator rights are not needed. The server needs Python 3.11, `git`, a signed-in `gh`, and Claude Code or Codex; PocketDev names what is missing. Then choose the repositories.
+
+After an update of PocketDev, **Update Nightshift** appears if the version on the server differs. Settings, queue and results stay. Nothing is changed during a run, and if the new version does not work, the one before comes back. An earlier installation from a repository of its own is taken over in the same way; do not run its `scripts/setup.sh` afterwards, because that would bring the old version back.
 
 What needs you comes first on the page, then the run, then the lists of issues and pull requests. A line with an arrow opens what belongs to it.
 
@@ -18,12 +20,16 @@ What needs you comes first on the page, then the run, then the lists of issues a
 | **Queue issues** | Choose several open issues and queue them at once. An issue is ready if it has acceptance criteria and an `effort:` label. The others are listed with what they lack; tap one to complete it on GitHub. |
 | **Queued, Open** | Queue an item. The menu of a queued one moves it up or removes it. |
 
-If the installed Nightshift is too old for models or for removing a repository, PocketDev offers **Update Nightshift** there. It pulls the folder from which Nightshift was installed and runs its `scripts/setup.sh` again. Nothing is changed if that folder has local changes or another branch, or while a run is active.
-
 An answer or hint becomes a comment on GitHub, and queueing changes labels there. PocketDev sends each action once and never repeats it by itself.
+
+### When a limit is reached
+
+**Copy task** prepares an issue for a chat or an agent outside Nightshift: goal, revision, state so far, and what to report back. You see the text with its approximate size and can change it before it is copied. Recognizable secrets are removed. What such chats use cannot be attributed to an issue, but it counts towards the limits that PocketDev shows.
 
 ## How it works
 
 PocketDev asks the board from the server itself, through your SSH connection. The board can stay on its loopback address, and its private key never leaves the server. The page is read when you open it, and every 15 seconds while a run is active and the page is visible.
+
+When a run has ended, an Android notification says what came of it. For this, PocketDev also looks at the board about every 15 minutes while it is closed, but only while a run is active or runs can start by themselves. Android decides when exactly: if the phone lies still for a while, the notification can come much later. PocketDev must have been open since the start of the run, or an automatic start must be on, and after a restart of the phone open PocketDev once. A run that starts and ends between two looks can go unnoticed. Turn it off under **More → Nightshift**.
 
 If the board does not answer, run `systemctl --user restart nightshift-board` on the server. If Nightshift finds no test command for a repository, add it on the server with `nightshift add owner/name 'TEST COMMAND'`. For all other settings, use Nightshift's configuration file.

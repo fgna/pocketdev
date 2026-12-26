@@ -72,6 +72,11 @@ android {
         }
     }
 
+    // Nightshift and its installation are plain files. The app brings along the version that fits to it.
+    sourceSets.named("main") {
+        assets.directories += listOf("src", "setup").map { rootDir.resolve("server/nightshift/$it").path }
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true

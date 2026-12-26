@@ -1,0 +1,347 @@
+"""The board: every open item of the configured repositories, and what the owner can do with it.
+
+GitHub labels are the columns. Only the item being worked on and the reasons come from local records.
+"""
+from __future__ import annotations
+
+import json
+import re
+import secrets
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from nightshift import control
+from nightshift.agents import sandbox_problem
+from nightshift.config import EFFORTS, SUBSCRIPTIONS
+from nightshift.control import run_active
+from nightshift.github import GitHubError, has_label
+from nightshift.item import CLOSES, MARKER, WARNING, close_merged, trusted
+from nightshift.quota import Quota, choice, choose, choose_models
+from nightshift.records import record, records, results, share
+
+PAGE = Path(__file__).with_name("board.html")
+CACHE_SECONDS = 60
+SPARE_SECONDS = 600  # between two looks for spare capacity
+SPARE_PAUSE = 3600  # between two runs that start by themselves, so a lasting problem is not tried all the time
+READY = ("manual", "protected")  # reasons to stop with a tested and approved commit
+
+FOR_OWNER = re.compile(r"\s*(\[[^\]]*acceptance[^\]]*\]|acceptance:|goal:)", re.I)
+CRITERIA = re.compile(r"^\s*[-*] \[[ x]\] \S|^[#*\s]*(acceptance criteria|definition of done|akzeptanzkriterien)\b", re.I | re.M)
+
+
+def gap(item: dict) -> str:
+    """What an issue lacks before an agent should try it, or nothing. Advice only: the owner can queue it anyway."""
+    if FOR_OWNER.match(item["title"]):
+        return "for you, not for an agent"
+    lacks = ["acceptance criteria"] * (not CRITERIA.search(item.get("body") or ""))
+    lacks += ["an effort label"] * (not any(has_label(item, f"effort: {e}") for e in EFFORTS))
+    return "lacks " + " and ".join(lacks) if lacks else ""
+
+
+def cards(cfg, slug: str, opened: list[dict], closed: list[dict], last: dict, running: tuple | None) -> list[dict]:
+    """The cards of one repository. Nightshift's own PRs are part of their issue's card."""
+    pulls = [i for i in opened if i.get("pull_request")]
+    covered = {int(n): p["number"] for p in pulls if MARKER not in (p.get("body") or "")
+               for n in CLOSES.findall(p.get("body") or "")}
+    result = []
+    for item in opened + closed:
+        names, number = {label["name"] for label in item["labels"]}, item["number"]
+        is_pull, is_open = bool(item.get("pull_request")), item["state"] == "open"
+        row = last.get((slug, number), {})
+        note = ""
+        if not is_open:
+            column = "merged"
+            note = " ".join(n for n in row.get("notes", []) if n.startswith(WARNING))
+        elif running == (slug, number):
+            column = "running"
+        elif cfg.label in names:
+            column = "queued"
+        elif f"{cfg.label}-stopped" in names:
+            column, note = "stopped", row.get("reason") or ""
+        elif is_pull and MARKER in (item.get("body") or ""):
+            continue
+        else:
+            column = "open"
+            if number in covered:
+                note = f"PR #{covered[number]} already covers this."
+            elif not trusted(item, cfg.repos[slug]):
+                note = "Not an allowed author. Nightshift would refuse this."
+        pull = number if is_pull else row.get("pull")
+        result.append({
+            "repo": slug, "number": number, "title": item["title"], "column": column, "note": note,
+            "kind": "PR" if is_pull else "Issue", "url": item["html_url"],
+            "pull_url": f"https://github.com/{slug}/pull/{pull}" if pull and not is_pull else "",
+            "labels": sorted(n for n in names if not n.startswith(cfg.label)),
+            "can_queue": column == "stopped" or (column == "open" and not note),
+            "gap": gap(item) if column == "open" and not is_pull else None,
+            "ready": column == "stopped" and row.get("code") in READY and bool(pull),
+            "question": column == "stopped" and row.get("code") == "question",
+            "next": column == "queued" and f"{cfg.label}-next" in names,
+            "minutes": row.get("minutes") if column in ("stopped", "merged") else None,
+            "model": (row.get("model") or row.get("implementer") or "") if column in ("stopped", "merged") else "",
+            "used": share(row) if column in ("stopped", "merged") else None,
+            "updated": item["closed_at"] if not is_open else item["updated_at"]})
+    return result
+
+
+class Board:
+    def __init__(self, cfg, gh, data: Path):
+        self.cfg, self.gh, self.data = cfg, gh, data
+        self.quota = Quota(cfg, data)
+        self.cache: dict[str, tuple[float, list, list]] = {}
+        self.lock = threading.Lock()
+        self.problem: str | None = None  # of the sandbox
+        self.looked = float("-inf")
+
+    def fetch(self, slug: str, fresh: bool) -> tuple[list, list]:
+        with self.lock:
+            cached = self.cache.get(slug)
+        if cached and not fresh and time.monotonic() - cached[0] < CACHE_SECONDS:
+            return cached[1], cached[2]
+        opened, closed = self.gh.open_items(slug), []
+        for label in (f"{self.cfg.label}-merged", f"{self.cfg.label}-stopped"):  # stopped: merged by the owner
+            for item in self.gh.closed_items(slug, label):
+                pull = item.get("pull_request")
+                done = pull.get("merged_at") if pull else item.get("state_reason") == "completed"
+                if done and item["number"] not in [c["number"] for c in closed]:
+                    closed.append(item)
+        with self.lock:
+            self.cache[slug] = (time.monotonic(), opened, closed)
+        return opened, closed
+
+    def state(self, fresh: bool = False) -> dict:
+        rows = records(self.data)
+        last = {(r["repo"], r["number"]): r for r in rows if r["outcome"] in ("merged", "stopped", "error")}
+        current = next((r for r in reversed(rows) if r["outcome"] != "queued"), None)
+        running, active = None, run_active(self.data)
+        if active and current and current["outcome"] == "started":
+            running = (current["repo"], current["number"])
+        if fresh or self.problem is None:
+            self.problem = sandbox_problem(self.cfg)
+        errors = [self.problem] if self.problem else []
+
+        def load(slug: str) -> list[dict]:
+            try:
+                return cards(self.cfg, slug, *self.fetch(slug, fresh), last, running)
+            except GitHubError as exc:
+                errors.append(str(exc))
+                return []
+
+        with ThreadPoolExecutor(6) as pool:
+            pool.submit(self.quota.refresh, 0 if fresh else 300)
+            found = [card for batch in pool.map(load, self.cfg.repos) for card in batch]
+        since = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat(timespec="seconds")
+        recent = [r for r in last.values() if r["at"] >= since]
+        failed = {(r["repo"], r["number"]) for r in recent if r["outcome"] == "error"}  # not again on the same day
+        waiting = any(c["column"] == "queued" and (c["repo"], c["number"]) not in failed for c in found)
+        return {"version": PAGE.parents[1].name, "cards": sorted(found, key=lambda c: c["updated"] or "", reverse=True), "errors": errors,
+                "repos": list(self.cfg.repos), "quota": self.quota.overview(),
+                "roles": choice(self.cfg, self.data), "nightly": control.nightly(self.data),
+                "spare": self.spare(waiting, active),
+                "models": {name: {"model": getattr(self.cfg, name).model,
+                                  "review_model": getattr(self.cfg, name).review_model,
+                                  "models": getattr(self.cfg, name).models} for name in SUBSCRIPTIONS},
+                "results": results(last.values()),
+                "run": {"active": active, "status": self.status() if active else ""},
+                "day": {name: sum(r["outcome"] == name for r in recent) for name in ("merged", "stopped")}}
+
+    def spare(self, waiting: bool, active: bool) -> dict:
+        """Whether runs start by themselves with spare capacity, and when and why the next one does."""
+        chosen, now = control.spare(self.data), time.time()
+        found = {"on": chosen["on"], "ready": False, "note": ""}
+        if not chosen["on"] or active:
+            return found
+        times = Quota(self.cfg, self.data, spare=True).times(set())
+        pair = min(times, key=times.get)
+        if not waiting:
+            note = "Nothing is queued that could start by itself."
+        elif times[pair] == float("inf"):
+            note = "The weekly limits are not known yet. Start one run yourself."
+        elif max(times[pair], chosen["after"]) <= now:
+            found["ready"], name = True, pair[0].capitalize()
+            note = f"Starts within {SPARE_SECONDS // 60} minutes, because {name} has more left than time until its reset."
+        elif chosen["after"] > times[pair]:
+            note = f"Pauses until {datetime.fromtimestamp(chosen['after']):%a %H:%M}."
+        else:
+            note = (f"Starts {datetime.fromtimestamp(times[pair]):%a %H:%M} if nothing else is used until then. "
+                    f"{pair[0].capitalize()} then has capacity to spare.")
+        return {**found, "note": note}
+
+    def start_spare(self) -> None:
+        """Called often. Starts a run if it would use capacity that expires otherwise."""
+        if not control.spare(self.data)["on"] or time.monotonic() - self.looked < SPARE_SECONDS:
+            return
+        self.looked = time.monotonic()
+        try:
+            if self.state()["spare"]["ready"]:
+                control.set_spare(self.data, True, SPARE_PAUSE)
+                control.start(self.data, "--spare")
+        except Exception as exc:  # the clock must go on for the nightly run
+            print(f"Run with spare capacity: {exc}", flush=True)
+
+    def status(self) -> str:
+        try:
+            return (self.data / "status").read_text()
+        except OSError:
+            return ""
+
+    def queue(self, slug: str, number: int, wanted: bool, first: bool = False, answer: str = "") -> None:
+        """Queue an item, with an answer to its question, or take it back. ValueError if a run would refuse it."""
+        if slug not in self.cfg.repos:
+            raise ValueError("This repository is not configured.")
+        item = self.gh.issue(slug, number)
+        if item["state"] != "open":
+            raise ValueError("This item is closed.")
+        if wanted:
+            if not trusted(item, self.cfg.repos[slug]):
+                raise ValueError("The author is not allowed for this repository.")
+            if answer.strip():
+                self.gh.comment(slug, number, answer.strip())  # agents read it like any other comment
+            if first:
+                self.gh.add_label(slug, number, f"{self.cfg.label}-next")
+            self.gh.add_label(slug, number, self.cfg.label)
+            self.gh.remove_label(slug, number, f"{self.cfg.label}-stopped")
+        else:
+            for label in (self.cfg.label, f"{self.cfg.label}-next"):
+                self.gh.remove_label(slug, number, label)
+        self.forget(slug)
+
+    def merge(self, slug: str, number: int) -> None:
+        """Merge exactly the commit that a run has tested and that was approved."""
+        rows = [r for r in records(self.data) if (r["repo"], r["number"]) == (slug, number) and "head" in r]
+        if not rows or rows[-1]["outcome"] != "stopped" or rows[-1]["code"] not in READY:
+            raise ValueError("This item is not ready to merge.")
+        row = rows[-1]
+        pull = self.gh.pull(slug, row["pull"])
+        if pull["state"] != "open" or pull["head"]["sha"] != row["head"]:
+            raise ValueError("The pull request has changed since the review. Queue it again.")
+        if pull.get("draft"):
+            self.gh.ready(slug, row["pull"])
+        for attempt in range(6):  # GitHub needs a moment to work out whether it can be merged
+            pull = self.gh.pull(slug, row["pull"])
+            if pull.get("mergeable_state") not in (None, "unknown"):
+                break
+            time.sleep(3)
+        if pull.get("mergeable_state") not in ("clean", "has_hooks"):
+            raise ValueError(f"GitHub does not allow the merge now (state: {pull.get('mergeable_state')}).")
+        self.gh.merge(slug, row["pull"], row["head"], f"{pull['title']} (#{row['pull']})")
+        record(self.data, slug, {"number": number}, "merged", **{
+            k: row[k] for k in ("pull", "head", "implementer", "reviewer", "model", "effort", "used", "corrections",
+                                "minutes") if k in row})
+        close_merged(self.gh, self.cfg.label, slug, number, pull["head"]["ref"])
+        self.forget(slug)
+
+    def forget(self, slug: str) -> None:
+        with self.lock:
+            self.cache.pop(slug, None)
+
+
+def token(data: Path) -> str:
+    path = data / "board-token"
+    if not path.exists():
+        data.mkdir(parents=True, exist_ok=True)
+        path.write_text(secrets.token_urlsafe(24))
+        path.chmod(0o600)
+    return path.read_text().strip()
+
+
+def url(cfg, data: Path) -> str:
+    """The key is in the fragment, which browsers do not send, so it never reaches a log."""
+    return f"http://{cfg.board_host}:{cfg.board_port}/#{token(data)}"
+
+
+def server(cfg, gh, data: Path) -> ThreadingHTTPServer:
+    board, key = Board(cfg, gh, data), token(data)
+
+    def get(body: dict, name: str, kind: type, default=None):
+        value = body.get(name, default)
+        if type(value) is not kind:
+            raise ValueError("Bad request")
+        return value
+
+    def queue(body: dict) -> None:
+        board.queue(get(body, "repo", str), get(body, "number", int), get(body, "queued", bool),
+                    get(body, "next", bool, False), get(body, "answer", str, ""))
+
+    def merge(body: dict) -> None:
+        board.merge(get(body, "repo", str), get(body, "number", int))
+
+    def roles(body: dict) -> None:
+        choose(cfg, data, get(body, "implementer", str), get(body, "reviewer", str))
+
+    def models(body: dict) -> None:
+        choose_models(cfg, data, *(get(body, key, str) for key in ("agent", "model", "review_model")),
+                      get(body, "models", dict) if "models" in body else None)
+
+    def run(body: dict) -> None:
+        (control.start if get(body, "start", bool) else control.stop)(data)
+
+    def nightly(body: dict) -> None:
+        control.set_nightly(data, get(body, "at", str))
+
+    def spare(body: dict) -> None:
+        control.set_spare(data, get(body, "on", bool))
+
+    class Handler(BaseHTTPRequestHandler):
+        timeout = 30
+
+        def reply(self, status: int, body: bytes, kind: str = "application/json") -> None:
+            self.send_response(status)
+            for name, value in (("Content-Type", kind), ("Content-Length", str(len(body))),
+                                ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
+                                ("Referrer-Policy", "no-referrer"), ("Content-Security-Policy",
+                                 "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
+                                 "connect-src 'self'; base-uri 'none'; frame-ancestors 'none'")):
+                self.send_header(name, value)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def json(self, status: int, data: object) -> None:
+            self.reply(status, json.dumps(data).encode())
+
+        def allowed(self) -> bool:
+            """A custom header also stops other websites from sending requests in the owner's name."""
+            given = self.headers.get("X-Nightshift-Key", "")
+            if secrets.compare_digest(given.encode(), key.encode()):
+                return True
+            self.json(403, {"error": "Wrong or missing key. Open the link from `nightshift board --url`."})
+            return False
+
+        def do_GET(self) -> None:
+            path, _, query = self.path.partition("?")
+            if path == "/":
+                self.reply(200, PAGE.read_bytes(), "text/html; charset=utf-8")
+            elif path != "/api/board":
+                self.json(404, {"error": "Not found"})
+            elif self.allowed():
+                self.json(200, board.state(fresh=query == "fresh"))
+
+        def do_POST(self) -> None:
+            if not self.allowed():
+                return
+            try:
+                size = int(self.headers.get("Content-Length") or 0)
+                if not 0 < size <= 20_000:
+                    raise ValueError("Bad request")
+                body = json.loads(self.rfile.read(size))
+                action = {"/api/queue": queue, "/api/merge": merge, "/api/roles": roles, "/api/run": run,
+                          "/api/nightly": nightly, "/api/spare": spare, "/api/models": models}.get(self.path)
+                if not action or not isinstance(body, dict):
+                    raise ValueError("Bad request")
+                action(body)
+                self.json(200, {})
+            except ValueError as exc:
+                self.json(400, {"error": str(exc)})
+            except GitHubError as exc:
+                self.json(502, {"error": str(exc)})
+
+        def log_message(self, *args) -> None:
+            pass
+
+    httpd = ThreadingHTTPServer((cfg.board_host, cfg.board_port), Handler)
+    httpd.start_spare = board.start_spare
+    return httpd
