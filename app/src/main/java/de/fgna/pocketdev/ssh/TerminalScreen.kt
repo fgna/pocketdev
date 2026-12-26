@@ -27,7 +27,7 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
     private class HistoryLine(val glyphs: List<String>, val wrapped: Boolean) {
         val text = glyphs.joinToString("")
     }
-    internal data class Position(val line: Long, val column: Int)
+    private data class Position(val line: Long, val column: Int)
     private var style = TerminalStyle()
     private var cursorVisible = true
 
@@ -44,6 +44,7 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
     private var savedMain: Array<Line>? = null
     // Absolute line numbers do not change when history is evicted or the viewport loses height.
     private var screenTop = 0L
+    private var promptStart: Position? = null
     private var outputStart: Position? = null
     private var outputEnd: Position? = null
     private var awaitingOutputAfterClear = false
@@ -91,11 +92,12 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
         wrapPending = false
     }
 
-    @Synchronized internal fun position() = if (savedMain == null) Position(screenTop + row, if (wrapPending) columns else col)
+    private fun position() = if (savedMain == null) Position(screenTop + row, if (wrapPending) columns else col)
         else Position(screenTop + mainRow, mainCol)
 
     /** Called at the shell's pre-command marker, after the echoed command line. */
     @Synchronized fun commandStarted() {
+        promptStart = null
         outputStart = position()
         outputEnd = null
         awaitingOutputAfterClear = false
@@ -129,7 +131,11 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
         return textBetween(start, outputEnd ?: position())
     }
 
-    @Synchronized internal fun textSince(start: Position) = textBetween(start, position())
+    @Synchronized internal fun markPrompt() {
+        promptStart = position()
+    }
+
+    @Synchronized internal fun echoedCommand() = promptStart?.let { textBetween(it, position()) }
 
     private fun textBetween(start: Position, end: Position): String {
         val firstLine = screenTop - scrollback.size
@@ -365,6 +371,8 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
     /** Cleared output cannot include the prompt that will be redrawn in the same cells. */
     private fun viewportErased() {
         if (savedMain != null) return
+        // Ctrl-L redraws the prompt at the top without another shell marker.
+        if (promptStart != null) promptStart = Position(screenTop, 0)
         val start = outputStart ?: return
         val end = outputEnd
         if (end == null) {
