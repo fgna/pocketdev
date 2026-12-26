@@ -99,6 +99,19 @@ def test_an_item_merged_by_the_owner_still_counts_in_the_report(world):
     out = []
     cli.report(world.data, echo=out.append)
     assert any(line.startswith("  claude, usual: 1 of 1 merged") for line in out)
+    assert "0 of 1 merged without a recorded stop (0.0 %)" in out[1]
+
+
+def test_report_remembers_stops_before_since_but_not_quota_waits(tmp_path):
+    rows = [("a", 1, "stopped"), ("a", 2, "merged"), ("a", 1, "merged"),
+            ("b", 1, "unavailable"), ("b", 1, "merged"), ("b", 2, "queued")]
+    with (tmp_path / "runs.jsonl").open("w") as log:
+        for i, (repo, number, outcome) in enumerate(rows):
+            print(json.dumps(dict(repo=repo, number=number, outcome=outcome, at=f"2026-12-2{i}")), file=log)
+    out = []
+    cli.report(tmp_path, since="2026-12-22", echo=out.append)
+    assert out[0].startswith("2 of 3 items merged")
+    assert "1 of 3 merged without a recorded stop (33.3 %)" in out[1]
 
 
 def test_the_board_shows_the_same_results(world):
