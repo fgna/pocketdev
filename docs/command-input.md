@@ -23,13 +23,17 @@ to open the Android keyboard, or PocketDev's own if **More → PocketDev termina
 keyboard works without either. The key row has what a phone keyboard lacks, such as **Ctrl-C**, **Tab** and the arrows;
 **Alt →** accepts one word of a fish suggestion, **Paste** types the text from the clipboard.
 
+Press long on the output to select and copy text.
+
 **Use text field** switches to a field in which a whole line is written, corrected or dictated before it is sent; **Type
 live** switches back. PocketDev remembers the choice. **Enter ↵** sends only Enter while the field is empty, **Send ↵**
-sends the text followed by Enter. An unsent line stays with its terminal.
+sends the text followed by Enter. An unsent line stays with its terminal. While a command runs, the field is inactive
+unless the program seems to wait for a line: after a question, or if it edits lines itself, such as Claude Code. **Type
+live** always reaches the running program.
 
-When a program asks for a password, passphrase, token or similar, a hidden reply field opens by itself. **Not a secret**
-goes back to typing if it was a wrong alarm. For a question that PocketDev does not recognize, use the text field and
-its eye button. Hidden replies are never saved, are cleared when sent or when their terminal leaves the screen, and never
+When a program asks for a password, passphrase, token or similar, an empty hidden reply field opens by itself. **Not a secret**
+goes back to typing if it was a wrong alarm. For a question that PocketDev does not recognize, type live, or hide the
+text field with its eye button. Hidden replies are never saved, are cleared when sent or when their terminal leaves the screen, and never
 carry over to the next prompt or session. The remote program decides whether it echoes the reply.
 
 Text with several lines or tabs is sent as pasted text if the program asks for that, as Bash, zsh and fish do at their
@@ -39,8 +43,8 @@ not ask gets the lines as if they were typed, each with Enter if you type live. 
 ### Running or ready
 
 Above the output the terminal says **Running** while a command is in the foreground, also a silent one or one that waits
-for input, and **Ready** when the shell shows its prompt again. While it is running, **Ctrl-C** has the accent color; it
-can be used at any time.
+for input, and **Ready** when the shell shows its prompt again. While it is running, **Ctrl-C** has the accent color,
+unless there is a reply to send; it can be used at any time.
 
 The shell itself reports this. When a terminal opens, PocketDev sets up two hooks in this one shell session, in Bash 4.4 or newer, zsh and
 fish. Nothing is installed or changed in files on the server. **Unknown** means that there is no such report: the

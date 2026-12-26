@@ -81,4 +81,39 @@ class TerminalPageTest {
         assertFalse(terminal.state.value.secretPrompt)
         vm.close(vm.state.value.selectedId!!)
     }
+
+    /** #256 */
+    @Test fun aHiddenQuestionComesIntoSightWithItsOwnEmptyField() = LocalSshd().use { sshd ->
+        FakeAndroidKeyStore.install()
+        val app = RuntimeEnvironment.getApplication()
+        SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+        val vm = TerminalsViewModel(app)
+        vm.setTextField(true)
+        vm.add(TerminalPlace("t", "app", sshd.profile, sshd.home.path))
+        compose.setContent { PocketDevTheme { PtyTerminalScreen(vm) {} } }
+        val terminal = vm.state.value.selected!!.controller
+        fun waitFor(condition: () -> Boolean) = compose.waitUntil(60_000) { condition() }
+        fun shown(text: String) = compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        val running = de.fgna.pocketdev.ssh.ShellActivity.RUNNING
+        waitFor { terminal.state.value.activity == de.fgna.pocketdev.ssh.ShellActivity.READY }
+
+        terminal.sendLine("sleep 4; read -p 'Overwrite? [y/N] ' a; read -sp 'Password: ' x; echo \"[\$a\$x]\"")
+        waitFor { terminal.state.value.activity == running && shown("A command is running") }
+        compose.onNodeWithText("A command is running").assertIsNotEnabled()
+        picture("terminal-busy")
+        waitFor { terminal.state.value.takesLine && shown("Command or reply") }
+        compose.onNode(hasSetTextAction()).assertIsEnabled()
+
+        compose.onNode(hasSetTextAction()).performTextInput("sudo next")
+        terminal.send("y\r")
+        waitFor { shown("Hidden reply") }
+        compose.onNodeWithText("Enter ↵").assertIsDisplayed()
+        picture("terminal-asked")
+        compose.onNode(hasSetTextAction()).assertIsFocused().performTextInput("pw")
+        compose.onNodeWithText("Send ↵").performClick()
+        waitFor { "[ypw]" in terminal.state.value.output }
+        waitFor { shown("Command or reply") }
+        compose.onNode(hasSetTextAction()).assert(hasText("sudo next"))
+        vm.close(vm.state.value.selectedId!!)
+    }
 }
