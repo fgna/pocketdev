@@ -1,7 +1,13 @@
 package de.fgna.pocketdev
 
+import android.content.ClipData
+import android.os.Build
+import android.widget.Toast
+
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -125,16 +131,19 @@ internal fun PtyTerminalScreen(vm: TerminalsViewModel, servers: (current: String
 
     Column(
         modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).navigationBarsPadding(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Surface(color = MaterialTheme.colorScheme.surface) {
             Column(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
-                Row(modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { onNavigate("Workspace") }) { Icon(painterResource(R.drawable.ic_back), contentDescription = "Back") }
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Terminal", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            "${terminal.place.profile.account} · ${terminal.place.directory}", maxLines = 1, overflow = TextOverflow.StartEllipsis,
+                            terminal.place.profile.account, style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            terminal.place.directory, maxLines = 1, overflow = TextOverflow.StartEllipsis,
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -205,6 +214,7 @@ private fun ColumnScope.TerminalPage(
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val clipboard = LocalClipboard.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val ime = remember(state.session, live) { TerminalImeBuffer() }
     // Letters that the Android keyboard still holds come before the key.
@@ -243,6 +253,15 @@ private fun ColumnScope.TerminalPage(
                 }
                 TerminalStatus(state.running, state.activity, connecting = state.display == null)
                 if (!state.running) SuggestedButton(state.error != null, onClick = vm::reconnect) { Text("Reconnect") }
+                TerminalCopyMenu(state) { text ->
+                    scope.launch {
+                        clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("PocketDev terminal", text)))
+                        // Android 13 and later already show clipboard confirmation.
+                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                            Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
             }
             state.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
             val tap = if (live) Modifier
@@ -308,6 +327,38 @@ private fun ColumnScope.TerminalPage(
                     takesLine = state.takesLine,
                     onNoSecret = vm::continueTyping,
                 ) }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun TerminalCopyMenu(state: PtyTerminalState, onCopy: (String) -> Unit) {
+    var expanded by remember(state.session) { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { expanded = true }) {
+            Icon(painterResource(R.drawable.ic_more), contentDescription = "Copy terminal text")
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            val command = state.lastCommandAndOutput
+            DropdownMenuItem(
+                text = { Text("Last command and output") },
+                enabled = command != null,
+                onClick = {
+                    expanded = false
+                    command?.let(onCopy)
+                },
+            )
+            for (count in listOf(5, 10, 20)) {
+                val text = state.recentLines(count)
+                DropdownMenuItem(
+                    text = { Text("Last $count lines") },
+                    enabled = text.isNotEmpty(),
+                    onClick = {
+                        expanded = false
+                        onCopy(text)
+                    },
+                )
             }
         }
     }

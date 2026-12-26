@@ -30,6 +30,8 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
     // half of a wide character, so columns keep matching the remote program's idea of the screen.
     private var cells = Array(rows) { blankRow() }
     private val scrollback = ArrayDeque<String>()
+    private var mainTop = 0L
+    private var screenEpoch = 0
     private var savedMain: Array<Array<Cell>>? = null
     private var row = 0
     private var col = 0
@@ -49,7 +51,7 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
     private var isCommand = false
     private var marked: Mark? = null
 
-    private class Mark(val columns: Int, val cells: Array<Array<Cell>>, val scrollback: List<String>, val row: Int, val col: Int)
+    private class Mark(val columns: Int, val cells: Array<Array<Cell>>, val scrollback: List<String>, val row: Int, val col: Int, val mainTop: Long)
 
     /** Receives operating system commands (OSC), in order with the text around them. They are never shown. */
     var onControlString: (String) -> Unit = {}
@@ -57,7 +59,7 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
     /** Remembers the main screen as it is now, for [rewind]. */
     @Synchronized fun mark() {
         marked = if (savedMain != null) null
-            else Mark(columns, Array(rows) { cells[it].copyOf() }, scrollback.toList(), row, col)
+            else Mark(columns, Array(rows) { cells[it].copyOf() }, scrollback.toList(), row, col, mainTop)
     }
 
     /** Forgets everything shown since [mark]. Without a mark of the same size nothing changes. */
@@ -68,6 +70,7 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
         cells = mark.cells
         scrollback.clear()
         scrollback.addAll(mark.scrollback)
+        mainTop = mark.mainTop
         row = mark.row
         col = mark.col
         pendingCR = false
@@ -245,6 +248,7 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
     }
 
     private fun remember(line: Array<Cell>) {
+        mainTop++
         if (scrollback.size >= MAX_SCROLLBACK) scrollback.removeFirst()
         scrollback.addLast(line.joinToString("") { it.glyph }.trimEnd())
     }
@@ -274,6 +278,7 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
     }
 
     private fun reset() {
+        screenEpoch++
         savedMain = null
         regionTop = 0
         regionBottom = rows - 1
@@ -440,6 +445,31 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
     /** The text in front of the cursor, where a waiting program has printed its question. */
     @Synchronized fun textBeforeCursor(): String =
         cells[row].take(if (wrapPending) columns else col).joinToString("") { it.glyph }
+
+    internal data class Position(val epoch: Int, val line: Long, val column: Int)
+
+    @Synchronized internal fun position(): Position? =
+        if (savedMain != null) null else Position(screenEpoch, mainTop + row, if (wrapPending) columns else col)
+
+    /** Plain text between a shell marker and the current cursor, limited to retained scrollback. */
+    @Synchronized internal fun textSince(start: Position): String {
+        val end = position() ?: return ""
+        if (start.epoch != end.epoch || start.line > end.line) return ""
+        val first = maxOf(start.line, mainTop - scrollback.size)
+        return buildString {
+            for (line in first..end.line) {
+                val from = if (line == start.line) start.column else 0
+                val text = if (line < mainTop) {
+                    scrollback[(line - mainTop + scrollback.size).toInt()].drop(from)
+                } else {
+                    val until = if (line == end.line) end.column else columns
+                    cells[(line - mainTop).toInt()].take(until).drop(from).joinToString("") { it.glyph }
+                }
+                append(text.trimEnd())
+                if (line < end.line) append('\n')
+            }
+        }
+    }
 
     /** History belongs to the main screen, never to an alternate-screen application. */
     @Synchronized fun renderWithScrollback(): String =
