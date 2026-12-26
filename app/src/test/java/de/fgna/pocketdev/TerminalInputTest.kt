@@ -64,6 +64,30 @@ class TerminalInputTest {
             it.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.EditableText) { null }?.text == shown
         }))
 
+    @Test fun copyMenuUsesCompletedCommandAndRecentLines() {
+        val lines = (1..22).map { "Line $it" }
+        var state by mutableStateOf(PtyTerminalState(output = lines.joinToString("\n")))
+        compose.setContent { TerminalCopyMenu(state) { sent += it } }
+        fun openMenu() = compose.onNodeWithContentDescription("Copy terminal text").performClick()
+        openMenu()
+        compose.onNodeWithText("Last command and output").assertIsNotEnabled()
+        for (count in listOf(5, 10, 20)) {
+            compose.onNodeWithText("Last $count lines").performClick()
+            assertEquals(lines.takeLast(count).joinToString("\n"), sent.last())
+            openMenu()
+        }
+        compose.runOnIdle {
+            state = state.copy(
+                lastCommandAndOutput = "fish> pwd\n/tmp", activity = ShellActivity.RUNNING, output = "fish> sleep 1",
+            )
+        }
+        compose.onNodeWithText("Last command and output").performClick()
+        assertEquals("fish> pwd\n/tmp", sent.last())
+        openMenu()
+        compose.onNodeWithText("Last 20 lines").performClick()
+        assertEquals("fish> sleep 1", sent.last())
+    }
+
     @Test fun keysAreTheSameWithAndWithoutTheTextField() {
         compose.setContent {
             Column(Modifier.width(360.dp)) {

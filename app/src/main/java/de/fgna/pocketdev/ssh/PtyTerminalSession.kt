@@ -19,6 +19,8 @@ class PtyTerminalSession {
     private val active = AtomicBoolean(false)
     private val activityId = java.util.UUID.randomUUID().toString()
     private val lifecycle = ShellLifecycle()
+    private val transcript = TerminalCommandTranscript()
+    internal val lastCommandAndOutput: String? get() = transcript.lastCompleted
     /** Whether the user has already typed something into this session. */
     private var typed = false
 
@@ -33,7 +35,7 @@ class PtyTerminalSession {
                 install = { hooks -> sendUnlessTyped(hooks).also { if (it) screen.mark() } },
                 // The hooks are of no interest to the user, but their own input must stay visible.
                 installed = { if (!hasTyped()) screen.rewind() },
-            )
+            )?.let { transcript.onActivity(it, screen) }
         }
     }
 

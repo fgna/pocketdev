@@ -25,7 +25,14 @@ to open the Android keyboard, or PocketDev's own if **More → PocketDev termina
 keyboard works without either. The key row has what a phone keyboard lacks, such as **Ctrl-C**, **Tab** and the arrows;
 **Alt →** accepts one word of a fish suggestion, **Paste** types the text from the clipboard.
 
-Press long on the output to select and copy text.
+The quiet **Copy** button above the output copies the last command's output, without the prompt or the typed command.
+While it runs, Copy takes its output so far, including lines above the visible screen. Spaces and line breaks are kept.
+With status **Unknown**, it copies all terminal text instead. If old output has left the terminal history, it copies
+what remains. The button is disabled when there is nothing to copy. Copy sends nothing to the server and leaves an
+unsent line untouched. Press long on the output to select and copy text as before.
+
+The menu next to **Copy** offers **Last command and output** and the last 5, 10 or 20 lines.
+While a command runs, the menu keeps the previous completed command available.
 
 **Use text field** switches to a field in which a whole line is written, corrected or dictated before it is sent; **Type
 live** switches back. PocketDev remembers the choice. **Enter ↵** sends only Enter while the field is empty, **Send ↵**

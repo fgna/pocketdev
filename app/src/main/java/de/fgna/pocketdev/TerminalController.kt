@@ -23,6 +23,8 @@ import kotlinx.coroutines.withContext
 
 data class PtyTerminalState(
     val output: String = "",
+    /** Retained output between this shell's latest command markers; independent of the visible viewport. */
+    val copyableOutput: String = "",
     val running: Boolean = false,
     val error: String? = null,
     /** The program appears to wait for a password, token or passphrase. */
@@ -35,10 +37,15 @@ data class PtyTerminalState(
     val activity: ShellActivity = ShellActivity.UNKNOWN,
     /** Text, colors and cursor of the live screen; null while there is none. */
     val display: TerminalDisplay? = null,
+    val lastCommandAndOutput: String? = null,
 ) {
-    // A final prompt may still arrive after a failed write disconnected this same session.
     internal fun acceptsOutput(token: Long) = running && session == token
+
+    internal fun recentLines(count: Int): String =
+        output.removeSuffix(TERMINAL_CLOSED).lines().takeLast(count).joinToString("\n")
 }
+
+private const val TERMINAL_CLOSED = "\n[SSH terminal closed]"
 
 enum class TerminalKey(private val final: Char) {
     UP('A'), DOWN('B'), RIGHT('C'), LEFT('D');
@@ -99,7 +106,9 @@ class TerminalController(private val application: Application, private val scope
         screen = currentScreen
         val token = ++generation
         noSecret = false
-        _state.value = PtyTerminalState(output = earlier, running = true, session = token)
+        _state.value = PtyTerminalState(
+            output = earlier, copyableOutput = earlier, running = true, session = token, lastCommandAndOutput = _state.value.lastCommandAndOutput,
+        )
         scope.launch {
             try {
                 val secret = withContext(Dispatchers.IO) {
@@ -117,6 +126,8 @@ class TerminalController(private val application: Application, private val scope
                         // At the shell's own prompt the question can only be part of what is being typed.
                         if (it.acceptsOutput(token)) it.copy(
                             output = display.text.trimEnd(), display = display, activity = activity,
+                            copyableOutput = currentScreen.copyableOutput(activity),
+                            lastCommandAndOutput = current.lastCommandAndOutput ?: it.lastCommandAndOutput,
                             secretPrompt = asked && !noSecret && activity != ShellActivity.READY,
                             // Programs that ask for marked pastes edit lines themselves, such as Claude Code or a shell in tmux.
                             takesLine = activity != ShellActivity.RUNNING || currentScreen.bracketedPaste || InputPromptDetector.asksForLine(line),
@@ -132,7 +143,7 @@ class TerminalController(private val application: Application, private val scope
 
     private fun finish(token: Long, error: String?) = _state.update {
         if (it.session != token || !it.running) it
-        else it.copy(running = false, secretPrompt = false, display = null, activity = ShellActivity.UNKNOWN, error = error, output = it.output.removeSuffix(CLOSED) + CLOSED)
+        else it.copy(running = false, secretPrompt = false, display = null, activity = ShellActivity.UNKNOWN, error = error, output = it.output.removeSuffix(TERMINAL_CLOSED) + TERMINAL_CLOSED)
     }
 
     /** All SSH output-stream operations execute away from Compose's main thread. */
@@ -223,7 +234,8 @@ class TerminalController(private val application: Application, private val scope
             }
             if (token == generation && _state.value.running) {
                 val display = currentScreen.display()
-                _state.update { if (it.display == null) it else it.copy(output = display.text.trimEnd(), display = display) }
+                val copyable = currentScreen.copyableOutput(current.activity)
+                _state.update { if (it.display == null) it else it.copy(output = display.text.trimEnd(), display = display, copyableOutput = copyable) }
             }
         }
     }
@@ -238,7 +250,6 @@ class TerminalController(private val application: Application, private val scope
 
     private companion object {
         const val ENTER = "\r"
-        const val CLOSED = "\n[SSH terminal closed]"
         const val LOST = "The SSH connection was lost, and this shell with it. Reconnect opens a new one in the same folder."
         const val PASTE_GAP_MS = 60L
         const val PASTE_WAITS = 15
