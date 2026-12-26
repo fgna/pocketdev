@@ -46,6 +46,7 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
     private var screenTop = 0L
     private var outputStart: Position? = null
     private var outputEnd: Position? = null
+    private var awaitingOutputAfterClear = false
     private var row = 0
     private var col = 0
     private var savedRow = 0
@@ -97,10 +98,23 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
     @Synchronized fun commandStarted() {
         outputStart = position()
         outputEnd = null
+        awaitingOutputAfterClear = false
     }
 
     /** Called before the next prompt is printed, even when output has no final newline. */
-    @Synchronized fun commandFinished() { if (outputStart != null) outputEnd = position() }
+    @Synchronized fun commandFinished() {
+        if (outputStart != null) {
+            resumeOutputAfterClear()
+            outputEnd = position()
+        }
+    }
+
+    private fun resumeOutputAfterClear() {
+        if (awaitingOutputAfterClear && savedMain == null) {
+            outputStart = position()
+            awaitingOutputAfterClear = false
+        }
+    }
 
     /** The retained output of the last command, or the whole terminal when the shell cannot report commands. */
     @Synchronized fun copyableOutput(activity: ShellActivity): String {
@@ -110,6 +124,7 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
             val last = maxOf(visible.indexOfLast { it.text.isNotEmpty() }, row)
             return (lines + visible.take(last + 1)).joinText()
         }
+        if (awaitingOutputAfterClear) return ""
         val start = outputStart ?: return ""
         val end = outputEnd ?: position()
         val firstLine = screenTop - scrollback.size
@@ -219,6 +234,7 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
     }
 
     private fun print(glyph: String, codePoint: Int) {
+        resumeOutputAfterClear()
         pendingCR = false
         val width = width(codePoint)
         if (width == 0) {
@@ -232,11 +248,12 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
             return
         }
         if (wrapPending || (width == 2 && col == columns - 1)) {
-            cells[row].wrapped = true
             col = 0
-            lineFeed()
+            lineFeed(wrapped = true)
             wrapPending = false
         }
+        // A rewritten row acquires a continuation only if the new text actually wraps.
+        if (col == 0) cells[row].wrapped = false
         clearWide(row, col)
         if (width == 2) clearWide(row, col + 1)
         cells[row][col] = Cell(glyph, style, written = true)
@@ -300,7 +317,9 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
 
     private fun blankRow() = Line(Array(columns) { Cell() })
 
-    private fun lineFeed() {
+    private fun lineFeed(wrapped: Boolean = false) {
+        resumeOutputAfterClear()
+        cells[row].wrapped = wrapped
         when {
             row == regionBottom -> scrollUp(regionTop, 1)
             row < rows - 1 -> row++
@@ -335,6 +354,28 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
         row = 0
         col = 0
         wrapPending = false
+        viewportErased()
+    }
+
+    /** Cleared output cannot include the prompt that will be redrawn in the same cells. */
+    private fun viewportErased() {
+        if (savedMain != null) return
+        val start = outputStart ?: return
+        val end = outputEnd
+        if (end == null) {
+            // A running command can clear and continue at a new cursor position. Keep any earlier history.
+            if (start.line >= screenTop) {
+                outputStart = position()
+                // Some programs move home before erasing, others afterwards. Wait for the next output.
+                awaitingOutputAfterClear = true
+            }
+        } else if (start.line >= screenTop) {
+            outputStart = null
+            outputEnd = null
+            awaitingOutputAfterClear = false
+        } else if (end.line >= screenTop) {
+            outputEnd = Position(screenTop, 0)
+        }
     }
 
     private fun reset() {
@@ -482,9 +523,20 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
                 2 -> blank(row, 0, columns)
             }
         } else when (scope) {
-            0 -> { blank(row, col, columns); for (r in row + 1 until rows) blank(r, 0, columns) }
-            1 -> { for (r in 0 until row) blank(r, 0, columns); blank(row, 0, col + 1) }
-            2 -> for (r in 0 until rows) blank(r, 0, columns)
+            0 -> {
+                blank(row, col, columns)
+                for (r in row + 1 until rows) blank(r, 0, columns)
+                if (row == 0 && col == 0) viewportErased()
+            }
+            1 -> {
+                for (r in 0 until row) blank(r, 0, columns)
+                blank(row, 0, col + 1)
+                if (row == rows - 1 && col == columns - 1) viewportErased()
+            }
+            2 -> {
+                for (r in 0 until rows) blank(r, 0, columns)
+                viewportErased()
+            }
             3 -> if (savedMain == null) scrollback.clear()
         }
     }
@@ -494,11 +546,13 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
         clearWide(r, from)
         clearWide(r, until - 1)
         for (c in from until until) cells[r][c] = Cell()
+        if (until == columns) cells[r].wrapped = false
     }
 
     private fun editRow(change: (MutableList<Cell>) -> Unit) {
         clearWide(row, col)
-        cells[row] = Line(cells[row].toMutableList().also(change).toTypedArray(), cells[row].wrapped)
+        val edited = cells[row].toMutableList().also(change)
+        cells[row] = Line(edited.toTypedArray(), cells[row].wrapped && edited.last().written)
     }
 
     /** The text in front of the cursor, where a waiting program has printed its question. */
