@@ -78,6 +78,7 @@ fun PocketDevApp(
     onRefreshStatus: (projectId: String) -> Unit = {},
     onSelectApp: (projectId: String, path: String) -> Unit = { _, _ -> },
     onStop: () -> Unit = {},
+    onPrepare: (String, String) -> Unit = { _, _ -> },
 ) {
     val state by vm.state.collectAsState()
     val branches by vm.branches.state.collectAsState()
@@ -203,6 +204,7 @@ fun PocketDevApp(
                 branches!!, busy = vm.checkoutBusy(branches!!.projectId), onSwitch = { withLanPermission { vm.switchBranch(it) } },
                 onRefresh = vm::openBranches, onBack = vm.branches::close,
             ) else WorkspaceScreen(
+                onPrepare = onPrepare,
                 onBranches = { withLanPermission { vm.openBranches() } },
                 state = state,
                 onTestSsh = { withLanPermission { vm.testSsh() } },

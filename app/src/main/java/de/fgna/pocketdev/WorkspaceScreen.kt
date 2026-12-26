@@ -60,6 +60,7 @@ import de.fgna.pocketdev.artifact.ArtifactDownloadHistory
 import de.fgna.pocketdev.overview.OverviewStatus
 import de.fgna.pocketdev.overview.ProjectOverview
 import de.fgna.pocketdev.overview.ProjectStatus
+import de.fgna.pocketdev.overview.ResolveBranch
 import de.fgna.pocketdev.overview.StatusSteps
 import de.fgna.pocketdev.overview.Suggestion
 import de.fgna.pocketdev.overview.OwnBranch
@@ -124,6 +125,7 @@ internal fun WorkspaceScreen(
     onBranches: () -> Unit,
     onRefreshGitKey: () -> Unit,
     onIssueDraft: () -> Unit,
+    onPrepare: (String, String) -> Unit = { _, _ -> },
 ) {
     val profile = state.profile
     val project = state.project
@@ -274,6 +276,7 @@ internal fun WorkspaceScreen(
                                     modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
                                 ) {
+                                    if (status != null) ResolveBranch(status, onPrepare, canConnect && !busy)
                                     if (project.serverUpdate.isNotBlank() || status?.steps?.server != null) SuggestedButton(suggestion == Suggestion.UPDATE_SERVER, onClick = onUpdateServer, enabled = canConnect && !busy) { Text("Update server") }
                                     if (android && (!settled || details)) artifact.localPath?.let { path ->
                                         SuggestedButton(suggestion == Suggestion.INSTALL, onClick = { onOpenArtifact(path) }, enabled = !artifact.downloading) { Text("Open APK") }
