@@ -255,6 +255,7 @@ internal fun NightshiftPage(
     state: PocketDevState,
     nightshift: NightshiftState,
     onEnabled: (Boolean) -> Unit,
+    onNotify: (Boolean) -> Unit,
     onServer: (String) -> Unit,
     onRefresh: () -> Unit,
     onModels: (AgentModels) -> Unit,
@@ -278,6 +279,17 @@ internal fun NightshiftPage(
         if (nightshift.enabled && state.servers.size > 1) {
             Text("Server", style = MaterialTheme.typography.titleMedium)
             ServerPicker(state.servers, nightshift.serverId.takeIf { id -> state.servers.any { it.id == id } } ?: state.servers.first().id, select = onServer)
+        }
+        if (nightshift.enabled) {
+            PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth().toggleable(nightshift.notify, role = Role.Switch, onValueChange = onNotify)) {
+                Row(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Notify when a run has ended", style = MaterialTheme.typography.titleMedium)
+                        Text("Looks at the server about every 15 minutes. Android may delay it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(checked = nightshift.notify, onCheckedChange = null)
+                }
+            }
         }
         if (nightshift.enabled && state.servers.isNotEmpty()) NightshiftModels(nightshift, onModels, onUpdate)
     }

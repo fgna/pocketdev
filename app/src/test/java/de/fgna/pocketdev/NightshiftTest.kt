@@ -10,6 +10,9 @@ import androidx.test.core.app.ActivityScenario
 import com.sun.net.httpserver.HttpServer
 import de.fgna.pocketdev.data.ProjectConfigRepository
 import de.fgna.pocketdev.data.SshProfileRepository
+import de.fgna.pocketdev.nightshift.NightshiftScreenState
+import de.fgna.pocketdev.nightshift.NightshiftWatch
+import de.fgna.pocketdev.nightshift.NightshiftWatchService
 import de.fgna.pocketdev.nightshift.Agent
 import de.fgna.pocketdev.nightshift.NightshiftBoard
 import de.fgna.pocketdev.nightshift.NightshiftScripts
@@ -69,7 +72,7 @@ class NightshiftTest {
             card(2, "stopped", "Rename the button").put("question", true).put("note", "Which \"name\" should it have?"),
             card(3, "stopped", "Update the parser").put("ready", true).put("note", "Merging is left to you.").put("pull_url", "https://github.com/me/app/pull/4").put("minutes", 12.4),
         )
-        private var active = false
+        @Volatile var active = false
         /** A run that ends at once, as without capacity. */
         var endsAtOnce = false
         var codexUsed = 0.0
@@ -78,7 +81,7 @@ class NightshiftTest {
         /** When the limits of Claude were read, in seconds. */
         var readAt: Long? = null
         val monday = (System.currentTimeMillis() / 1000 + 3 * 86_400)
-        private var nightly = ""
+        @Volatile var nightly = ""
         /** Null for versions that do not tell what an item costs. */
         var results: JSONObject? = JSONObject().put("weeks", JSONArray()).put("models", JSONArray())
         /** Null for versions that cannot start by themselves before capacity expires. */
@@ -330,6 +333,89 @@ class NightshiftTest {
         assertEquals("Limits are not known yet", board("auto", "auto", agent("claude")).limitsInWords)
         assertEquals("Limits: enough left", board("auto", "auto", agent("claude", 80f)).limitsInWords)
         assertEquals("Limits: Claude, 5 h 14 %, Codex, 5 h 0 % left", board("auto", "auto", agent("claude", 86f), agent("codex", 100f, 3f)).limitsInWords)
+    }
+
+    /** #295: Android looks from time to time, also while PocketDev is closed. */
+    @Test fun aNotificationSaysOnceThatARunHasEnded(): Unit = LocalSshd().use { sshd ->
+        FakeBoard().use { board ->
+            install(sshd, "echo '${board.url}'")
+            SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+            val main = Shadows.shadowOf(android.os.Looper.getMainLooper())
+            fun await(what: String, condition: () -> Boolean) {
+                val end = System.nanoTime() + 90_000_000_000
+                while (!condition()) {
+                    assertTrue("$what timed out", System.nanoTime() < end)
+                    main.idleFor(20, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    Thread.sleep(5)
+                }
+            }
+            val jobs = app.getSystemService(android.app.job.JobScheduler::class.java)
+            val notifications = Shadows.shadowOf(app.getSystemService(android.app.NotificationManager::class.java))
+            fun watched() = jobs.getPendingJob(NightshiftWatch.JOB) != null
+            fun look() {
+                val service = org.robolectric.Robolectric.buildService(NightshiftWatchService::class.java).create().get()
+                val looks = service.onStartJob(org.robolectric.shadow.api.Shadow.newInstanceOf(android.app.job.JobParameters::class.java))
+                if (looks) await("a look") { Shadows.shadowOf(service).isJobFinished }
+            }
+            val nightshift = de.fgna.pocketdev.nightshift.NightshiftViewModel(app)
+            fun refresh() {
+                await("an earlier answer") { !nightshift.state.value.loading }
+                nightshift.refresh()
+                await("the board") { nightshift.state.value.let { it.board != null && !it.loading } }
+            }
+            nightshift.setEnabled(true)
+            refresh()
+            assertFalse("nothing can end", watched())
+
+            board.active = true
+            refresh()
+            assertTrue(watched())
+            look()
+            assertEquals("still running", 0, notifications.size())
+            board.active = false
+            install(sshd, "exit 1")
+            look()
+            assertEquals("a failed look says nothing", 0 to true, notifications.size() to watched())
+            install(sshd, "echo '${board.url}'")
+            look()
+            val shown = notifications.getNotification(NightshiftWatch.NOTIFICATION)
+            assertEquals("Nightshift has finished", shown.extras.getString(android.app.Notification.EXTRA_TITLE))
+            assertEquals("${board.cards.count { it.getString("column") == "stopped" }} items need you · Last 24 h: 2 merged, 1 stopped", shown.extras.getString(android.app.Notification.EXTRA_TEXT))
+            assertTrue(Shadows.shadowOf(shown.contentIntent).savedIntent.hasExtra(NightshiftWatch.EXTRA_OPEN))
+            assertFalse(watched())
+            NightshiftWatch.dismiss(app)
+            look()
+            assertEquals("once for each run", 0, notifications.size())
+
+            // The owner sees it on the page, or does not want to be told.
+            board.active = true
+            refresh()
+            NightshiftScreenState.visible = true
+            board.active = false
+            refresh()
+            NightshiftScreenState.visible = false
+            board.active = true
+            refresh()
+            nightshift.setNotify(false)
+            assertFalse(watched())
+            board.active = false
+            look()
+            assertEquals(0, notifications.size())
+
+            // A run that starts by itself is noticed without opening PocketDev.
+            board.nightly = "23:00"
+            nightshift.setNotify(true)
+            refresh()
+            assertTrue(watched())
+            for (active in listOf(true, false)) { board.active = active; look() }
+            assertEquals(1 to true, notifications.size() to watched())
+            NightshiftWatch.dismiss(app)
+
+            // A tap leads to the page.
+            ActivityScenario.launch<InteractiveMainActivity>(Shadows.shadowOf(shown.contentIntent).savedIntent).use {
+                compose.waitUntilAtLeastOneExists(hasText("Last 24 h: 2 merged, 1 stopped"), 90_000)
+            }
+        }
     }
 
     @Test fun aSlowRefreshDoesNotHideWhyAnActionFailed(): Unit = LocalSshd().use { sshd ->

@@ -26,4 +26,6 @@ An answer or hint becomes a comment on GitHub, and queueing changes labels there
 
 PocketDev asks the board from the server itself, through your SSH connection. The board can stay on its loopback address, and its private key never leaves the server. The page is read when you open it, and every 15 seconds while a run is active and the page is visible.
 
+When a run has ended, an Android notification says what came of it. For this, PocketDev also looks at the board about every 15 minutes while it is closed, but only while a run is active or runs can start by themselves. Android decides when exactly: if the phone lies still for a while, the notification can come much later. PocketDev must have been open since the start of the run, or an automatic start must be on, and after a restart of the phone open PocketDev once. A run that starts and ends between two looks can go unnoticed. Turn it off under **More → Nightshift**.
+
 If the board does not answer, run `systemctl --user restart nightshift-board` on the server. If Nightshift finds no test command for a repository, add it on the server with `nightshift add owner/name 'TEST COMMAND'`. For all other settings, use Nightshift's configuration file.

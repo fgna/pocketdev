@@ -1,22 +1,18 @@
 package de.fgna.pocketdev.nightshift
 
 import android.app.Application
-import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import de.fgna.pocketdev.data.SshProfileRepository
-import de.fgna.pocketdev.ssh.CommandEvent
+import de.fgna.pocketdev.nightshift.NightshiftWatch.KEY_ENABLED
+import de.fgna.pocketdev.nightshift.NightshiftWatch.KEY_NOTIFY
+import de.fgna.pocketdev.nightshift.NightshiftWatch.KEY_SERVER
 import de.fgna.pocketdev.ssh.GitSshAgent
-import de.fgna.pocketdev.ssh.OutputStreamKind
-import de.fgna.pocketdev.ssh.SshjCommandExecutor
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 data class NightshiftState(
@@ -33,13 +29,14 @@ data class NightshiftState(
     val updateLog: String? = null,
     val message: String? = null,
     val error: String? = null,
+    /** Tells with a notification when a run has ended. */
+    val notify: Boolean = true,
 )
 
 /** Follows and controls Nightshift on one server. The run itself belongs to the server and does not need PocketDev. */
 class NightshiftViewModel(application: Application) : AndroidViewModel(application) {
-    private val servers = SshProfileRepository(application)
-    private val executor = SshjCommandExecutor()
-    private val prefs = application.getSharedPreferences("pocketdev-nightshift", Context.MODE_PRIVATE)
+    private val connection = NightshiftConnection(application)
+    private val prefs = NightshiftWatch.preferences(application)
     /** Answers for a server that is no longer chosen are dropped. */
     private var generation = 0
     private var actions = 0
@@ -47,18 +44,28 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
     private var requests = 0
     private var answered = 0
 
-    private val _state = MutableStateFlow(NightshiftState(prefs.getBoolean(KEY_ENABLED, false), prefs.getString(KEY_SERVER, null)))
+    private val _state = MutableStateFlow(NightshiftState(prefs.getBoolean(KEY_ENABLED, false), prefs.getString(KEY_SERVER, null), notify = prefs.getBoolean(KEY_NOTIFY, true)))
     val state = _state.asStateFlow()
 
     fun setEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_ENABLED, enabled).apply()
+        if (!enabled) NightshiftWatch.forget(getApplication())
         _state.update { it.copy(enabled = enabled) }
     }
 
+    fun setNotify(notify: Boolean) {
+        prefs.edit().putBoolean(KEY_NOTIFY, notify).apply()
+        if (notify) _state.value.board?.let(::seen) else NightshiftWatch.forget(getApplication())
+        _state.update { it.copy(notify = notify) }
+    }
+
+    private fun seen(board: NightshiftBoard) = NightshiftWatch.seen(getApplication(), board, NightshiftScreenState.visible)
+
     fun setServer(serverId: String) {
         prefs.edit().putString(KEY_SERVER, serverId).apply()
+        NightshiftWatch.forget(getApplication())
         generation++
-        _state.update { NightshiftState(it.enabled, serverId) }
+        _state.update { NightshiftState(it.enabled, serverId, notify = it.notify) }
     }
 
     fun refresh(fresh: Boolean = false) {
@@ -72,12 +79,11 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
         val before = actions
         val request = ++requests
         val result = attempt {
-            val output = run(NightshiftScripts.load(fresh))
-            NightshiftBoard.parse(NightshiftScripts.parse(output), NightshiftScripts.log(output))
+            connection.board(_state.value.serverId, fresh)
         }
         if (asked != generation) return
         // Answers can overtake each other. An older one never replaces a newer one.
-        val board = result.getOrNull()?.takeIf { request > answered }?.also { answered = request }
+        val board = result.getOrNull()?.takeIf { request > answered }?.also { answered = request; seen(it) }
         // An action may have started and even ended meanwhile. What it reported is newer than this answer.
         val newest = actions == before
         _state.update {
@@ -189,34 +195,10 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
         Result.failure(IllegalStateException(error.message ?: "The server did not answer."))
     }
 
-    private suspend fun run(script: String): String {
-        val (profile, secret) = withContext(Dispatchers.IO) {
-            val stored = servers.load().servers
-            val profile = checkNotNull(stored.firstOrNull { it.id == _state.value.serverId } ?: stored.firstOrNull()) { "Add a server first." }
-            check(profile.hostKeySha256.isNotBlank()) { "Check the server under More → Servers first." }
-            profile to checkNotNull(servers.loadSecret(profile.id)?.ifBlank { null }) { "No sign-in data for ${profile.label}." }
-        }
-        val output = StringBuilder()
-        val errors = StringBuilder()
-        var exitCode: Int? = null
-        // Without a command ID: following a run must not look like a running command of the user.
-        executor.execute(profile, secret, script, interactiveSudo = false).collect { event ->
-            when (event) {
-                is CommandEvent.Output -> (if (event.stream == OutputStreamKind.STDOUT) output else errors).append(event.text)
-                is CommandEvent.Completed -> exitCode = event.exitCode
-                is CommandEvent.ConnectionFailed -> errors.clear().append(event.message)
-                is CommandEvent.HostKeyTrustRequired -> errors.clear().append("The server shows a new fingerprint. Check it under More → Servers.")
-                else -> Unit
-            }
-        }
-        check(exitCode == 0) { errors.lineSequence().lastOrNull { it.isNotBlank() }?.trim() ?: "The server did not answer completely." }
-        return output.toString()
-    }
+    private suspend fun run(script: String): String = connection.run(_state.value.serverId, script)
 
     private companion object {
         const val STARTING = "The run is starting."
         const val LOG_LINES = 20
-        const val KEY_ENABLED = "enabled"
-        const val KEY_SERVER = "server"
     }
 }

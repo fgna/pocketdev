@@ -72,6 +72,7 @@ import de.fgna.pocketdev.ui.QuietButton
 import de.fgna.pocketdev.ui.SuggestedButton
 import java.util.Locale
 import kotlin.math.roundToInt
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 
 private const val FOLLOW_MS = 15_000L
@@ -79,14 +80,22 @@ private const val FOLLOW_MS = 15_000L
 @Composable
 internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, projects: List<String>, onNavigate: (String) -> Unit) {
     val owner = LocalLifecycleOwner.current
+    val context = LocalContext.current
     val active = state.board?.active == true
     // The board is read when it is opened and followed while a run is active, but only as long as someone looks at it.
     LaunchedEffect(owner, active) {
         owner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            vm.refresh()
-            while (active) {
-                delay(FOLLOW_MS)
+            NightshiftScreenState.visible = true
+            NightshiftWatch.dismiss(context)
+            try {
                 vm.refresh()
+                while (active) {
+                    delay(FOLLOW_MS)
+                    vm.refresh()
+                }
+                awaitCancellation()
+            } finally {
+                NightshiftScreenState.visible = false
             }
         }
     }

@@ -1,6 +1,7 @@
 package de.fgna.pocketdev
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -57,6 +58,7 @@ import de.fgna.pocketdev.artifact.InstallFailures
 import de.fgna.pocketdev.nightshift.NightshiftScreen
 import de.fgna.pocketdev.nightshift.NightshiftState
 import de.fgna.pocketdev.nightshift.NightshiftViewModel
+import de.fgna.pocketdev.nightshift.NightshiftWatch
 import de.fgna.pocketdev.ssh.SshjCommandExecutor
 import de.fgna.pocketdev.ssh.PtyActivityRegistry
 import de.fgna.pocketdev.ssh.InputPromptDetector
@@ -88,6 +90,13 @@ class InteractiveMainActivity : ComponentActivity() {
     private val checks: ChecksViewModel by viewModels()
     private val acceptance: AcceptanceViewModel by viewModels()
     private val nightshift: NightshiftViewModel by viewModels()
+    /** A notification about Nightshift was tapped. */
+    private var openNightshift by mutableStateOf(false)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.hasExtra(NightshiftWatch.EXTRA_OPEN)) openNightshift = true
+    }
 
     override fun onStart() {
         super.onStart()
@@ -98,6 +107,7 @@ class InteractiveMainActivity : ComponentActivity() {
         // Consistent insets and readable system bar icons in light and dark mode on every Android version.
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null && intent.hasExtra(NightshiftWatch.EXTRA_OPEN)) openNightshift = true
         // Every screen draws behind the button bar; without this Android tints it with a color of its own.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) window.isNavigationBarContrastEnforced = false
         setContent {
@@ -105,7 +115,7 @@ class InteractiveMainActivity : ComponentActivity() {
             PocketDevTheme {
                 val nightshiftState by nightshift.state.collectAsState()
                 CompositionLocalProvider(LocalNightshiftShown provides nightshiftState.enabled) {
-                    PocketDevInteractiveApp(vm, overview, checks, acceptance, nightshift, nightshiftState)
+                    PocketDevInteractiveApp(vm, overview, checks, acceptance, nightshift, nightshiftState, openNightshift && nightshiftState.enabled) { openNightshift = false }
                 }
             }
         }
@@ -132,6 +142,8 @@ private fun PocketDevInteractiveApp(
     acceptance: AcceptanceViewModel,
     nightshift: NightshiftViewModel,
     nightshiftState: NightshiftState,
+    openNightshift: Boolean,
+    onNightshiftOpened: () -> Unit,
 ) {
     val state by vm.state.collectAsState()
     val checksState by checks.state.collectAsState()
@@ -186,6 +198,13 @@ private fun PocketDevInteractiveApp(
         checksProjectId = projectId
     }
 
+    LaunchedEffect(openNightshift) {
+        if (openNightshift) {
+            navigate(NIGHTSHIFT_PAGE)
+            onNightshiftOpened()
+        }
+    }
+
     // Android may have ended the app and with it all terminals.
     LaunchedEffect(Unit) { if (showTerminal && terminalsState.open.isEmpty()) showTerminal = openTerminal() }
 
@@ -206,6 +225,13 @@ private fun PocketDevInteractiveApp(
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
+    }
+
+    val tellsAboutRun = nightshiftState.enabled && nightshiftState.notify && nightshiftState.board?.active == true
+    LaunchedEffect(tellsAboutRun) {
+        if (tellsAboutRun && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
     // A finished command, download or Get APK may have changed the status of its project.
@@ -355,6 +381,7 @@ private fun PocketDevInteractiveApp(
                 onPocketDevKeyboard = terminals::setPocketDevKeyboard,
                 nightshift = nightshiftState,
                 onNightshiftEnabled = nightshift::setEnabled,
+                onNightshiftNotify = nightshift::setNotify,
                 onNightshiftServer = nightshift::setServer,
                 onNightshiftRefresh = { nightshift.refresh() },
                 onNightshiftModels = nightshift::setModels,
