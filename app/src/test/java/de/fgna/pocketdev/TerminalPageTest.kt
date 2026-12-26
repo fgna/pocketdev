@@ -227,11 +227,11 @@ class TerminalPageTest {
         compose.onNodeWithText("web-box", substring = true).assertExists()
         picture("terminal-servers")
         compose.onNodeWithContentDescription("New terminal").assertIsDisplayed()
-        // The current server keeps the folder.
+        // Another terminal on the current server also starts at home.
         compose.onNodeWithText("app · build-box", substring = true).performScrollTo().performClick()
         new()
-        compose.onNode(hasText("build-box") and hasText(project.path)).performClick()
-        org.junit.Assert.assertEquals(project.path, vm.state.value.selected!!.place.directory)
+        compose.onNode(hasText("build-box") and hasText("~")).performClick()
+        org.junit.Assert.assertEquals("~", vm.state.value.selected!!.place.directory)
         vm.state.value.open.forEach { vm.close(it.id) }
     }
 

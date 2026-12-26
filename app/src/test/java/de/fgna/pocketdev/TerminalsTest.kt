@@ -69,9 +69,10 @@ class TerminalsTest {
             assertEquals("touch sent", prepared.controller.draft.value)
             assertEquals("unsent", original.controller.draft.value)
             prepared.type("pwd; echo ready")
-            prepared.shows(place.directory)
+            prepared.shows(sshd.home.path)
             prepared.shows("ready")
             assertFalse(File(place.directory, "sent").exists())
+            assertFalse(File(sshd.home, "sent").exists())
             assertFalse("touch sent" in prepared.controller.state.value.output)
         } finally {
             vm.state.value.open.forEach { vm.close(it.id) }
@@ -84,7 +85,7 @@ class TerminalsTest {
         val one = TerminalPlace("tab1", "app", sshd.profile, folder(sshd, "one"))
         vm.show(one)
         val first = vm.state.value.selected!!
-        first.type("x=first; pwd")
+        first.type("cd '${one.directory}'; x=first; pwd")
         first.shows(one.directory)
         // The same tab leads back to its terminal, another tab has its own.
         vm.show(one)
@@ -95,7 +96,7 @@ class TerminalsTest {
         vm.onScreen(second.id)
         second.type("echo \"[@x]\"; pwd".replace("@", "$"))
         second.shows("[]")
-        second.shows("/two")
+        second.shows("\n${sshd.home}\n")
 
         // Work goes on out of sight and is announced there only.
         await({ vm.state.value.news }) { first.controller.state.value.running }
@@ -125,6 +126,56 @@ class TerminalsTest {
         assertEquals(TerminalsState(), vm.state.value)
     }
 
+    /** #321: a project path is never a terminal startup directory, on any server. */
+    @Test fun newTerminalsStartAtHomeRegardlessOfProjectPath() = LocalSshd().use { first ->
+        LocalSshd().use { second ->
+            val other = second.profile.copy(id = "two")
+            SshProfileRepository(app).save(first.profile, first.clientKey)
+            SshProfileRepository(app).save(other, second.clientKey)
+            val vm = TerminalsViewModel(app)
+            fun atHome(terminal: OpenTerminal, home: File) {
+                terminal.reports(ShellActivity.READY)
+                terminal.type("pwd; echo cwd-\"\"done")
+                terminal.shows("cwd-done")
+                assertTrue(terminal.controller.state.value.output, "\n$home\n" in terminal.controller.state.value.output)
+                assertEquals("~", terminal.place.directory)
+                val output = terminal.controller.state.value.output
+                for (internal in listOf("7203;", "PROMPT_COMMAND", "__pd", "sh -c", "cd ||")) {
+                    assertFalse(output, internal in output)
+                }
+                assertEquals(null, terminal.controller.state.value.error)
+            }
+            try {
+                val project = folder(first, "valid project")
+                val place = TerminalPlace("project", "app", first.profile, project)
+                vm.show(place)
+                val original = vm.state.value.selected!!
+                atHome(original, first.home)
+                original.type("cd '$project'; pwd")
+                original.shows("\n$project\n")
+                original.reports(ShellActivity.READY)
+
+                vm.add()
+                atHome(vm.state.value.selected!!, first.home)
+                vm.add(place.copy(directory = first.home.path + "/missing"))
+                atHome(vm.state.value.selected!!, first.home)
+                vm.add(place.copy(tabId = "other", profile = other, directory = project))
+                atHome(vm.state.value.selected!!, second.home)
+                vm.add(place.copy(directory = second.home.path))
+                atHome(vm.state.value.selected!!, first.home)
+
+                // Returning to a live terminal does not reset a directory chosen by the user.
+                vm.select(original.id)
+                vm.show(place.copy(directory = first.home.path + "/missing"))
+                assertEquals(original.id, vm.state.value.selectedId)
+                original.type("printf 'still:%s\\n' \"\$PWD\"")
+                original.shows("still:$project")
+            } finally {
+                vm.state.value.open.forEach { vm.close(it.id) }
+            }
+        }
+    }
+
     @Test fun terminalStartsInTheChosenShell() {
         assumeTrue("fish is not installed", File("/usr/bin/fish").canExecute())
         LocalSshd().use { sshd ->
@@ -132,10 +183,13 @@ class TerminalsTest {
             val vm = TerminalsViewModel(app)
             fun open(fish: Boolean, directory: String) = vm.add(TerminalPlace("t", "app", sshd.profile.copy(fish = fish), directory)).let { vm.state.value.selected!! }
             val directory = folder(sshd, "it's one")
-            open(true, directory).run { type("echo v(count @FISH_VERSION); pwd".replace("@", "$")); shows("v1"); shows("it's one") }
-            open(false, directory).run { type("echo \"v@{FISH_VERSION:-none}\"; pwd".replace("@", "$")); shows("vnone"); shows("it's one") }
+            open(true, directory).run { type("echo v(count @FISH_VERSION); pwd".replace("@", "$")); shows("v1"); shows("\n${sshd.home}\n") }
+            open(false, directory).run { type("echo \"v@{FISH_VERSION:-none}\"; pwd".replace("@", "$")); shows("vnone"); shows("\n${sshd.home}\n") }
             for (fish in listOf(true, false)) open(fish, sshd.home.path + "/gone").run {
-                await({ controller.state.value }) { "unavailable" in controller.state.value.output && !controller.state.value.running }
+                reports(ShellActivity.READY)
+                type("pwd")
+                shows("\n${sshd.home}\n")
+                assertTrue(controller.state.value.running)
             }
             vm.state.value.open.forEach { vm.close(it.id) }
         }
@@ -232,7 +286,7 @@ class TerminalsTest {
         val terminal = vm.state.value.selected!!
         val controller = terminal.controller
         terminal.reports(ShellActivity.READY)
-        terminal.type("echo earlier; x=old")
+        terminal.type("cd '$directory'; echo earlier; x=old")
         terminal.shows("earlier")
         terminal.reports(ShellActivity.READY)
         val session = TerminalController::class.java.getDeclaredField("session").apply { isAccessible = true }.get(controller)!!
@@ -252,8 +306,8 @@ class TerminalsTest {
         assertEquals(null, controller.state.value.error)
         assertTrue(controller.state.value.output, "earlier" in controller.state.value.output)
         assertEquals("touch sent", controller.draft.value)
-        terminal.type("echo \"[@x]\"; pwd; ls | wc -l".replace("@", "$"))
-        terminal.shows("[]\n$directory\n0")
+        terminal.type("echo \"[@x]\"; pwd; cd '$directory'; ls | wc -l".replace("@", "$"))
+        terminal.shows("[]\n${sshd.home}\n0")
         vm.close(terminal.id)
     }
 
@@ -274,6 +328,8 @@ class TerminalsTest {
             val vm = TerminalsViewModel(app)
             vm.add(TerminalPlace("t", "app", sshd.profile, folder.path))
             val terminal = vm.state.value.selected!!
+            terminal.reports(ShellActivity.READY)
+            terminal.type("cd '${folder.path}'")
             terminal.reports(ShellActivity.READY)
             val config = "example.org {\n\troot * /srv\n\t\tfile_server\n}\n"
             // fish has no heredocs.

@@ -249,7 +249,7 @@ class ServersTest {
 
     @Test fun terminalsStayOnTheirServer() = withTwoServers { first, second, vm ->
         val terminals = listOf(SshProfileRepository(app).find("default")!! to first, SshProfileRepository(app).find("two")!! to second)
-            .map { (server, sshd) -> TerminalController(app, kotlinx.coroutines.MainScope()).apply { start(server, sshd.home.path) } }
+            .map { (server, _) -> TerminalController(app, kotlinx.coroutines.MainScope()).apply { start(server) } }
         fun text(terminal: TerminalController) = terminal.state.value.output.replace("\n", "")
         terminals.forEachIndexed { index, terminal ->
             await("terminal $index: ${terminal.state.value}") { text(terminal).isNotBlank() }

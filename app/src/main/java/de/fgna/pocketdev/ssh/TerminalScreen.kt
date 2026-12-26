@@ -79,11 +79,15 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
             else Mark(columns, Array(rows) { cells[it].copyOf() }, scrollback.toList(), row, col, screenTop)
     }
 
-    /** Forgets everything shown since [mark]. Without a mark of the same size nothing changes. */
+    /** Forgets everything shown since [mark], preserving the current viewport size. */
     @Synchronized fun rewind() {
         val mark = marked ?: return
         marked = null
-        if (savedMain != null || mark.columns != columns || mark.cells.size != rows) return
+        if (savedMain != null) return
+        val currentColumns = columns
+        val currentRows = rows
+        columns = mark.columns
+        rows = mark.cells.size
         cells = mark.cells
         scrollback.clear()
         scrollback.addAll(mark.scrollback)
@@ -92,6 +96,7 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
         screenTop = mark.screenTop
         pendingCR = false
         wrapPending = false
+        resize(currentColumns, currentRows)
     }
 
     private fun position() = if (savedMain == null) Position(screenTop + row, if (wrapPending) columns else col)

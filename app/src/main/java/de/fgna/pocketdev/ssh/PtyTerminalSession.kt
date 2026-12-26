@@ -26,15 +26,18 @@ class PtyTerminalSession(username: String = "") {
 
     /** What the shell reported last. Only meaningful after [watch], on the thread that delivers the output. */
     val activity: ShellActivity get() = lifecycle.activity
+    internal val initializing: Boolean get() = lifecycle.initializing
 
     /** Follows the shell through the control strings that arrive on its [screen]. Call before [run]. */
     fun watch(screen: TerminalScreen) {
+        screen.mark()
         screen.onControlString = { control ->
             lifecycle.accept(
                 control,
                 install = { hooks -> sendUnlessTyped(hooks).also { if (it) screen.mark() } },
                 // The hooks are of no interest to the user, but their own input must stay visible.
                 installed = { if (!hasTyped()) screen.rewind() },
+                reported = { if (!hasTyped()) screen.rewind() },
             )?.let { transcript.onActivity(it, screen) }
         }
     }
@@ -42,12 +45,11 @@ class PtyTerminalSession(username: String = "") {
     suspend fun run(
         profile: SshProfile,
         secret: String,
-        directory: String,
         size: () -> Pair<Int, Int>,
         onOutput: (String) -> Unit,
     ): Unit = withContext(Dispatchers.IO) {
         require(profile.hostKeySha256.isNotBlank()) { "Trust this SSH host in PocketDev first." }
-        val startup = projectStartupCommand(directory, profile.fish, lifecycle)
+        val startup = startupCommand(profile.fish, lifecycle)
         check(active.compareAndSet(false, true)) { "PTY session is already running" }
         PtyActivityRegistry.begin(activityId)
         try {
@@ -67,14 +69,14 @@ class PtyTerminalSession(username: String = "") {
             size().let { (width, height) ->
                 if (width != columns || height != rows) runCatching { remote.changeWindowDimensions(width, height, 0, 0) }
             }
-            // Never leave users in $HOME when the project directory is missing.
+            // Every new interactive shell starts at home, independently of any project.
             // A failed initial write also aborts the PTY instead of showing a misleading shell.
             val stream = remote.outputStream
             check(active.get() && runCatching {
                 stream.write(startup.toByteArray(Charsets.UTF_8))
                 stream.flush()
-            }.isSuccess) { "Could not initialize the remote project directory." }
-            // Only now: input typed earlier would run first, still in the home directory.
+            }.isSuccess) { "Could not initialize the remote home directory." }
+            // Only now can user input follow the initialization line.
             input = stream
             // Reader buffers split UTF-8 sequences across SSH network chunks.
             // Decoding each byte chunk independently corrupts Unicode terminal output.
@@ -145,14 +147,10 @@ class PtyTerminalSession(username: String = "") {
         const val HOME = "~"
 
         /** One line that sh, Bash, zsh and fish understand, because the login shell reads it. */
-        internal fun projectStartupCommand(directory: String, fish: Boolean = false, lifecycle: ShellLifecycle = ShellLifecycle()): String {
-            require((directory == HOME || directory.startsWith("/")) && '\n' !in directory && '\r' !in directory) {
-                "Project directory must be a valid absolute path."
-            }
-            val change = if (directory == HOME) "cd" else "cd " + RemoteShellCommand.quote(directory)
+        internal fun startupCommand(fish: Boolean = false, lifecycle: ShellLifecycle = ShellLifecycle()): String {
             fun end(reason: String) = " || " + RemoteShellCommand.posix("echo \"PocketDev: $reason\" >&2; exit 1")
-            return if (fish) "$change && exec fish -l -C ${RemoteShellCommand.quote(lifecycle.reportFish)}" + end("fish or the project directory is unavailable") + "\n"
-            else change + end("project directory unavailable") + "; ${lifecycle.report}\n"
+            return if (fish) "cd && exec fish -l -C ${RemoteShellCommand.quote(lifecycle.reportFish)}" + end("fish or the home directory is unavailable") + "\n"
+            else "cd" + end("home directory unavailable") + "; ${lifecycle.report}\n"
         }
     }
 }
