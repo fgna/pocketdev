@@ -105,7 +105,7 @@ class WorkspaceFlowTest {
             assertTrue(compose.onAllNodesWithText("SSH · Connected", substring = true).fetchSemanticsNodes().isEmpty())
             waitFor("Open SSH terminal")
             compose.onNodeWithText("Open SSH terminal").performScrollTo().performClick()
-            waitFor("Select text")
+            waitFor("Use text field")
             try {
                 compose.waitUntil(90_000) { compose.onAllNodes(hasText("Enter ↵") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
             } catch (timeout: ComposeTimeoutException) {
@@ -423,7 +423,7 @@ class WorkspaceFlowTest {
             waitFor("✓ app")
             click("Workspace")
             click("More"); click("Terminal")
-            waitFor("Select text")
+            waitFor("Use text field")
             // The dot depends on whether the other terminal has already said something.
             fun terminal(name: String) = compose.onNode((hasText(name) or hasText("● $name")) and hasClickAction())
             fun input() = compose.onNode(hasSetTextAction() and hasText("Command or reply"))

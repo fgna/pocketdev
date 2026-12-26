@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.collectAsState
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -33,6 +35,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.ConscryptMode
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 
 /** #169: replies to password prompts stay hidden, are never kept, and one button says what is sent. */
 @RunWith(RobolectricTestRunner::class)
@@ -106,6 +110,28 @@ class TerminalInputTest {
         compose.onNodeWithText("Not a secret").assertDoesNotExist()
     }
 
+    /** #256: no mode has to be switched on for it, and a tap still opens the keyboard. */
+    @OptIn(ExperimentalTestApi::class)
+    @Config(shadows = [NoMagnifier::class])
+    @Test fun aLongPressSelectsTextToCopy() {
+        var taps = 0
+        compose.setContent {
+            TerminalOutput(AnnotatedString("Compiling the app\nDone"), null, Modifier.height(200.dp).pointerInput(Unit) { detectTapGestures { taps++ } })
+        }
+        val clipboard = org.robolectric.RuntimeEnvironment.getApplication().getSystemService(android.content.ClipboardManager::class.java)
+        val word = androidx.compose.ui.geometry.Offset(12f, 6f)
+        val output = compose.onNodeWithText("Compiling", substring = true)
+        output.performTouchInput { click(word) }
+        compose.mainClock.advanceTimeBy(500)
+        compose.runOnIdle { assertEquals(1, taps) }
+        output.performTouchInput { longClick(word) }
+        compose.waitForIdle()
+        output.performKeyInput { withKeyDown(androidx.compose.ui.input.key.Key.CtrlLeft) { pressKey(androidx.compose.ui.input.key.Key.C) } }
+        compose.waitUntil(5_000) { clipboard.primaryClip != null }
+        assertEquals("Compiling", clipboard.primaryClip!!.getItemAt(0).text.toString())
+        assertEquals(1, taps)
+    }
+
     @Test fun resizingForKeyboardKeepsThePromptInTheViewportWithoutNewOutput() {
         val history = (1..45).joinToString("\n") { "History line $it" } + "\n"
         val transcript = history + "fish> git sw" + (1..22).joinToString("") { "\nSuggestion $it" }
@@ -114,7 +140,7 @@ class TerminalInputTest {
         compose.setContent {
             Column(Modifier.height(if (systemKeyboardShown) 250.dp else 440.dp)) {
                 TerminalOutput(
-                    text = AnnotatedString(transcript), cursorOffset = history.length + 10, follow = true,
+                    text = AnnotatedString(transcript), cursorOffset = history.length + 10,
                     modifier = Modifier.weight(1f).testTag("terminal-viewport"),
                 )
                 if (expanded) TerminalKeyboard(true, 240.dp, { expanded = false }) {}
@@ -281,6 +307,32 @@ class TerminalInputTest {
         assertEquals(listOf("^C"), sent)
     }
 
+    /** #256: the field is for the program that waits for a line, not for any running command. */
+    @Test fun theFieldIsInactiveWhileACommandRunsWithoutAQuestion() {
+        var running by mutableStateOf(false)
+        var takesLine by mutableStateOf(true)
+        compose.setContent {
+            Column { TerminalInput(true, false, { line, done -> sent += line; done() }, {}, { _, _ -> }, {}, commandRunning = running, takesLine = takesLine) }
+        }
+        fun suggested(text: String, value: Boolean) = compose.onNodeWithText(text).assert(SemanticsMatcher.expectValue(SuggestedKey, value))
+        field.performTextInput("next")
+        suggested("Send ↵", true)
+        running = true
+        takesLine = false
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("A command is running").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("A command is running").assertIsNotEnabled()
+        suggested("Send ↵", false).assertIsNotEnabled()
+        suggested("Ctrl-C", true).assertIsEnabled()
+
+        // The program asks: the draft is still there, and only Send stands out.
+        takesLine = true
+        compose.waitForIdle()
+        assertDraft("next")
+        suggested("Ctrl-C", false)
+        suggested("Send ↵", true).performClick()
+        assertEquals(listOf("next"), sent)
+    }
+
     /** #203 */
     @Test fun interruptStandsOutOnlyWhileACommandRunsAndAlwaysWorks() {
         var activity by mutableStateOf(ShellActivity.READY)
@@ -319,4 +371,13 @@ class TerminalInputTest {
         compose.waitForIdle()
         assertDraft("")
     }
+}
+
+/** Robolectric has no surface for the magnifier of Android's text selection. */
+@Implements(android.widget.Magnifier::class)
+class NoMagnifier {
+    @Implementation fun show(x: Float, y: Float) = Unit
+    @Implementation fun show(x: Float, y: Float, magnifierX: Float, magnifierY: Float) = Unit
+    @Implementation fun update() = Unit
+    @Implementation fun dismiss() = Unit
 }

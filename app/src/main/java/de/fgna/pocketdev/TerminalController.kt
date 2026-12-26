@@ -27,6 +27,8 @@ data class PtyTerminalState(
     val error: String? = null,
     /** The program appears to wait for a password, token or passphrase. */
     val secretPrompt: Boolean = false,
+    /** The shell shows its prompt, or the program seems to take a whole line. */
+    val takesLine: Boolean = true,
     /** Distinguishes successive sessions, so input drafted for one never reaches the next. */
     val session: Long = 0,
     /** Whether the shell itself reported a foreground command or its prompt. [running] only means the connection. */
@@ -103,13 +105,16 @@ class TerminalController(private val application: Application, private val scope
                     currentScreen.consume(chunk)
                     currentScreen.takeReplies().takeIf(String::isNotEmpty)?.let { current.reply(it) }
                     val display = currentScreen.display()
-                    val asked = InputPromptDetector.asksForSecret(currentScreen.textBeforeCursor())
+                    val line = currentScreen.textBeforeCursor()
+                    val asked = InputPromptDetector.asksForSecret(line)
                     val activity = current.activity
                     _state.update {
                         // At the shell's own prompt the question can only be part of what is being typed.
                         if (it.session == token) it.copy(
                             output = display.text.trimEnd(), display = display, activity = activity,
                             secretPrompt = asked && !noSecret && activity != ShellActivity.READY,
+                            // Programs that ask for marked pastes edit lines themselves, such as Claude Code or a shell in tmux.
+                            takesLine = activity != ShellActivity.RUNNING || currentScreen.bracketedPaste || InputPromptDetector.asksForLine(line),
                         ) else it
                     }
                 }

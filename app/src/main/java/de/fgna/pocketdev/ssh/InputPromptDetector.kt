@@ -26,6 +26,14 @@ internal object InputPromptDetector {
      */
     fun asksForSecret(line: String): Boolean = secretQuestion.containsMatchIn(line.takeLast(200))
 
+    private val question = Regex("""(?i)(?:[?:>)\]$#]|\bpress\b.*)\s?$""")
+
+    /**
+     * Whether a terminal's cursor stands behind something that looks like a question, such as "Overwrite? [y/N] ".
+     * Used only to offer the text field, so any likely question is accepted.
+     */
+    fun asksForLine(line: String): Boolean = question.containsMatchIn(line.takeLast(200))
+
     // keytool may append a warning and ask for confirmation without a line break.
     private val keytool = Regex(
         """(?i)(?:^|[\r\n]|:\s*|\]\s*)(Enter keystore password:|Re-enter new password:)[ \t]*(?:\[WARNING: Input may be visible[^\]\r\n]{0,80}\]\s*)?$"""

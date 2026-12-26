@@ -127,4 +127,11 @@ class InputPromptDetectorTest {
             org.junit.Assert.assertFalse(line, InputPromptDetector.asksForSecret(line))
         }
     }
+
+    @Test fun offersTheTextFieldForLikelyQuestionsOnly() {
+        for (line in listOf("Overwrite? [y/N] ", "Name: ", ">>> ", "sqlite> ", "Press ENTER to continue", "#? "))
+            org.junit.Assert.assertTrue(line, InputPromptDetector.asksForLine(line))
+        for (line in listOf("", "Building 45%", "<====---> 45% EXECUTING [12s", "Downloading file.zip"))
+            org.junit.Assert.assertFalse(line, InputPromptDetector.asksForLine(line))
+    }
 }
