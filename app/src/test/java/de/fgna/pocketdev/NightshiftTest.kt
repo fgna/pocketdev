@@ -627,10 +627,45 @@ class NightshiftTest {
             state.getJSONArray("cards").getJSONObject(0).put("model", "opus").put("used", 4.24)
             val board = NightshiftBoard.parse(state, "")
             assertEquals(listOf("Week 52" to "5 of 8 merged · 0.6 corrections · about 3.2 % of the week", "Week 51" to "5 of 8 merged · 0.6 corrections"), board.weeks.map { it.title to it.inWords })
-            assertEquals(listOf("Claude, default model", "opus, effort: high"), board.byModel?.map { it.title })
-            assertTrue(board.byModel!!.last().inWords.contains("1.0 corrections"))
+            assertEquals(listOf("Claude, default model", "opus, effort: high"), board.byModel.map { it.title })
+            assertTrue(board.byModel.last().inWords.contains("1.0 corrections"))
             assertEquals("opus" to 4.24, board.items.first().run { model to used })
             assertEquals("" to null, board.items.last().run { model to used })
+        }
+    }
+
+    /** #258: what a chat outside Nightshift needs, read and changed by the owner before it is copied. */
+    @Test fun aTaskIsCopiedForAChatOutsideNightshift(): Unit = LocalSshd().use { sshd ->
+        FakeBoard().use { board ->
+            install(sshd, "echo '${board.url}'")
+            val secret = "ghp_" + "a1B2".repeat(9)
+            File(sshd.home, ".local/bin/gh").apply {
+                val issue = JSONObject().put("title", "Rename the button").put("body", "It's \"unclear\".\n\n- [ ] A \\ new name\nUse $secret")
+                writeText("#!/bin/sh\ncase \"${'$'}2\" in\n repos/me/app/issues/2) cat <<'END'\n$issue\nEND\n;;\n repos/me/app/commits/HEAD) echo 1234abcd ;;\n *) echo \"gh: Not Found\" >&2; exit 1 ;;\nesac\n")
+                setExecutable(true, false)
+            }
+            for (profile in listOf(".profile", ".bashrc", ".zshenv")) File(sshd.home, profile).writeText("export PATH=\"${'$'}HOME/.local/bin:${'$'}PATH\"\n")
+            SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+            app.getSharedPreferences("pocketdev-nightshift", Context.MODE_PRIVATE).edit().putBoolean("enabled", true).commit()
+            ActivityScenario.launch(InteractiveMainActivity::class.java).use { scenario ->
+                fun click(matcher: SemanticsMatcher) {
+                    val button = matcher and hasClickAction() and isEnabled()
+                    compose.waitUntilAtLeastOneExists(button, 90_000)
+                    compose.onAllNodes(button).onFirst().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+                }
+                click(hasText("Nightshift")); click(hasText("Copy task"))
+                val field = hasSetTextAction() and hasText("Rename the button", substring = true)
+                compose.waitUntilAtLeastOneExists(field, 90_000)
+                picture(scenario, "nightshift-task")
+                fun value() = compose.onNode(field).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].text
+                for (part in listOf("It's \"unclear\".", "A \\ new name", "Revision: 1234abcd", "Which \"name\" should it have?", "Use <redacted>")) assertTrue("$part in ${value()}", part in value())
+                assertFalse(secret in value())
+                compose.onNode(field).performTextReplacement("Rename the button, short")
+                click(hasText("Copy"))
+                val clipboard = app.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                assertEquals("Rename the button, short", clipboard.primaryClip!!.getItemAt(0).text.toString())
+                compose.onNode(field).assertDoesNotExist()
+            }
         }
     }
 

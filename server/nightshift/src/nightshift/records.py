@@ -24,15 +24,14 @@ def share(row: dict) -> float | None:
 
 
 def results(rows) -> dict[str, list[dict]]:
-    """What the last attempts of all items came to, per model and effort and per week. For the report and the board."""
-    models: dict[tuple, list[dict]] = {}
-    weeks: dict[tuple, list[dict]] = {}
+    """What the last attempts of all items came to, for the report and the board."""
+    models, weeks, repos = {}, {}, {}
     for row in rows:
         if row.get("implementer") and "used" in row:
             models.setdefault((row["implementer"], row["model"], row["effort"]), []).append(row)
         if "corrections" in row and row["outcome"] in ("merged", "stopped"):
             weeks.setdefault((datetime.fromisoformat(row["at"]).strftime("%G week %V"),), []).append(row)
-
+            repos.setdefault((row["repo"],), []).append(row)
     def summary(names: tuple, group: dict) -> list[dict]:
         found = []
         for key, items in sorted(group.items()):
@@ -42,4 +41,5 @@ def results(rows) -> dict[str, list[dict]]:
                           "corrections": round(sum(r["corrections"] for r in items) / len(items), 1),
                           "used": round(sum(known) / len(known), 1) if known else None})
         return found
-    return {"models": summary(("agent", "model", "effort"), models), "weeks": summary(("week",), weeks)}
+    return {"models": summary(("agent", "model", "effort"), models),
+            "weeks": summary(("week",), weeks), "repos": summary(("repo",), repos)}

@@ -22,6 +22,10 @@ What needs you comes first on the page, then the run, then the lists of issues a
 
 An answer or hint becomes a comment on GitHub, and queueing changes labels there. PocketDev sends each action once and never repeats it by itself.
 
+### When a limit is reached
+
+**Copy task** prepares an issue for a chat or an agent outside Nightshift: goal, revision, state so far, and what to report back. You see the text with its approximate size and can change it before it is copied. Recognizable secrets are removed. What such chats use cannot be attributed to an issue, but it counts towards the limits that PocketDev shows.
+
 ## How it works
 
 PocketDev asks the board from the server itself, through your SSH connection. The board can stay on its loopback address, and its private key never leaves the server. The page is read when you open it, and every 15 seconds while a run is active and the page is visible.

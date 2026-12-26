@@ -36,6 +36,8 @@ data class NightshiftState(
     val error: String? = null,
     /** Tells with a notification when a run has ended. */
     val notify: Boolean = true,
+    /** A task for a chat outside Nightshift, until the owner has read it. */
+    val task: String? = null,
 ) {
     val outdated: Boolean get() = board != null && version.isNotEmpty() && board.version != version
 }
@@ -153,6 +155,13 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
 
     fun merge(item: BoardItem) = act("/api/merge", item.json(), "#${item.number} is merged.")
 
+    fun prepareTask(item: BoardItem) = act("") {
+        val text = TaskContext.text(item, run(TaskContext.script(item)))
+        _state.update { it.copy(task = text) }
+    }
+
+    fun closeTask() = _state.update { it.copy(task = null) }
+
     fun addRepository(name: String) = act("$name is added.") { changeRepository(name, add = true) }
 
     fun removeRepository(name: String) = act("$name is removed.") { changeRepository(name, add = false) }
@@ -195,7 +204,7 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
             val result = attempt(work)
             if (asked != generation) return@launch
             if (result.isSuccess) {
-                _state.update { it.copy(message = done) }
+                _state.update { it.copy(message = done.ifEmpty { null }) }
                 delay(waitMs)
                 load(asked, fresh = false)
             }

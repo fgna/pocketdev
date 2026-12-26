@@ -107,7 +107,7 @@ def test_the_board_shows_the_same_results(world):
     world.gh.add_label("o/r", 7, "effort: high")
     world.data.mkdir()
     found = board.Board(config.parse(REPO), world.gh, world.data)
-    assert found.state()["results"] == {"models": [], "weeks": []}
+    assert found.state()["results"] == {"models": [], "weeks": [], "repos": []}
     now = {"at": "2026-12-22T10:00:00+00:00", "repo": "o/r", "implementer": "claude", "model": "large", "effort": "high"}
     rows = [{**now, "number": 1, "outcome": "stopped", "corrections": 2, "used": {}},
             {**now, "number": 7, "outcome": "stopped", "corrections": 2, "used": {"claude": 9}},
@@ -121,5 +121,6 @@ def test_the_board_shows_the_same_results(world):
     assert state["results"]["models"] == [{"agent": "claude", "model": "large", "effort": "high", "items": 2, "merged": 1,
                                            "corrections": 1.5, "used": 4.2}]
     assert state["results"]["weeks"] == [{"week": "2026 week 52", "items": 3, "merged": 2, "corrections": 1.0, "used": 4.2}]
+    assert state["results"]["repos"] == [{"repo": "o/r", "items": 3, "merged": 2, "corrections": 1.0, "used": 4.2}]
     card = next(c for c in state["cards"] if c["number"] == 7)
     assert (card["column"], card["model"], card["used"]) == ("merged", "large", 4.24)

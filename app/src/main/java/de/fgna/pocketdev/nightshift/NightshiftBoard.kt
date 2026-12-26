@@ -101,6 +101,7 @@ data class NightshiftBoard(
     /** The newest week comes first. */
     val weeks: List<Results> = emptyList(),
     val byModel: List<Results> = emptyList(),
+    val byRepository: List<Results> = emptyList(),
     /** PocketDev brings its own version along and only knows that one. Empty for older ones. */
     val version: String = "",
 ) {
@@ -186,6 +187,7 @@ data class NightshiftBoard(
                     val model = it.optString("model").ifEmpty { Agent(it.optString("agent"), emptyList(), 0.0, null).label + ", default model" }
                     results(it, model + it.optString("effort").let { effort -> if (effort.isEmpty()) "" else ", effort: $effort" })
                 }.orEmpty(),
+                byRepository = json.optJSONObject("results")?.optJSONArray("repos")?.objects()?.map { results(it, it.optString("repo").substringAfter('/')) }.orEmpty(),
                 version = json.optString("version"),
                 spare = json.optJSONObject("spare")?.let { SpareStart(it.optBoolean("on"), it.optString("note")) } ?: SpareStart(false, ""),
             )

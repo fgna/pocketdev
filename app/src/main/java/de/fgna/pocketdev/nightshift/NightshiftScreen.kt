@@ -113,6 +113,10 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, p
         NightshiftReady(candidates, state, vm::queueAll) { queueing = false }
         return
     }
+    state.task?.let {
+        TaskPage(it, vm::closeTask)
+        return
+    }
     Column(modifier = Modifier.fillMaxSize()) {
         Surface(color = MaterialTheme.colorScheme.surface) {
             Row(
@@ -263,7 +267,9 @@ private fun RunCard(board: NightshiftBoard, acting: Boolean, mayStandOut: Boolea
             board.weeks.take(4).forEach { ResultRow(it) }
             if (board.byModel.isNotEmpty()) PocketDevSectionLabel("Models")
             board.byModel.forEach { ResultRow(it) }
-            Quiet("Corrections and the share of the week are for one item. The share is approximate: what you use at the same time counts too.")
+            if (board.byRepository.size > 1) PocketDevSectionLabel("Projects")
+            if (board.byRepository.size > 1) board.byRepository.forEach { ResultRow(it) }
+            Quiet("Corrections and the share of the week are for one item. The share is approximate: what you use at the same time counts too. What chats outside Nightshift use is not known here, but it counts towards the limits above.")
         }
     }
     Line(if (board.nightly.isEmpty()) "Start every night…" else "Every night at ${board.nightly}", enabled = !acting, onClick = { choosingTime = true })
@@ -375,6 +381,7 @@ private fun WaitingCard(item: BoardItem, acting: Boolean, suggested: Boolean, vm
         SuggestedButton(suggested && item.question && answer.isNotBlank(), enabled = !acting && (!item.question || answer.isNotBlank()), onClick = { vm.queue(item, true, answer = answer) }) {
             Text(if (item.question) "Answer" else "Try again")
         }
+        QuietButton(onClick = { vm.prepareTask(item) }, enabled = !acting) { Text("Copy task") }
         QuietButton(onClick = { open(context, item.url) }) { Text("Open on GitHub") }
         if (item.pullUrl.isNotEmpty()) QuietButton(onClick = { open(context, item.pullUrl) }) { Text("Pull request") }
     }
@@ -412,6 +419,7 @@ private fun ItemRow(item: BoardItem, acting: Boolean, vm: NightshiftViewModel) =
                     if (!item.next) entry("Do next", !acting) { vm.queue(item, true, first = true) }
                     entry("Remove from the queue", !acting) { vm.queue(item, false) }
                 }
+                if (item.column != Column.MERGED) entry("Copy task…", !acting) { vm.prepareTask(item) }
                 entry("Open on GitHub") { open(context, item.url) }
                 if (item.pullUrl.isNotEmpty()) entry("Pull request") { open(context, item.pullUrl) }
             }
