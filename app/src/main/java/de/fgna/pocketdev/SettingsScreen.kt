@@ -295,9 +295,9 @@ private fun NightshiftModels(nightshift: NightshiftState, onModels: (AgentModels
     nightshift.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = quiet) }
     when {
         nightshift.board == null -> if (nightshift.error == null) Text("Asking the server…", color = quiet)
-        models == null -> UpdateNightshift("The installed version cannot change its models from here yet.", nightshift, onUpdate)
+        models == null -> UpdateNightshift("The installed version cannot ${nightshift.board.lacks} yet.", nightshift, onUpdate)
         else -> {
-            if (models.any { it.byEffort == null }) UpdateNightshift("The installed version cannot choose a model for each effort yet.", nightshift, onUpdate)
+            nightshift.board.lacks?.let { UpdateNightshift("The installed version cannot $it yet.", nightshift, onUpdate) }
             models.forEach { ModelsOf(it, !nightshift.acting, onModels) }
         }
     }

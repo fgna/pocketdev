@@ -75,6 +75,8 @@ class NightshiftTest {
         var codexUsed = 0.0
         val monday = (System.currentTimeMillis() / 1000 + 3 * 86_400)
         private var nightly = ""
+        /** Null for versions that cannot start by themselves before capacity expires. */
+        var spare: JSONObject? = JSONObject().put("on", false).put("note", "")
         /** Versions before the model choice say nothing about models. */
         var old: () -> Boolean = { false }
         /** Versions with the model choice, but without one for each effort. */
@@ -106,7 +108,7 @@ class NightshiftTest {
             fun agent(windows: JSONArray) = JSONObject().put("windows", windows).put("usd", 0).put("max_usd", JSONObject.NULL)
             return JSONObject().put("cards", JSONArray(cards)).put("repos", JSONArray(repositories.readLines())).put("errors", JSONArray())
                 .put("quota", JSONObject().put("claude", agent(windows)).put("codex", agent(if (codexUsed == 0.0) JSONArray() else JSONArray().put(JSONObject().put("name", "week").put("used", codexUsed).put("resets", monday)))))
-                .put("roles", roles).put("models", if (old()) null else models).put("nightly", nightly).put("day", JSONObject().put("merged", 2).put("stopped", 1))
+                .put("roles", roles).put("models", if (old()) null else models).put("nightly", nightly).put("spare", if (old()) null else spare).put("day", JSONObject().put("merged", 2).put("stopped", 1))
                 .put("run", JSONObject().put("active", active).put("status", if (active) "me/app issue #1: testing" else ""))
         }
 
@@ -116,6 +118,7 @@ class NightshiftTest {
                 "/api/run" -> active = body.getBoolean("start") && !endsAtOnce
                 "/api/roles" -> if (body.getString("implementer") == body.getString("reviewer") && models.optJSONObject(body.getString("reviewer"))?.optString("review_model").isNullOrEmpty()) return 400 to JSONObject().put("error", "To review its own work, claude needs a review_model.") else roles = body
                 "/api/models" -> models.put(body.getString("agent"), JSONObject().put("model", body.getString("model")).put("review_model", body.getString("review_model")).put("models", body.optJSONObject("models")))
+                "/api/spare" -> spare = JSONObject().put("on", body.getBoolean("on")).put("note", if (body.getBoolean("on")) "Starts Sun 21:40 if nothing else is used until then." else "")
                 "/api/queue" -> cards.first { it.getInt("number") == body.getInt("number") }.put("column", if (body.getBoolean("queued")) "queued" else "open").put("question", false)
                 "/api/merge" -> cards.first { it.getInt("number") == body.getInt("number") }.put("column", "merged").put("ready", false)
             }
@@ -138,14 +141,7 @@ class NightshiftTest {
             install(sshd, "echo '${board.url}'")
             SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
             ActivityScenario.launch(InteractiveMainActivity::class.java).use { scenario ->
-                fun picture(name: String) = System.getenv("POCKETDEV_SCREENSHOTS")?.let { folder ->
-                    compose.waitForIdle()
-                    scenario.onActivity { activity ->
-                        val view = activity.window.decorView
-                        val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { view.draw(Canvas(it)) }
-                        File(folder, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-                    }
-                }
+                fun picture(name: String) = picture(scenario, name)
                 fun waitFor(matcher: SemanticsMatcher) = compose.waitUntilAtLeastOneExists(matcher, 90_000)
                 fun waitFor(text: String) = waitFor(hasText(text, substring = true))
                 fun click(text: String) {
@@ -453,6 +449,55 @@ class NightshiftTest {
                 waitFor("Name a model to let Claude review its own work")
                 waitFor("Nightshift is up to date.")
                 compose.onNode(hasText("Update Nightshift")).assertDoesNotExist()
+            }
+        }
+    }
+
+    private fun picture(scenario: ActivityScenario<InteractiveMainActivity>, name: String) = System.getenv("POCKETDEV_SCREENSHOTS")?.let { folder ->
+        compose.waitForIdle()
+        scenario.onActivity { activity ->
+            val view = activity.window.decorView
+            val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { view.draw(Canvas(it)) }
+            File(folder, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+    }
+
+    @Test fun aRunCanStartByItselfBeforeCapacityExpires(): Unit = LocalSshd().use { sshd ->
+        FakeBoard().use { board ->
+            install(sshd, "echo '${board.url}'")
+            SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+            app.getSharedPreferences("pocketdev-nightshift", Context.MODE_PRIVATE).edit().putBoolean("enabled", true).commit()
+            ActivityScenario.launch(InteractiveMainActivity::class.java).use { scenario ->
+                fun waitFor(matcher: SemanticsMatcher) = compose.waitUntilAtLeastOneExists(matcher, 90_000)
+                fun click(matcher: SemanticsMatcher) {
+                    waitFor(matcher and hasClickAction() and isEnabled())
+                    compose.onAllNodes(matcher and hasClickAction() and isEnabled()).onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+                }
+                fun startStandsOut(expected: Boolean) = waitFor(hasText("Start now") and isEnabled() and SemanticsMatcher.expectValue(SuggestedKey, expected))
+                val switch = hasText("Start before capacity expires")
+                board.state().getJSONArray("cards").let { cards -> (0 until cards.length()).map(cards::getJSONObject) }.forEach {
+                    // Everything is queued, so nothing else needs the owner.
+                    it.put("column", "queued").put("ready", false).put("question", false)
+                }
+                click(hasText("Nightshift"))
+                startStandsOut(true)
+                click(switch)
+                waitFor(hasText("Starts Sun 21:40", substring = true))
+                startStandsOut(false)
+                picture(scenario, "n6")
+                click(switch)
+                startStandsOut(true)
+                compose.onNode(hasText("Starts Sun 21:40", substring = true)).assertDoesNotExist()
+                assertEquals(listOf("/api/spare" to true, "/api/spare" to false), board.requests.map { (path, body) -> path to body.getBoolean("on") })
+
+                // An older version has no switch, but can be updated.
+                board.spare = null
+                click(hasText("Refresh") or hasContentDescription("Refresh"))
+                compose.waitUntil(90_000) { compose.onAllNodes(switch).fetchSemanticsNodes().isEmpty() }
+                startStandsOut(true)
+                click(hasText("More")); click(hasText("Nightshift") and hasText("On"))
+                waitFor(hasText("cannot start by itself before capacity expires yet", substring = true))
+                waitFor(hasText("Update Nightshift"))
             }
         }
     }
