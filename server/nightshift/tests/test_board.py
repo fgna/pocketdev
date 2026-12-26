@@ -112,6 +112,9 @@ def test_http_needs_the_key_and_validates_input(world):
         for bad in (b"[]", b"no", b'{"repo": "o/r", "number": "7", "queued": true}', b"x" * 2000):
             assert call("/api/queue", key, bad)[0] == 400
         assert call("/api/queue", key, good)[0] == 200 and world.gh.labels(7) == ["nightshift"]
+        assert call("/api/reset", key, b'{"agent": "codex", "day": 1, "at": "09:00", "zone": "Europe/Berlin"}')[0] == 200
+        assert json.loads((world.data / "weeks.json").read_text())["codex"]["at"] == "09:00"
+        assert call("/api/reset", key, b'{"agent": "codex", "day": true, "at": "09:00", "zone": "UTC"}')[0] == 400
         assert call("/api/models", key, b'{"agent": "claude", "model": "opus", "review_model": "sonnet"}')[0] == 200
         assert json.loads(call("/api/board", key)[1])["models"]["claude"] == {"model": "opus", "review_model": "sonnet", "models": {}}
         assert call("/api/models", key, b'{"agent": "claude", "model": "", "review_model": "", "models": {"high": "opus"}}')[0] == 200

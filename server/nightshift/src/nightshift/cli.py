@@ -177,7 +177,7 @@ def work(cfg, gh, data: Path, only: str, echo, spare: bool = False) -> int:
             if exc.provider:
                 quota.block(exc.provider, exc.until)
             elif exc.until < deadline:
-                echo(f"  waiting until {datetime.fromtimestamp(exc.until):%H:%M}")
+                echo(f"  waiting until {datetime.fromtimestamp(exc.until).astimezone():%H:%M %Z}")
                 wait(exc.until + 60)
             else:
                 echo(f"Run ended, {left}")

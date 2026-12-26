@@ -5,7 +5,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.runtime.rememberCoroutineScope
+import de.fgna.pocketdev.nightshift.Agent
 import de.fgna.pocketdev.nightshift.AgentModels
+import de.fgna.pocketdev.nightshift.WeeklyReset
 import de.fgna.pocketdev.nightshift.NightshiftState
 import de.fgna.pocketdev.project.ApkApps
 import kotlinx.coroutines.launch
@@ -69,6 +71,7 @@ fun PocketDevApp(
     onNightshiftServer: (String) -> Unit = {},
     onNightshiftRefresh: () -> Unit = {},
     onNightshiftModels: (AgentModels) -> Unit = {},
+    onNightshiftReset: (Agent, WeeklyReset?) -> Unit = { _, _ -> },
     onNightshiftInstall: () -> Unit = {},
     tabsWithNews: List<String> = emptyList(),
     onSettingsBack: () -> Unit = {},
@@ -197,7 +200,7 @@ fun PocketDevApp(
                         dismiss = onSettingsBack,
                         save = vm::connectRepositories,
                     )
-                    SettingsPage.NIGHTSHIFT -> NightshiftPage(state, nightshift, onNightshiftEnabled, onNightshiftNotify, onNightshiftServer, onNightshiftRefresh, onNightshiftModels, onNightshiftInstall, onNavigate, onSettingsBack)
+                    SettingsPage.NIGHTSHIFT -> NightshiftPage(state, nightshift, onNightshiftEnabled, onNightshiftNotify, onNightshiftServer, onNightshiftRefresh, onNightshiftModels, onNightshiftReset, onNightshiftInstall, onNavigate, onSettingsBack)
                     SettingsPage.ABOUT -> AboutPage(state.servers, onNavigate, onSettingsBack)
                     SettingsPage.TUNNEL -> LocalPortForwardPage(state.profile, state.servers, state.hasStoredSecret, tunnelState, onNavigate, onSettingsBack)
                 }

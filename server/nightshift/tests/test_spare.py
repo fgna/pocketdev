@@ -8,6 +8,7 @@ from conftest import APPROVE
 from nightshift import board, cli, config, control
 from nightshift.agents import Unavailable
 from nightshift.quota import Quota
+from nightshift.records import record
 
 REPO = '[repos."o/r"]\ntest = "true"\n'
 DAY = 86400
@@ -33,7 +34,7 @@ def found(world, monkeypatch):
     world.data.mkdir()
     world.gh.add(7)
     made = board.Board(config.parse(REPO), world.gh, world.data)
-    made.quota.save("claude", windows=[week(20, 2)])
+    made.quota.save("claude", windows=[week(20, 1)])
     made.quota.save("codex", windows=[week(80, 6)])
     made.started = []
     monkeypatch.setattr(control, "start", lambda data, *options: made.started.append(options))
@@ -47,41 +48,43 @@ def look(found):
     return len(found.started)
 
 
-def test_only_what_would_expire_is_used(tmp_path):
-    assert quota(tmp_path, claude=[week(20, 2)], codex=[week(80, 6)]).pick(set()) == ("claude", "codex")
-    # Codex writes if only Codex has something to spare, whatever Claude has left.
-    assert quota(tmp_path, claude=[week(70, 3)], codex=[week(50, 1)]).pick(set()) == ("codex", "claude")
-    for claude in (week(50, 4), week(65, 2), week(95, 0.8)):  # behind, only with the reserve, only the reserve left
+def test_a_run_starts_when_the_rest_just_fits_into_the_last_windows(tmp_path):
+    # A full 5-hour window takes 9 % of the week as long as nothing else is known: 5 windows for 40 %.
+    assert quota(tmp_path, claude=[week(60, 24 / 24)], codex=[week(80, 6)]).pick(set()) == ("claude", "codex")
+    # Codex writes if only its week ends soon, whatever Claude has left.
+    assert quota(tmp_path, claude=[week(10, 5)], codex=[week(50, 1)]).pick(set()) == ("codex", "claude")
+    for claude in (week(0, 6.9), week(60, 27 / 24), week(95, 0.8)):  # a new week, too early, only what is kept
         with pytest.raises(Unavailable):
             quota(tmp_path, claude=[claude], codex=[week(80, 6)]).pick(set())
     with pytest.raises(Unavailable):  # nothing left in the short window
-        quota(tmp_path, claude=[week(20, 2), week(95, 0.1, 300)], codex=[week(80, 6)]).pick(set())
+        quota(tmp_path, claude=[week(20, 1), week(95, 0.1, 300)], codex=[week(80, 6)]).pick(set())
 
 
 def test_the_time_of_the_next_start(tmp_path):
-    found = quota(tmp_path, claude=[week(40, 7)])  # 50 % without the reserve: half a week before the reset
-    assert found.expiring_at("claude") - time.time() == pytest.approx(3.5 * DAY, abs=5)
-    found = quota(tmp_path, claude=[week(100, -1)])  # an old snapshot: 90 % of a new week with six days to go
-    assert found.expiring_at("claude") == 0
-    found = quota(tmp_path, claude=[week(100, -0.1)])
-    assert found.expiring_at("claude") - time.time() == pytest.approx(0.6 * DAY, abs=5)
-    assert found.expiring_at("local") == float("inf")
+    def hours(used, days, **more):
+        return (quota(tmp_path, claude=[week(used, days)], **more).expiring_at("claude") - time.time()) / 3600
+    assert hours(60, 7) == pytest.approx(7 * 24 - 25, abs=0.01)
+    assert hours(100, -1) == pytest.approx(6 * 24 - 60, abs=0.01)  # an old snapshot: all of a new week is left
+    assert quota(tmp_path).expiring_at("local") == float("inf")
+    for _ in range(3):  # recorded items: a full window takes 20 % of the week, so 3 windows for 40 %
+        record(tmp_path, "o/r", {"number": 1}, "merged", implementer="claude", used={"claude": 4}, short={"claude": 20})
+    assert hours(60, 7) == pytest.approx(7 * 24 - 15, abs=0.01)
 
 
 def test_nothing_that_costs_money_is_used(tmp_path):
     router = 'reviewer = "openrouter"\n[openrouter]\nmodel = "x/y"\n'
     with pytest.raises(Unavailable):
-        quota(tmp_path, router, claude=[week(20, 2)], codex=[week(20, 2)]).pick(set())
+        quota(tmp_path, router, claude=[week(20, 1)], codex=[week(20, 1)]).pick(set())
 
 
 def test_a_run_with_spare_capacity_ends_when_nothing_would_expire(world):
     def limits(used):
-        return {"status": "allowed", "unifiedWindows": {"seven_day": {"utilization": used, "resetsAt": time.time() + 2 * DAY}}}
+        return {"status": "allowed", "unifiedWindows": {"seven_day": {"utilization": used, "resetsAt": time.time() + 0.9 * DAY}}}
     for number in (7, 8):
         world.gh.add(number)
     world.data.mkdir()
     cfg = config.parse(world.settings + '[repos."o/r"]\n' + world.repo)
-    Quota(cfg, world.data).save("claude", windows=[week(20, 2)])
+    Quota(cfg, world.data).save("claude", windows=[week(20, 0.9)])
     (world.state / "claude.json").write_text(json.dumps([{"shell": "echo a > new", "limits": limits(0.8)}]))
     (world.state / "codex.json").write_text(json.dumps([APPROVE]))
     out = []
@@ -92,12 +95,13 @@ def test_a_run_with_spare_capacity_ends_when_nothing_would_expire(world):
 
 
 def test_it_is_off_until_the_owner_turns_it_on(found):
-    assert look(found) == 0 and found.state()["spare"] == {"on": False, "ready": False, "note": ""}
+    assert look(found) == 0 and found.state()["spare"] == {"on": False, "ready": False, "note": "", "at": 0}
     control.set_spare(found.data, True)
-    assert "Claude has more left" in found.state()["spare"]["note"]
+    assert "the week of Claude ends soon" in found.state()["spare"]["note"]
     assert look(found) == 1 and found.started == [("--spare",)]
     assert look(found) == 1  # not again at once
-    assert found.state()["spare"]["note"].startswith("Pauses until")
+    state = found.state()["spare"]
+    assert state["note"] == "Pauses until {at}." and state["at"] == control.spare(found.data)["after"]
     control.set_spare(found.data, False)
     assert look(found) == 1
 
@@ -105,11 +109,12 @@ def test_it_is_off_until_the_owner_turns_it_on(found):
 def test_it_needs_work_and_known_limits(found, world):
     control.set_spare(found.data, True)
     found.quota.save("claude", windows=[week(60, 6)])
-    assert look(found) == 0 and found.state()["spare"]["note"].startswith("Starts ")
+    assert look(found) == 0 and found.state()["spare"]["note"].startswith("Starts {at} to use up the week of")
+    assert found.state()["spare"]["at"] - time.time() == pytest.approx(6 * DAY - 25 * 3600, abs=5)
     found.quota.save("claude", windows=[])
     found.quota.save("codex", windows=[])
     assert look(found) == 0 and "not known yet" in found.state()["spare"]["note"]
-    found.quota.save("claude", windows=[week(20, 2)])
+    found.quota.save("claude", windows=[week(20, 1)])
     cli.record(found.data, "o/r", {"number": 7}, "error")  # tried today and still queued
     assert look(found) == 0 and "Nothing is queued" in found.state()["spare"]["note"]
     world.gh.add(8)
@@ -155,5 +160,28 @@ def test_the_reserve_of_the_week_is_used_on_its_last_day(tmp_path):
     assert not run(week(94, 0.1), week(91, 0.1, 300)).fits("medium")  # the short window keeps its reserve
     assert run(week(100, 0.1)).free_at("claude", {}) - time.time() == pytest.approx(0.1 * DAY, abs=5)
     assert run(week(95, 0.1), spare=True).pick(set()) == ("claude", "codex")
-    # 10 % left: more than kept plus the time until the reset in the last ten hours.
-    assert run(week(90, 2)).expiring_at("claude") - time.time() == pytest.approx((2 - 7 / 17) * DAY, abs=5)
+
+
+def test_the_five_hour_window_has_no_say_in_who_implements(tmp_path):
+    found = Quota(config.parse(REPO), tmp_path)
+    found.refresh = lambda *_: None
+    found.save("claude", windows=[week(40, 1), week(40, 0.2, 300)])  # 60 % would expire tomorrow
+    found.save("codex", windows=[week(50, 3.5), week(0, 0.2, 300)])
+    assert found.pick(set()) == ("claude", "codex")
+
+
+def test_an_old_value_of_claude_is_tried_on_the_last_day(tmp_path):
+    def run(age, days, **more):
+        found = Quota(config.parse(REPO), tmp_path, **more)
+        found.refresh = lambda *_: None
+        found.save("codex", windows=[week(80, 6)])
+        found.save("claude", windows=[week(100, days)])
+        path = found._path("claude")
+        path.write_text(json.dumps({**json.loads(path.read_text()), "at": time.time() - age * DAY}))
+        return found
+
+    assert run(2, 0.9, spare=True).pick(set()) == ("claude", "codex")
+    assert run(2, 0.9).windows("claude")[0]["used"] == 100  # what is shown and recorded stays as it was said
+    for age, days in ((0.5, 0.9), (2, 1.5)):
+        with pytest.raises(Unavailable):
+            run(age, days, spare=True).pick(set())

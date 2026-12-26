@@ -223,7 +223,7 @@ private fun RunCard(board: NightshiftBoard, acting: Boolean, mayStandOut: Boolea
             Text(if (board.active) "A run is active" else if (board.nightly.isEmpty()) "No run is active" else "Next run at ${board.nightly}", style = MaterialTheme.typography.titleMedium)
             if (board.active) Text(board.status.ifBlank { "Starting…" }, style = MaterialTheme.typography.bodyMedium)
             else Quiet(if (queued == 0) "Nothing is queued" else "$queued queued")
-            board.spare.note.takeIf { it.isNotEmpty() }?.let { Quiet(it) }
+            board.spare.note.takeIf { it.isNotEmpty() }?.let { Quiet(it.replace("{at}", weekdayAndTime(board.spare.atMs))) }
         }
         // Queued work without a planned start waits for the owner.
         SuggestedButton(
@@ -346,7 +346,7 @@ private fun Limits(board: NightshiftBoard) {
         agent.readAtMs?.takeIf { agent.windows.isNotEmpty() && System.currentTimeMillis() - it > DateUtils.HOUR_IN_MILLIS }?.let { Quiet("${agent.label}, as of ${weekdayAndTime(it)}") }
         agent.windows.forEach { window ->
             val left = (100 - window.used).coerceIn(0f, 100f)
-            val reset = window.resetsAtMs?.let { ", resets " + weekdayAndTime(it) }.orEmpty()
+            val reset = window.resetsAtMs?.let { ", resets " + weekdayAndTime(it) + if (window.setByOwner) " (set by you)" else "" }.orEmpty()
             Quiet("${agent.label}, ${window.name} · ${left.roundToInt()} % left$reset")
             LinearProgressIndicator(progress = { left / 100 }, modifier = Modifier.fillMaxWidth(), color = if (left < 1) MaterialTheme.colorScheme.error else quiet, trackColor = MaterialTheme.colorScheme.outlineVariant, drawStopIndicator = {})
         }
