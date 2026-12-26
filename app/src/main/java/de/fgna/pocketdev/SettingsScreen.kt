@@ -10,12 +10,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimeInput
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -34,7 +38,9 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import de.fgna.pocketdev.nightshift.Agent
 import de.fgna.pocketdev.nightshift.AgentModels
+import de.fgna.pocketdev.nightshift.WeeklyReset
 import de.fgna.pocketdev.nightshift.Choice
 import de.fgna.pocketdev.nightshift.NightshiftState
 import de.fgna.pocketdev.nightshift.InstallNightshift
@@ -47,6 +53,10 @@ import de.fgna.pocketdev.ssh.SshProfile
 import de.fgna.pocketdev.ssh.SshVersions
 import de.fgna.pocketdev.ui.QuietButton
 import de.fgna.pocketdev.ui.SuggestedButton
+import java.time.DayOfWeek
+import java.time.ZoneId
+import java.time.format.TextStyle
+import java.util.Locale
 
 /** What is not needed all the time: files, the terminal and the settings. The titles are also the destinations used for navigation. */
 enum class SettingsPage(val title: String) {
@@ -260,6 +270,7 @@ internal fun NightshiftPage(
     onServer: (String) -> Unit,
     onRefresh: () -> Unit,
     onModels: (AgentModels) -> Unit,
+    onReset: (Agent, WeeklyReset?) -> Unit,
     onInstall: () -> Unit,
     onNavigate: (String) -> Unit,
     onBack: () -> Unit,
@@ -295,9 +306,55 @@ internal fun NightshiftPage(
         if (nightshift.enabled && state.servers.isNotEmpty()) {
             nightshift.hints.forEach { Text(it) }
             InstallNightshift(nightshift, onInstall)
-            if (nightshift.setup != NightshiftSetup.MISSING) NightshiftModels(nightshift, onModels)
+            if (nightshift.setup != NightshiftSetup.MISSING) {
+                NightshiftModels(nightshift, onModels)
+                WeeklyResets(nightshift, onReset)
+            }
         }
     }
+}
+
+@Composable
+private fun WeeklyResets(nightshift: NightshiftState, onReset: (Agent, WeeklyReset?) -> Unit) {
+    val board = nightshift.board ?: return
+    var editing by remember { mutableStateOf<Agent?>(null) }
+    Text("Weekly reset", style = MaterialTheme.typography.titleMedium)
+    Text(
+        "Set it only if a subscription reports the wrong time, for example after you have used a limit reset. Nightshift then plans with your time.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    board.agents.filter { it.id != "local" && it.maxUsd == null }.forEach { agent ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(agent.label, modifier = Modifier.weight(1f))
+            QuietButton(onClick = { editing = agent }, enabled = !nightshift.acting) { Text(agent.reset?.inWords ?: "As reported") }
+        }
+    }
+    editing?.let { agent -> ResetDialog(agent, { editing = null }) { editing = null; onReset(agent, it) } }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ResetDialog(agent: Agent, onDismiss: () -> Unit, onSave: (WeeklyReset?) -> Unit) {
+    fun name(day: DayOfWeek) = day.getDisplayName(TextStyle.FULL, Locale.getDefault())
+    var day by remember { mutableStateOf(agent.reset?.day ?: DayOfWeek.MONDAY) }
+    val time = agent.reset?.at.orEmpty().split(':').mapNotNull(String::toIntOrNull)
+    val picker = rememberTimePickerState(time.getOrElse(0) { 9 }, time.getOrElse(1) { 0 }, is24Hour = true)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Weekly reset of ${agent.label}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Choice(name(day), DayOfWeek.entries.map { it to name(it) }) { day = it }
+                TimeInput(picker)
+                Text("In the time zone of this phone, ${ZoneId.systemDefault().id}.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(WeeklyReset(day, String.format(Locale.ROOT, "%02d:%02d", picker.hour, picker.minute))) }) { Text("Save") } },
+        dismissButton = {
+            if (agent.reset != null) QuietButton(onClick = { onSave(null) }) { Text("As reported") }
+            QuietButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
 }
 
 /** Names Claude Code understands without a version. Others can be typed. */

@@ -96,12 +96,14 @@ To tell new failures from old ones, Nightshift compares the lines in which Gradl
 
 Claude, Codex, a local model and one OpenRouter model can implement or review. Choose them on the board, or leave both roles on **Automatic**. Nightshift then decides before every item:
 
-- The subscription with the most spare capacity implements, because that uses far more than a review. Spare means what is left compared to the time until the limit resets, so capacity that would expire is used first.
+- The subscription with the most to spare of its week implements, because that uses far more than a review. Spare means what is left compared to the time until the weekly reset, so capacity that would expire is used first. The 5-hour window only decides whether an item fits now.
 - `reserve` (10 %) of each 5-hour and weekly window stays free for your own work. An item that has already started may use it. On the last day before the weekly reset, the reserve of the week shrinks to zero, because it would expire. That of the 5-hour window stays.
 - An item starts only if what earlier ones took also fits: the median of the last merged items with the same agent and `effort:` label. If the next one does not fit, another queued one that does goes first. With 75 % left, any item may start. `nightshift quota` shows what an item takes.
 - If a limit is hit, other allowed agents take over. If there are none, the run waits for the reset, provided it comes before `max_hours` is over. Otherwise the items stay queued.
 
 Codex reports its limits on request. Claude reports them with each answer, so what the board shows for Claude is from its last call.
+
+The reported time of the weekly reset can be wrong, for example after you have used a limit reset. In PocketDev, under **More > Nightshift**, you can set weekday and time for each subscription. Your time then counts everywhere, in the time zone of your phone, also when the clocks change. What is used still comes from the subscription. Nightshift never uses a limit reset itself.
 
 To keep working while the other subscription is empty, an agent may review its own work with another model:
 
@@ -141,7 +143,7 @@ The board shows all open issues and pull requests of the configured repositories
 
 - **Queue** an item, move it up with **Do next**, or remove it. An open issue says if it lacks acceptance criteria or an `effort:` label, because an agent then often comes back with a question. You can queue it anyway. Issues that start with `Acceptance:` or `Goal:` are for you. Items queued during a run are still included.
 - **Start now** and **Stop**, or a fixed time for a run **every night**. This is off until you set it. The host must be on at that time.
-- **Start before capacity expires**: a run starts by itself while something is queued and Claude or Codex has more of its week left than time until the reset, for example 60 % with two days to go. The `reserve` for you is not counted as left. This is checked again before every item, so your own use slows it down. The board says when and why the next run starts. It never uses OpenRouter, it pauses for 12 hours if you stop a run, and it is off until you turn it on. Claude reports its limits only while it works, so your own use is noticed with the first item.
+- **Start before capacity expires**: a run starts by itself at the end of the week of Claude or Codex, while something is queued. It starts so late that what is left just fits into the 5-hour windows before the weekly reset, for example 25 hours before it with 40 % left. How much of the week such a window takes comes from recorded items; before that, 10 % are assumed. Earlier in the week, only you start runs. This is checked again before every item. The board says when and why the next run starts. It never uses OpenRouter, it pauses for 12 hours if you stop a run, and it is off until you turn it on. Claude reports its limits only while it works, so your own use is noticed with the first item. On the last day of its week, one item is tried if the last report is more than a day old.
 - **Answer** a question of an agent, or add a hint and try again. The text becomes a comment on the item.
 - **Merge** an item that is tested and approved but was left for you. If the pull request has changed since, it is refused.
 - See the current step, what is left of each subscription, and choose the agents. PocketDev can also choose their models.

@@ -416,6 +416,7 @@ private fun PocketDevInteractiveApp(
                 onNightshiftServer = nightshift::setServer,
                 onNightshiftRefresh = { nightshift.refresh() },
                 onNightshiftModels = nightshift::setModels,
+                onNightshiftReset = nightshift::setReset,
                 onNightshiftInstall = nightshift::install,
                 onSettingsBack = { navigate(if (settingsFromWorkspace) "Workspace" else MORE_PAGE) },
                 onChecks = { id -> checksFromOverview = false; checksProjectId = id },

@@ -133,6 +133,12 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
         "Saved. It applies from the next run.",
     )
 
+    /** Null: as the subscription reports it. */
+    fun setReset(agent: Agent, reset: WeeklyReset?) = act(
+        "/api/reset", JSONObject().put("agent", agent.id).put("day", reset?.day?.value ?: 1).put("at", reset?.at.orEmpty()).put("zone", reset?.zone.orEmpty()),
+        "Saved.",
+    )
+
     fun queue(item: BoardItem, queued: Boolean, first: Boolean = false, answer: String = "") = act(
         "/api/queue", item.json().put("queued", queued).put("next", first).put("answer", answer),
         if (queued) "#${item.number} is queued." else "#${item.number} is no longer queued.",
