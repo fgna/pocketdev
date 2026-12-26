@@ -11,7 +11,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Dedicated SSH PTY lifecycle. The non-PTY command runner is deliberately unchanged.
  * A shell with a real SSH PTY allows interactive programs to read from /dev/tty.
  */
-class PtyTerminalSession {
+class PtyTerminalSession(username: String = "") {
     @Volatile private var ssh: SSHClient? = null
     @Volatile private var session: Session? = null
     @Volatile private var shell: Session.Shell? = null
@@ -19,7 +19,7 @@ class PtyTerminalSession {
     private val active = AtomicBoolean(false)
     private val activityId = java.util.UUID.randomUUID().toString()
     private val lifecycle = ShellLifecycle()
-    private val transcript = TerminalCommandTranscript()
+    private val transcript = TerminalCommandTranscript(username)
     internal val lastCommandAndOutput: String? get() = transcript.lastCompleted
     /** Whether the user has already typed something into this session. */
     private var typed = false
