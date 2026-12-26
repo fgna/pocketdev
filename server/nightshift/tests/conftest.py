@@ -41,13 +41,16 @@ if name == "claude":
     for i, output in enumerate(step.get("commands", [])):
         print(json.dumps({{"message": {{"content": [{{"type": "tool_use", "id": str(i), "name": "Bash"}}]}}}}))
         print(json.dumps({{"message": {{"content": [{{"type": "tool_result", "tool_use_id": str(i), "content": output}}]}}}}))
-    print(json.dumps({{"type": "result", "result": answer, "is_error": failed, **({{"session_id": session}} if session else {{}})}}))
+    print(json.dumps({{"type": "result", "result": answer, "is_error": failed, **({{"session_id": session}} if session else {{}}),
+                      **({{"usage": step["usage"]}} if "usage" in step else {{}})}}))
 elif name == "opencode":
     print(json.dumps({{"type": "text", "part": {{"text": answer}}}}))
     print(json.dumps({{"type": "step_finish", "part": {{"cost": step.get("cost", 0)}}}}))
 else:
     if session:
         sys.stderr.write("OpenAI Codex\\nsession id: " + session + "\\n--------\\n")
+    if "tokens" in step:
+        sys.stderr.write("tokens used\\n" + step["tokens"] + "\\n")
     pathlib.Path(sys.argv[sys.argv.index("--output-last-message") + 1]).write_text(answer)
 '''
 APPROVE = {"answer": 'Fine. {"verdict": "approve", "findings": []}'}

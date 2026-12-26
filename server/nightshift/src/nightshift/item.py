@@ -68,9 +68,10 @@ class Item:
     authors: object = None  # branch -> providers that wrote on it before
     pull: dict | None = None
     head: str = ""
-    session: tuple = ("", "", "")  # agent, model and session that wrote last
+    session: tuple = ("", "", "", 0)  # agent, model and session that wrote last, and the tokens Codex counted in it
     reviewed: tuple = ("", "", ())  # base, commit and findings of the last review that found problems
     corrections: int = 0
+    tokens: dict = field(default_factory=dict)  # for each kind of work, None if an agent did not say
     checks: str = ""
     steps: int = 0
     summary: str = ""
@@ -231,11 +232,12 @@ class Item:
         self.echo(f"  {name} is working" + f" with {self.model}" * bool(self.model))
         self.wrote(name, self.branch)
         try:
-            agent = self.agent(name, self.model)
+            agent, counted = self.agent(name, self.model), self.session[3]
             self.summary = self.resume(agent, again) if again else None
             if self.summary is None:
-                self.summary = agent.run(prompt, self.git.tree, write=True, log=self.log(name))
-            self.session = (name, self.model, agent.session)
+                self.summary, counted = agent.run(prompt, self.git.tree, write=True, log=self.log(name)), 0
+            self.count_tokens("corrections" if self.corrections else "implementation", agent, counted)
+            self.session = (name, self.model, agent.session, agent.tokens or 0 if name == "codex" else 0)
             self.blocked = f"{WARNING}{name} could not run any command, so it tested nothing itself." * agent.blocked
         except AgentError as exc:
             raise Stop("agent", str(exc)) from None
@@ -257,7 +259,7 @@ class Item:
 
     def resume(self, agent: Agent, prompt: str) -> str | None:
         """Continue the session of the same agent and model. None if there is none or it cannot be continued."""
-        name, model, session = self.session
+        name, model, session, _ = self.session
         if not session or (name, model) != (self.writer, self.model):
             return None
         try:
@@ -265,6 +267,10 @@ class Item:
         except AgentError as exc:
             self.echo(f"  starting again, the earlier session cannot be continued: {exc}")
             return None
+
+    def count_tokens(self, kind: str, agent: Agent, counted: int = 0) -> None:
+        before = self.tokens.get(kind, 0)
+        self.tokens[kind] = None if None in (before, agent.tokens) else before + max(0, agent.tokens - counted)
 
     def keep(self, base: str) -> None:
         """Save what an interrupted agent has done so far, for the next attempt."""
@@ -285,8 +291,8 @@ class Item:
         self.corrections += 1
 
     def correct(self, task: str, base: str, code: str, reason: str, problem: str) -> None:
-        if code == "tests" and self.corrections >= self.config.corrections and (
-                len(checks := self.wanted(self.head)) == len(self.known(self.head, checks))):
+        if code == "tests" and self.corrections >= self.config.corrections and all(
+                (self.head, c) in self.failed and self.known(self.head, c) for c in self.wanted(self.head)):
             reason += f", and they fail on {self.base_name} without this change too,"
         self.count(code, reason, problem)
         self.echo(f"  {reason.lower()}: correction {self.corrections}")
@@ -340,62 +346,72 @@ class Item:
     def tests(self, checks: list[Check]) -> str:
         return ", ".join(f"`{c.command}`" for c in checks) or "no test, because only low-risk files changed"
 
-    def failing(self, commit: str, checks: list[Check]) -> dict[str, str]:
-        """Run checks on exactly this commit from a pristine tree. Return their problems; the setup has no name."""
+    def failing(self, commit: str, checks: list[Check], every: bool = False) -> dict[str, str]:
+        """Run checks on exactly this commit from a pristine tree until one fails, unless `every` is set.
+        Return their problems; the setup has no name."""
         self.git.pristine(commit)
         self.git.restore(self.base, self.own_scripts(commit))  # a change does not decide how it is tested
         problems = {"": self.attempt(self.rules.setup, "setup")}
         for check in checks if not problems[""] else []:
             self.echo(f"  testing {commit[:12]}: {check.name}")
             problems[check.name] = self.attempt(check.command, "test", (commit, check))
+            if problems[check.name] and not every:
+                break
         self.git.pristine(commit)
         return {name: problem for name, problem in problems.items() if problem}
 
-    def fails_on_base(self, checks: list[Check]) -> set[str]:
-        """Names of the checks that fail on the base branch too. A setup that fails there proves nothing."""
-        if new := [c for c in checks if (self.base, c) not in self.red]:
-            problems = self.failing(self.base, new)
-            self.red.update({(self.base, c): c.name in problems for c in new})
-        return {c.name for c in checks if self.red[self.base, c]}
+    def fails_on_base(self, check: Check) -> bool:
+        """Whether it fails on the base branch too. A setup that fails there proves nothing."""
+        if (self.base, check) not in self.red:
+            self.red[self.base, check] = check.name in self.failing(self.base, [check])
+        return self.red[self.base, check]
 
     def new(self, commit: str, check: Check) -> set[str]:
         return self.failed.get((commit, check), set()) - self.failed.get((self.base, check), set())
 
-    def known(self, commit: str, checks: list[Check]) -> set[str]:
-        """Those that fail on the base branch too, without anything that only fails with the change."""
-        red = self.fails_on_base(checks)
-        return {c.name for c in checks if c.name in red and not self.new(commit, c)}
+    def known(self, commit: str, check: Check) -> bool:
+        """It fails on the base branch too, and nothing fails only with the change."""
+        return self.fails_on_base(check) and not self.new(commit, check)
 
     def test(self, commit: str) -> str:
-        """Return the problem this change has to solve, or an empty string. With the repository's own rules, a check
-        blocks only if it fails twice here and not on the base branch, as long as at least one check has passed."""
+        """Return the first problem this change has to solve, or an empty string. With the repository's own rules, a
+        check blocks only if it fails twice here and not on the base branch, as long as at least one has passed."""
         self.notes = [note for note in (self.rules_problem, self.blocked) if note]
-        checks = self.passed = self.wanted(commit)
-        problems = self.failing(commit, checks) if checks else {}
+        todo = checks = self.passed = self.wanted(commit)
         if own := self.own_scripts(commit):
             self.notes.append(f"This changes how the repository is tested ({', '.join(own)}). "
                               f"It was tested with the version from {self.base_name}.")
-        if self.shared and problems:
-            again = [c for c in checks if "" in problems or c.name in problems]
-            first, problems = problems, self.failing(commit, again)
-            if "" not in problems:
-                self.notes += [f"{name or 'Setup'}: failed once and passed when repeated."
-                               for name in first if name not in problems]
-                again = [c for c in again if c.name in problems]
-                known, red = self.known(commit, again), self.fails_on_base(again)
-                for check in again:
-                    if check.name in red and check.name not in known:
-                        new = "\n".join(sorted(self.new(commit, check))[:50])
-                        problems[check.name] = (f"{check.name} fails on {self.base_name} too, but only with this change:\n"
-                                                f"{new}\nLeave the older failures alone.\n\n{problems[check.name]}")
-                if len(known) < len(checks):
-                    self.passed = [c for c in checks if c.name not in known]
-                    self.notes += [
-                        f"{WARNING}{c.name}: fails on {self.base_name} without this change too" + (
-                            ". This change adds no failure." if self.failed.get((self.base, c)) else
-                            ", or cannot run on this machine.") for c in again if c.name in known]
-                    problems = {name: text for name, text in problems.items() if name not in known}
-        return "\n\n".join(problems.values())
+        known: dict[Check, str] = {}
+        while todo and (problems := self.failing(commit, todo)):
+            if self.shared and "" in problems:
+                if not (problems := self.failing(commit, todo)) or "" not in problems:
+                    self.notes.append("Setup: failed once and passed when repeated.")
+            if not problems:
+                break
+            name, problem = problems.popitem()
+            if not self.shared or not name:
+                return problem
+            check = next(c for c in todo if c.name == name)
+            todo = todo[todo.index(check) + 1:]
+            if not (problems := self.failing(commit, [check])):
+                self.notes.append(f"{name}: failed once and passed when repeated.")
+                continue
+            problem = problems.popitem()[1]
+            if self.known(commit, check):
+                known[check] = problem
+                continue
+            if self.fails_on_base(check):
+                new = "\n".join(sorted(self.new(commit, check))[:50])
+                problem = (f"{name} fails on {self.base_name} too, but only with this change:\n{new}\n"
+                           f"Leave the older failures alone.\n\n{problem}")
+            return problem
+        if len(known) == len(checks):
+            return "\n\n".join(known.values())
+        self.passed = [c for c in checks if c not in known]
+        self.notes += [f"{WARNING}{c.name}: fails on {self.base_name} without this change too" + (
+            ". This change adds no failure." if self.failed.get((self.base, c)) else ", or cannot run on this machine.")
+            for c in known]
+        return ""
 
     def review(self, task: str, base: str) -> Verdict:
         name = self.reviewer
@@ -407,8 +423,9 @@ class Item:
         prompt = prompts.review(task, self.tests(self.passed), self.notes, self.git.changed(base, self.head), diff, earlier)
         for _ in range(2):  # one retry for an answer that cannot be read
             try:
-                answer = self.agent(name, self.review_model).run(prompt, self.git.tree, write=False,
-                                                                log=self.log(name))
+                agent = self.agent(name, self.review_model)
+                answer = agent.run(prompt, self.git.tree, write=False, log=self.log(name))
+                self.count_tokens("reviews", agent)
             except AgentError as exc:
                 raise Stop("review", f"The review did not finish: {exc}") from None
             if verdict := parse_verdict(answer):

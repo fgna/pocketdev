@@ -48,6 +48,24 @@ def test_a_fault_of_the_change_is_corrected(ruled):
     assert "`bash scripts/ui.sh` ended with exit code 1" in world.calls[1]["prompt"]
 
 
+def test_nothing_else_is_tested_after_a_failure(ruled):
+    world = ruled("bash scripts/ui.sh")
+    row = world.run(claude=[{"shell": "echo bad > value; echo ok, new > web/page"}, {"shell": "echo good > value"}], codex=[APPROVE])
+    unit, browser = UNIT["command"], "bash scripts/ui.sh"
+    assert row["outcome"] == "merged" and row["corrections"] == 1
+    # Twice with the change and once without it, then everything on the exact commit that is merged.
+    assert commands(world) == [unit, unit, unit, unit, browser]
+
+
+def test_the_rest_is_tested_after_a_flaky_or_known_failure(ruled, tmp_path):
+    world = ruled("bash scripts/ui.sh")
+    flaky = f"test -e {tmp_path}/second || {{ touch {tmp_path}/second; false; }}"
+    checks = [{"id": "flaky", "command": flaky}, {"id": "old", "command": "false"}, UNIT]
+    world.push("main", f"echo '{json.dumps({'version': 1, 'checks': checks})}' > .pocketdev/checks.json")
+    row = world.run(claude=[{"shell": f"echo bad {i} > value; echo {i} > new"} for i in range(3)])
+    assert row["code"] == "tests" and not world.gh.merged and "value is wrong" in world.calls[1]["prompt"]
+
+
 def test_a_fault_of_the_change_is_never_merged(ruled):
     world = ruled("bash scripts/ui.sh")
     row = world.run(claude=[{"shell": f"echo bad {i} > web/page"} for i in range(3)])
