@@ -100,7 +100,7 @@ internal val NightshiftBoard.endInWords: String
     get() {
         val waiting = count(Column.STOPPED)
         return listOfNotNull(
-            loggedOut?.let { "${it.label} has to log in again on the server" } ?: notAvailable?.trimEnd('.'),
+            loggedOut?.let { "${it.label} has to log in again on the server" } ?: whyEnded?.trimEnd('.'),
             when (waiting) { 0 -> null; 1 -> "1 item needs you"; else -> "$waiting items need you" },
             "Last 24 h: $mergedToday merged, $stoppedToday stopped",
         ).joinToString(" · ")

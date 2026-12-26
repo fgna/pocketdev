@@ -253,7 +253,7 @@ private fun RunCard(board: NightshiftBoard, acting: Boolean, mayStandOut: Boolea
         }
         Text("In the last run, the login of ${loggedOut.label} on the server was missing or expired.$login", style = MaterialTheme.typography.bodyMedium)
         QuietButton(onClick = { onNavigate("Terminal") }) { Text("Open terminal") }
-    } else if (shortage == null) board.notAvailable?.let { Quiet("Last run: $it") }
+    } else if (shortage == null) board.whyEnded?.let { Quiet("Last run: $it") }
     board.ownerSteps.forEach { steps -> Line(steps.inWords) { onOwnerSteps(steps) } }
     board.candidates.takeIf { it.isNotEmpty() }?.let { found -> Line("Queue issues: ${found.count { it.gap.isNullOrEmpty() }} ready", onClick = onQueue) }
     Line(board.rolesInWords, showAgents, onClick = { showAgents = !showAgents })

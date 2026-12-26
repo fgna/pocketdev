@@ -100,6 +100,8 @@ Claude, Codex, a local model and one OpenRouter model can implement or review. C
 - `reserve` (10 %) of each 5-hour and weekly window stays free for your own work. An item that has already started may use it. On the last day before the weekly reset, the reserve of the week shrinks to zero, because it would expire. That of the 5-hour window stays.
 - An item starts only if what earlier ones took also fits: the median of the last merged items with the same agent and `effort:` label. If the next one does not fit, another queued one that does goes first. With 75 % left, any item may start. `nightshift quota` shows what an item takes.
 - If a limit is hit, other allowed agents take over. If there are none, the run waits for the reset, provided it comes before `max_hours` is over. Otherwise the items stay queued.
+- If Linux ends tests because the server runs out of memory, they run once more after a minute, without asking an agent. If that happens again, only this item stops.
+- If a run ends although something is queued, the board and PocketDev say why.
 
 Codex reports its limits on request. Claude reports them with each answer, so what the board shows for Claude is from its last call.
 
@@ -141,7 +143,7 @@ OpenRouter needs [opencode](https://opencode.ai) (`npm i -g opencode-ai`), one `
 
 The board shows all open issues and pull requests of the configured repositories in five columns: **Open**, **Queued**, **Running**, **Needs you** and **Merged**. One tap does the rest:
 
-- **Queue** an item, move it up with **Do next**, or remove it. An open issue says if it lacks acceptance criteria or an `effort:` label, because an agent then often comes back with a question. The same goes for an issue that says "Depends on #17" while #17 is open. You can queue it anyway. Acceptance issues, goals and outcomes, such as `Acceptance: …` or `[Outcome] …`, are for you. Items queued during a run are still included.
+- **Queue** an item, move it up with **Do next**, or remove it. An open issue says if it lacks acceptance criteria, because an agent then often comes back with a question. The same goes for an issue that says "Depends on #17" while #17 is open. You can queue it anyway. Acceptance issues, goals and outcomes, such as `Acceptance: …` or `[Outcome] …`, are for you. Items queued during a run are still included.
 - **Start now** and **Stop**, or a fixed time for a run **every night**. This is off until you set it. The host must be on at that time.
 - **Start before capacity expires**: a run starts by itself at the end of the week of Claude or Codex, while something is queued. It starts so late that what is left just fits into the 5-hour windows before the weekly reset, for example 25 hours before it with 40 % left. How much of the week such a window takes comes from recorded items; before that, 10 % are assumed. Earlier in the week, only you start runs. This is checked again before every item. The board says when and why the next run starts. It never uses OpenRouter, it pauses for 12 hours if you stop a run, and it is off until you turn it on. Claude reports its limits only while it works, so your own use is noticed with the first item. On the last day of its week, one item is tried if the last report is more than a day old.
 - **Answer** a question of an agent, or add a hint and try again. The text becomes a comment on the item.
@@ -175,7 +177,7 @@ board_host = "192.168.1.2"
 
 ## When this project counts as a success
 
-The goal is to merge at least 80 % of 20 or more items across several repositories without help. `nightshift report` gives two rates. The first includes all merges, even those finished by the owner on the board. The second counts merges without a recorded stop. A stop before `--since` still counts. Automatic corrections and quota waits do not count as stops. Both rates exclude withdrawn items. The log cannot tell whether someone helped outside Nightshift.
+The goal is to merge at least 80 % of 20 or more items across several repositories without help. `nightshift report` gives two rates. The first includes all merges, even those finished by the owner on the board. The second counts merges without a recorded stop. A stop before `--since` still counts. Automatic corrections and quota waits do not count as stops. Both rates exclude withdrawn items. Items without a result, for example from an interrupted run, are named separately and not counted. The log cannot tell whether someone helped outside Nightshift.
 
 No new features are added before that. If the goal is missed, the project ends.
 

@@ -16,9 +16,9 @@ from pathlib import Path
 
 from nightshift import control
 from nightshift.agents import sandbox_problem
-from nightshift.config import EFFORTS, SUBSCRIPTIONS
+from nightshift.config import SUBSCRIPTIONS
 from nightshift.control import run_active
-from nightshift.github import GitHubError, has_label
+from nightshift.github import GitHubError
 from nightshift.item import CLOSES, MARKER, WARNING, close_merged, leave_steps, own_steps, trusted
 from nightshift.quota import Quota, choice, choose, choose_models, choose_reset
 from nightshift.records import record, records, results, share
@@ -41,9 +41,7 @@ def gap(item: dict, others: set[int]) -> str:
     needed = {int(n) for found in DEPENDS.findall(item.get("body") or "") for n in re.findall(r"\d+", found)}
     if waits := sorted(needed & others - {item["number"]}):
         return "waits for " + " and ".join(f"#{n}" for n in waits)
-    lacks = ["acceptance criteria"] * (not CRITERIA.search(item.get("body") or ""))
-    lacks += ["an effort label"] * (not any(has_label(item, f"effort: {e}") for e in EFFORTS))
-    return "lacks " + " and ".join(lacks) if lacks else ""
+    return "" if CRITERIA.search(item.get("body") or "") else "lacks acceptance criteria"
 
 
 def cards(cfg, slug: str, opened: list[dict], closed: list[dict], last: dict, running: tuple | None) -> list[dict]:
@@ -155,7 +153,7 @@ class Board:
                                   "review_model": getattr(self.cfg, name).review_model,
                                   "models": getattr(self.cfg, name).models} for name in SUBSCRIPTIONS},
                 "results": results(last.values()),
-                "run": {"active": active, "status": self.status() if active else ""},
+                "run": {"active": active, "status": self.status(active, waiting)},
                 "day": {name: sum(r["outcome"] == name for r in recent) for name in ("merged", "stopped")}}
 
     def spare(self, waiting: bool, active: bool) -> dict:
@@ -192,11 +190,17 @@ class Board:
         except Exception as exc:  # the clock must go on for the nightly run
             print(f"Run with spare capacity: {exc}", flush=True)
 
-    def status(self) -> str:
+    def status(self, active: bool, waiting: bool) -> str:
+        """What the run does, or why the last one ended although something is queued."""
         try:
-            return (self.data / "status").read_text()
+            text = (self.data / "status").read_text()
         except OSError:
             return ""
+        if active:
+            return text
+        if not waiting or not text or text.startswith(("Finished.", "Nothing is queued.")):
+            return ""
+        return text.removeprefix("Run ended: ") if text.startswith(("Run ended: ", "Time limit")) else f"Ended unexpectedly at: {text}"
 
     def queue(self, slug: str, number: int, wanted: bool, first: bool = False, answer: str = "") -> None:
         """Queue an item, with an answer to its question, or take it back. ValueError if a run would refuse it."""

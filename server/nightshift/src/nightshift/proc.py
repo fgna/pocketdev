@@ -77,6 +77,15 @@ def _signal(group: int, sig: int) -> None:
         pass
 
 
+def killed_for_memory() -> int:
+    """How many processes of this run Linux has ended for lack of memory. 0 if the system does not tell."""
+    try:
+        group = re.search(r"^0::(.+)$", Path("/proc/self/cgroup").read_text(), re.M)[1]
+        return int(re.search(r"^oom_kill (\d+)$", Path(f"/sys/fs/cgroup{group}/memory.events").read_text(), re.M)[1])
+    except (OSError, TypeError):
+        return 0
+
+
 def child_env(empty_dir: Path, extra: tuple[str, ...] = ()) -> dict[str, str]:
     """Environment for agents and repository commands: no GitHub login, no SSH agent."""
     env = {k: v for k, v in os.environ.items()
