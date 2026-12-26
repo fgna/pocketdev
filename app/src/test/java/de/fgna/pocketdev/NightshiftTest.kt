@@ -504,14 +504,15 @@ class NightshiftTest {
         tool("loginctl", "echo no")
         // The login shell finds the tools too.
         for (profile in listOf(".profile", ".bashrc", ".zshenv")) File(sshd.home, profile).writeText("export PATH=\"${at}HOME/tools:${at}PATH\"\n")
-        val port = java.net.ServerSocket(0).use { it.localPort }
+        // Not a port the system hands out by itself: another connection could take it while the board restarts.
+        val port = (20_000..30_000).shuffled().first { runCatching { java.net.ServerSocket(it).close() }.isSuccess }
         SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
         app.getSharedPreferences("pocketdev-nightshift", Context.MODE_PRIVATE).edit().putBoolean("enabled", true).commit()
         val nightshift = NightshiftViewModel(app)
         fun await(what: String, condition: (NightshiftState) -> Boolean) {
             val end = System.nanoTime() + 90_000_000_000
             while (!condition(nightshift.state.value)) {
-                assertTrue("$what timed out: ${nightshift.state.value}", System.nanoTime() < end)
+                assertTrue("$what timed out: ${nightshift.state.value} ${File(sshd.home, "board.log").takeIf { it.exists() }?.readText()}", System.nanoTime() < end)
                 Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(20, java.util.concurrent.TimeUnit.MILLISECONDS)
                 Thread.sleep(5)
             }
@@ -540,7 +541,10 @@ class NightshiftTest {
             val folder = File(sshd.home, ".local/lib/nightshift")
             assertTrue(File(folder, program).renameTo(File(folder, "0".repeat(12))))
             command.writeText(command.readText().replace(program, "0".repeat(12)))
-            ProcessBuilder(File(sshd.home, "tools/systemctl").path, "--user", "restart").apply { environment()["HOME"] = sshd.home.path }.start().waitFor()
+            ProcessBuilder(File(sshd.home, "tools/systemctl").path, "--user", "restart").apply {
+                // The server has its own home, whatever this machine has set, such as XDG_CONFIG_HOME on GitHub.
+                environment().apply { keys.removeAll { it.startsWith("XDG_") }; put("HOME", sshd.home.path) }
+            }.start().waitFor()
             await("the other version") { state -> if (!state.loading && !state.outdated) nightshift.refresh(); state.outdated }
             val lock = File(sshd.home, ".local/share/nightshift/lock")
             val run = ProcessBuilder("flock", lock.path, "cat").start()

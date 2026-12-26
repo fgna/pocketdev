@@ -3,6 +3,7 @@ import fcntl
 import importlib.util
 import json
 import os
+import random
 import signal
 import socket
 import subprocess
@@ -27,6 +28,18 @@ module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 
 
+def free_port() -> int:
+    """Not one the system hands out by itself: another connection could take it while the board restarts."""
+    for port in random.sample(range(20_000, 30_000), 100):
+        with socket.socket() as probe:
+            try:
+                probe.bind(("127.0.0.1", port))
+                return port
+            except OSError:
+                pass
+    raise RuntimeError("no free port")
+
+
 class Server:
     def __init__(self, home: Path):
         self.home, self.command = home, home / ".local/bin/nightshift"
@@ -45,9 +58,7 @@ class Server:
         (self.home / "tools" / name).chmod(0o755)
 
     def configure(self) -> None:
-        with socket.socket() as free:
-            free.bind(("127.0.0.1", 0))
-            port = free.getsockname()[1]
+        port = free_port()
         path = self.home / ".config/nightshift/config.toml"
         path.parent.mkdir(parents=True)
         path.write_text(f'board_port = {port}\n[repos."example/weather-app"]\ntest = "true"\n')
