@@ -13,12 +13,12 @@ Rules:
   them, with fixtures and setup. They check real results and run with the command below, without a device or account.
 - Run only the tests that belong to your change, and show only their failures. Do not run the complete tests:
   Nightshift does that on the exact commit at no cost, with {test}.
-- Do not push, open pull requests or merge. Leave your changes in the working tree.
-- You run unattended. Decide small questions yourself and name the decision in your summary.
+- You run unattended. Leave your changes in the working tree: do not push, open pull requests or merge.
+- Plan the work and decide small questions yourself. Do a large task in steps, with its tests first, until all is done.
 - Only if the task cannot be done sensibly without a decision by the owner: change nothing and end with one line
-  that starts with `QUESTION:`. Do not use this for anything you can find out or decide yourself.
+  that starts with `QUESTION:`. Do not use this for anything you can find out or decide yourself, or for its size.
 
-Finish with a summary of at most ten lines: what changed, how you tested it, what cannot be tested or is still open.
+Finish with at most ten lines: what changed, what you decided, how you tested it, what is untested or still open.
 """
 
 

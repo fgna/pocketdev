@@ -8,7 +8,7 @@ It is the optional and still experimental server part of [PocketDev](../../READM
 
 You queue an issue or pull request on the board, or add the label `nightshift` in the GitHub app. For each item, Nightshift on your host then does the following:
 
-1. **One agent** does the whole task in its own Git worktree. If useful tests for it are missing, it writes them too. Nightshift pushes the result and opens a pull request.
+1. **One agent** does the whole task in its own Git worktree. It plans a large task itself and works in steps, and if useful tests are missing, it writes them too. An issue needs no preparation for this. Nightshift pushes the result and opens a pull request.
 2. **Your tests** run on the exact commit, in a clean worktree: one command, or [those that fit the change](#tests-that-fit-the-change).
 3. **A different agent**, or at least a different model, reviews that commit once. Only serious problems block: the core of the task is missing, normal use fails, data is lost, security suffers, a test was removed or made useless, or no test covers the core of the change. Everything smaller becomes a note on the pull request.
 4. If the tests fail, the agent works on them **until they are green**. It stops if two corrections in a row leave the same failure, or after five. For what the review finds, it gets **at most two corrections**. A correction continues the earlier session of the agent, so the project is not read again. Every correction is tested and reviewed again. That review concentrates on the open problems and the correction.
