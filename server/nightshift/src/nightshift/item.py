@@ -388,8 +388,7 @@ class Item:
         return self.fails_on_base(check) and not self.new(commit, check)
 
     def test(self, commit: str) -> str:
-        """Return the first problem this change has to solve, or an empty string. With the repository's own rules, a
-        check blocks only if it fails twice here and not on the base branch, as long as at least one has passed."""
+        """Return the first problem this change must solve. Ignore baseline failures only if another check passed."""
         self.notes = [note for note in (self.rules_problem, self.blocked) if note]
         todo = checks = self.passed = self.wanted(commit)
         if own := self.own_scripts(commit):
@@ -410,7 +409,9 @@ class Item:
             if not (problems := self.failing(commit, [check])):
                 self.notes.append(f"{name}: failed once and passed when repeated.")
                 continue
-            problem = problems.popitem()[1]
+            retry, problem = problems.popitem()
+            if not retry:  # Setup failed before the check could run again.
+                return problem
             if self.known(commit, check):
                 known[check] = problem
                 continue
