@@ -11,7 +11,7 @@ You queue an issue or pull request on the board, or add the label `nightshift` i
 1. **One agent** does the whole task in its own Git worktree. Nightshift pushes the result and opens a pull request.
 2. **Your tests** run on the exact commit, in a clean worktree: one command, or [those that fit the change](#tests-that-fit-the-change).
 3. **A different agent**, or at least a different model, reviews that commit once.
-4. If the tests or the review fail, the agent gets **at most two corrections** in total. A correction continues the earlier session of the agent, so the project is not read again. Every correction is tested and reviewed again.
+4. If the tests or the review fail, the agent gets **at most two corrections** in total. A correction continues the earlier session of the agent, so the project is not read again. Every correction is tested and reviewed again. That review concentrates on the open problems and the correction.
 5. Nightshift **merges**, or it comments with one reason and changes the label to `nightshift-stopped`.
 
 A pull request that is already finished goes straight to step 2. If `main` changed in the meantime, Nightshift merges it in and repeats steps 2 and 3.
@@ -53,7 +53,7 @@ The test command is detected for Android, Node and Python projects; otherwise ad
 | `nightshift run` | Work through the queue once |
 | `nightshift board` | Serve the board; `--url` prints its private link |
 | `nightshift quota` | What is left of each subscription |
-| `nightshift report --since 2027-01-01` | Merge rate, the reason for every item that was not merged, and notes on merged ones |
+| `nightshift report --since 2027-01-01` | Merge rate, the reason for every item that was not merged, notes on merged ones, and the tokens for implementation, corrections and reviews. Input that comes from the cache is not counted |
 
 [config.example.toml](config.example.toml) explains all settings. Run `nightshift test` once before the first real run: if the tests fail there, no agent can succeed.
 
@@ -76,7 +76,7 @@ A repository can say itself which tests belong to which files. Put `.pocketdev/c
 
 A check without `paths` runs for every change. If only `lowRisk` files change, no test runs. If a `risky` file or the rules change, every check runs. `*` stays in a folder, `**` crosses folders, and a pattern without `/` fits in any folder. These checks replace `test` from the configuration, and `setup` replaces its `setup`. Without the file nothing changes.
 
-Only one thing blocks: **a check fails because of the change.** The agent then corrects it. Everything else is merged and named in the merge comment and in `nightshift report`:
+Only one thing blocks: **a check fails because of the change.** The agent then corrects it, and the remaining checks wait until that is done. Before a merge, every fitting check has run on the exact commit. Everything else is merged and named in the merge comment and in `nightshift report`:
 
 | What happens | Result |
 | --- | --- |

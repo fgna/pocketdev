@@ -57,6 +57,7 @@ class Agent:
     learn: Callable = field(default=lambda provider, windows, usd: None)
     blocked: bool = False  # the last call could not run a single command
     session: str = ""  # of the last call, to continue it; empty if the agent cannot do that
+    tokens: int | None = None  # of the last call without cached input; Codex counts its whole session
 
     def argv(self, tree: Path, write: bool, answer: Path, resume: str = "") -> list[str]:
         model = ["--model", self.settings.model] if self.settings.model else []
@@ -122,9 +123,11 @@ class Agent:
                 seen.text = answer.read_text(errors="replace") if answer.exists() else ""
                 if header := re.search(r"^session id: ([\w-]+)$", result.err, re.M):
                     seen.session = header[1]
+                if used := re.findall(r"^tokens used:?\s+([\d.,]+)$", result.err, re.M):
+                    seen.tokens = int(re.sub(r"\D", "", used[-1]))
             else:
                 (read_claude if self.name == "claude" else read_opencode)(events(result.out), seen)
-        self.blocked, self.session = seen.blocked, seen.session
+        self.blocked, self.session, self.tokens = seen.blocked, seen.session, seen.tokens
         self.learn(self.name, seen.windows, seen.usd)
         if result.timed_out:
             if write:
@@ -152,6 +155,7 @@ class Seen:
     usd: float = 0
     blocked: bool = False
     session: str = ""
+    tokens: int | None = None
 
 
 NAMES = {300: "5 h", 10080: "week"}
@@ -197,6 +201,8 @@ def read_claude(lines: list[dict], seen: Seen) -> None:
     seen.blocked = bool(refused) and all(refused)
     seen.text = str(result.get("result") or result.get("errors") or "")
     seen.failed = not result or bool(result.get("is_error"))
+    if usage := result.get("usage"):
+        seen.tokens = sum(usage.get(f"{n}_tokens") or 0 for n in ("input", "cache_creation_input", "output"))
 
 
 def read_opencode(lines: list[dict], seen: Seen) -> None:
