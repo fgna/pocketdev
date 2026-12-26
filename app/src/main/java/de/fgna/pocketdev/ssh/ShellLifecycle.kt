@@ -21,6 +21,9 @@ enum class ShellActivity {
 internal class ShellLifecycle(private val token: String = UUID.randomUUID().toString().take(8)) {
     var activity = ShellActivity.UNKNOWN
         private set
+    /** Startup text stays private until the shell has read its initialization. */
+    var initializing = true
+        private set
     private var installing = false
 
     /** Reports the shell that reads this command. Understood by every login shell. */
@@ -31,20 +34,23 @@ internal class ShellLifecycle(private val token: String = UUID.randomUUID().toSt
 
     /**
      * Takes one control string of the terminal. [install] types the hooks into the shell and returns whether it did;
-     * [installed] is called once when the shell has read them.
+     * [reported] hides the startup line; [installed] is called once when the shell has read the hooks.
      */
-    fun accept(control: String, install: (String) -> Boolean, installed: () -> Unit): ShellActivity? {
+    fun accept(control: String, install: (String) -> Boolean, installed: () -> Unit, reported: () -> Unit = {}): ShellActivity? {
         val prefix = "$CODE;$token;"
         if (!control.startsWith(prefix)) return null
         val event = control.removePrefix(prefix)
         return when {
             event.startsWith("S;") -> {
                 if (!installing && activity == ShellActivity.UNKNOWN) {
+                    reported()
                     installing = hooks(event.removePrefix("S;"))?.let(install) ?: false
+                    initializing = installing
                 }
                 null
             }
             event == READY || event == UNSUPPORTED -> {
+                initializing = false
                 activity = if (event == READY) ShellActivity.READY else ShellActivity.UNKNOWN
                 if (installing) {
                     installing = false
