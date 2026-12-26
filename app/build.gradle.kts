@@ -26,6 +26,20 @@ fun sourceCommit(): String {
     return if (changes.isNullOrEmpty()) commit else "$commit · with local changes"
 }
 
+/** Without it, minutes pass without a word. */
+class TestProgress(private val logger: Logger) : TestListener {
+    private var finished = 0
+
+    override fun beforeSuite(suite: TestDescriptor) = Unit
+    override fun beforeTest(test: TestDescriptor) = Unit
+    override fun afterTest(test: TestDescriptor, result: TestResult) {
+        if (++finished % 50 == 0) logger.lifecycle("$finished tests finished")
+    }
+    override fun afterSuite(suite: TestDescriptor, result: TestResult) {
+        if (suite.parent == null) logger.lifecycle("${result.testCount} tests: ${result.failedTestCount} failed, ${result.skippedTestCount} skipped")
+    }
+}
+
 android {
     namespace = "de.fgna.pocketdev"
     compileSdk = 37
@@ -72,10 +86,14 @@ android {
         unitTests.isIncludeAndroidResources = true
         // CI keeps only the log, so a failure must explain itself there.
         unitTests.all {
+            // Most tests wait for a local SSH server or for the screen, so several classes run at once.
+            it.maxParallelForks = (Runtime.getRuntime().availableProcessors() - 1).coerceIn(1, 4)
+            it.addTestListener(TestProgress(it.logger))
             it.testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
             it.dependsOn(prepareRobolectricAndroid)
             it.systemProperty("robolectric.offline", "true")
-            it.systemProperty("pocketdev.newer.conscrypt", newerConscrypt.asPath)
+            it.inputs.files(newerConscrypt)
+            it.jvmArgumentProviders.add(CommandLineArgumentProvider { listOf("-Dpocketdev.newer.conscrypt=${newerConscrypt.asPath}") })
             it.systemProperty("robolectric.dependency.dir", layout.buildDirectory.dir("robolectric-android").get().asFile.path)
         }
     }
