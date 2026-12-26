@@ -1,5 +1,6 @@
 package de.fgna.pocketdev.nightshift
 
+import java.util.Locale
 import kotlin.math.roundToInt
 import org.json.JSONArray
 import org.json.JSONObject
@@ -28,13 +29,26 @@ data class BoardItem(
     val question: Boolean,
     val next: Boolean,
     val minutes: Int?,
+    /** What wrote a finished item. Empty if that is not known. */
+    val model: String = "",
+    /** About how many percent of the weekly limit it took. */
+    val used: Double? = null,
 )
+
+/** What the items of a week or of a model came to. [corrections] and [used], in percent of the week, are for each item. */
+data class Results(val title: String, val items: Int, val merged: Int, val corrections: Double, val used: Double?) {
+    val inWords: String get() = listOfNotNull(
+        "$merged of $items merged", String.format(Locale.ROOT, "%.1f corrections", corrections), used?.let { "about ${it.brief()} % of the week" },
+    ).joinToString(" · ")
+}
+
+fun Double.brief(): String = String.format(Locale.ROOT, "%.1f", this).removeSuffix(".0")
 
 /** One limit of a subscription. */
 data class QuotaWindow(val name: String, val used: Float, val resetsAtMs: Long?)
 
 /** [maxUsd] is only set for an agent that is paid per use. */
-data class Agent(val id: String, val windows: List<QuotaWindow>, val usd: Double, val maxUsd: Double?) {
+data class Agent(val id: String, val windows: List<QuotaWindow>, val usd: Double, val maxUsd: Double?, val readAtMs: Long? = null) {
     val label = when (id) { "claude" -> "Claude"; "codex" -> "Codex"; "local" -> "Local model"; "openrouter" -> "OpenRouter"; else -> id }
 
     /** The limits that are used up. One that has been reset since the board was read counts no more. */
@@ -84,12 +98,16 @@ data class NightshiftBoard(
     val models: List<AgentModels>? = null,
     /** Null if this version of Nightshift cannot do that. */
     val spare: SpareStart? = null,
+    /** The newest week comes first. Both are null if this version of Nightshift does not tell. */
+    val weeks: List<Results>? = null,
+    val byModel: List<Results>? = null,
 ) {
     /** What PocketDev offers and this version cannot do yet, or null if it can do everything. */
     val lacks: String? = when {
         models == null -> "change its models from here"
         models.any { it.byEffort == null } -> "choose a model for each effort"
         spare == null -> "start by itself before capacity expires"
+        weeks == null -> "tell what an item costs"
         else -> null
     }
 
@@ -167,9 +185,19 @@ data class NightshiftBoard(
                         )
                     }.toList()
                 },
+                weeks = json.optJSONObject("results")?.optJSONArray("weeks")?.objects()?.map { results(it, it.optString("week").substringAfter(' ').replaceFirstChar(Char::uppercase)) }?.reversed(),
+                byModel = json.optJSONObject("results")?.optJSONArray("models")?.objects()?.map {
+                    val model = it.optString("model").ifEmpty { Agent(it.optString("agent"), emptyList(), 0.0, null).label + ", default model" }
+                    results(it, model + it.optString("effort").let { effort -> if (effort.isEmpty()) "" else ", effort: $effort" })
+                },
                 spare = json.optJSONObject("spare")?.let { SpareStart(it.optBoolean("on"), it.optString("note")) },
             )
         }
+
+        private fun results(value: JSONObject, title: String) =
+            Results(title, value.optInt("items"), value.optInt("merged"), value.optDouble("corrections", 0.0), value.number("used"))
+
+        private fun JSONObject.number(name: String): Double? = optDouble(name).takeUnless { it.isNaN() }
 
         private fun item(card: JSONObject): BoardItem? {
             val column = Column.entries.firstOrNull { it.key == card.optString("column") } ?: return null
@@ -178,7 +206,8 @@ data class NightshiftBoard(
                 kind = card.optString("kind"), column = column, note = card.optString("note"),
                 url = card.optString("url"), pullUrl = card.optString("pull_url"), labels = card.optJSONArray("labels").strings(),
                 canQueue = card.optBoolean("can_queue"), ready = card.optBoolean("ready"), question = card.optBoolean("question"),
-                next = card.optBoolean("next"), minutes = card.optDouble("minutes").takeUnless { it.isNaN() }?.let(Math::round)?.toInt(),
+                next = card.optBoolean("next"), minutes = card.number("minutes")?.let(Math::round)?.toInt(),
+                model = card.optString("model"), used = card.number("used"),
             )
         }
 
@@ -191,7 +220,8 @@ data class NightshiftBoard(
                 )
             },
             usd = value.optDouble("usd", 0.0),
-            maxUsd = value.optDouble("max_usd").takeUnless { it.isNaN() },
+            maxUsd = value.number("max_usd"),
+            readAtMs = value.number("at")?.let { (it * 1000).toLong() },
         )
 
         private fun JSONArray?.objects(): List<JSONObject> = this?.let { array -> List(array.length()) { array.getJSONObject(it) } }.orEmpty()

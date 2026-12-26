@@ -66,6 +66,7 @@ import de.fgna.pocketdev.R
 import de.fgna.pocketdev.SettingsPage
 import de.fgna.pocketdev.ui.HEADER_HEIGHT
 import de.fgna.pocketdev.ui.NIGHTSHIFT_PAGE
+import de.fgna.pocketdev.ui.PocketDevSectionLabel
 import de.fgna.pocketdev.ui.PocketDevTabs
 import de.fgna.pocketdev.ui.QuietButton
 import de.fgna.pocketdev.ui.SuggestedButton
@@ -187,6 +188,7 @@ private fun RunCard(board: NightshiftBoard, acting: Boolean, mayStandOut: Boolea
     var choosingTime by remember { mutableStateOf(false) }
     var showLog by rememberSaveable { mutableStateOf(false) }
     var showAgents by rememberSaveable { mutableStateOf(false) }
+    var showResults by rememberSaveable { mutableStateOf(false) }
     var showLimits by rememberSaveable { mutableStateOf(false) }
     val queued = board.count(Column.QUEUED)
     val shortage = if (board.active || queued == 0) null else board.shortage(System.currentTimeMillis())
@@ -231,6 +233,15 @@ private fun RunCard(board: NightshiftBoard, acting: Boolean, mayStandOut: Boolea
     if (board.agents.isNotEmpty()) {
         Line(board.limitsInWords, showLimits, onClick = { showLimits = !showLimits })
         if (showLimits) Limits(board)
+    }
+    board.weeks?.firstOrNull()?.let { latest ->
+        Line("Results: ${latest.merged} of ${latest.items} merged in ${latest.title.replaceFirstChar(Char::lowercase)}", showResults, onClick = { showResults = !showResults })
+        if (showResults) {
+            board.weeks.take(4).forEach { ResultRow(it) }
+            if (!board.byModel.isNullOrEmpty()) PocketDevSectionLabel("Models")
+            board.byModel?.forEach { ResultRow(it) }
+            Quiet("Corrections and the share of the week are for one item. The share is approximate: what you use at the same time counts too.")
+        }
     }
     Line(if (board.nightly.isEmpty()) "Start every night…" else "Every night at ${board.nightly}", enabled = !acting, onClick = { choosingTime = true })
     board.spare?.let { spare ->
@@ -290,11 +301,19 @@ private fun Roles(board: NightshiftBoard, acting: Boolean, onChoose: (String, St
 }
 
 @Composable
+private fun ResultRow(result: Results) = Column {
+    Text(result.title, style = MaterialTheme.typography.bodyMedium)
+    Quiet(result.inWords)
+}
+
+@Composable
 private fun Limits(board: NightshiftBoard) {
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     board.agents.forEach { agent ->
         agent.maxUsd?.let { Quiet(String.format(Locale.ROOT, "%s · $%.2f of $%.2f in the last run", agent.label, agent.usd, it)) }
         if (agent.windows.isEmpty() && agent.maxUsd == null && agent.id != "local") Quiet("${agent.label} · limits not known yet")
+        // Claude tells its limits only while it works.
+        agent.readAtMs?.takeIf { agent.windows.isNotEmpty() && System.currentTimeMillis() - it > DateUtils.HOUR_IN_MILLIS }?.let { Quiet("${agent.label}, as of ${weekdayAndTime(it)}") }
         agent.windows.forEach { window ->
             val left = (100 - window.used).coerceIn(0f, 100f)
             val reset = window.resetsAtMs?.let { ", resets " + weekdayAndTime(it) }.orEmpty()
@@ -346,7 +365,8 @@ private fun WaitingCard(item: BoardItem, acting: Boolean, suggested: Boolean, vm
 }
 
 private val BoardItem.origin get() = listOfNotNull(
-    repository.substringAfter('/'), "$kind #$number", "next".takeIf { next }, minutes?.let { "$it min" }, *labels.toTypedArray(),
+    repository.substringAfter('/'), "$kind #$number", "next".takeIf { next }, minutes?.let { "$it min" },
+    model.ifEmpty { null }, used?.let { "about ${it.brief()} % of the week" }, *labels.toTypedArray(),
 ).joinToString(" · ")
 
 /** An item that does not need the owner. */

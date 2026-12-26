@@ -73,8 +73,12 @@ class NightshiftTest {
         /** A run that ends at once, as without capacity. */
         var endsAtOnce = false
         var codexUsed = 0.0
+        /** When the limits of Claude were read, in seconds. */
+        var readAt: Long? = null
         val monday = (System.currentTimeMillis() / 1000 + 3 * 86_400)
         private var nightly = ""
+        /** Null for versions that do not tell what an item costs. */
+        var results: JSONObject? = JSONObject().put("weeks", JSONArray()).put("models", JSONArray())
         /** Null for versions that cannot start by themselves before capacity expires. */
         var spare: JSONObject? = JSONObject().put("on", false).put("note", "")
         /** Versions before the model choice say nothing about models. */
@@ -107,8 +111,8 @@ class NightshiftTest {
             val windows = JSONArray().put(JSONObject().put("name", "5 h").put("used", 40.0).put("resets", 1_800_000_000)).put(JSONObject().put("name", "week").put("used", 71.0).put("resets", JSONObject.NULL))
             fun agent(windows: JSONArray) = JSONObject().put("windows", windows).put("usd", 0).put("max_usd", JSONObject.NULL)
             return JSONObject().put("cards", JSONArray(cards)).put("repos", JSONArray(repositories.readLines())).put("errors", JSONArray())
-                .put("quota", JSONObject().put("claude", agent(windows)).put("codex", agent(if (codexUsed == 0.0) JSONArray() else JSONArray().put(JSONObject().put("name", "week").put("used", codexUsed).put("resets", monday)))))
-                .put("roles", roles).put("models", if (old()) null else models).put("nightly", nightly).put("spare", if (old()) null else spare).put("day", JSONObject().put("merged", 2).put("stopped", 1))
+                .put("quota", JSONObject().put("claude", agent(windows).put("at", readAt ?: JSONObject.NULL)).put("codex", agent(if (codexUsed == 0.0) JSONArray() else JSONArray().put(JSONObject().put("name", "week").put("used", codexUsed).put("resets", monday)))))
+                .put("roles", roles).put("models", if (old()) null else models).put("nightly", nightly).put("spare", if (old()) null else spare).put("results", if (old()) null else results).put("day", JSONObject().put("merged", 2).put("stopped", 1))
                 .put("run", JSONObject().put("active", active).put("status", if (active) "me/app issue #1: testing" else ""))
         }
 
@@ -498,6 +502,57 @@ class NightshiftTest {
                 click(hasText("More")); click(hasText("Nightshift") and hasText("On"))
                 waitFor(hasText("cannot start by itself before capacity expires yet", substring = true))
                 waitFor(hasText("Update Nightshift"))
+            }
+        }
+    }
+
+    @Test fun theBoardTellsWhatItemsCost() {
+        fun result(vararg values: Pair<String, Any>) = JSONObject(mapOf("items" to 8, "merged" to 5, "corrections" to 0.6, "used" to 3.2, *values))
+        FakeBoard().use { fake ->
+            fake.results = JSONObject()
+                .put("weeks", JSONArray().put(result("week" to "2026 week 51", "used" to JSONObject.NULL)).put(result("week" to "2026 week 52")))
+                .put("models", JSONArray().put(result("agent" to "claude", "model" to "", "effort" to "")).put(result("agent" to "claude", "model" to "opus", "effort" to "high", "corrections" to 1.0)))
+            val state = fake.state()
+            state.getJSONArray("cards").getJSONObject(0).put("model", "opus").put("used", 4.24)
+            val board = NightshiftBoard.parse(state, "")
+            assertEquals(listOf("Week 52" to "5 of 8 merged · 0.6 corrections · about 3.2 % of the week", "Week 51" to "5 of 8 merged · 0.6 corrections"), board.weeks?.map { it.title to it.inWords })
+            assertEquals(listOf("Claude, default model", "opus, effort: high"), board.byModel?.map { it.title })
+            assertTrue(board.byModel!!.last().inWords.contains("1.0 corrections"))
+            assertEquals("opus" to 4.24, board.items.first().run { model to used })
+            assertEquals("" to null, board.items.last().run { model to used })
+            assertEquals(null, board.lacks)
+            fake.results = null
+            assertEquals("tell what an item costs", NightshiftBoard.parse(fake.state(), "").lacks)
+        }
+    }
+
+    @Test fun resultsAndTheAgeOfTheLimitsAreShown(): Unit = LocalSshd().use { sshd ->
+        FakeBoard().use { board ->
+            install(sshd, "echo '${board.url}'")
+            val result = JSONObject().put("items", 8).put("merged", 5).put("corrections", 0.6).put("used", 3.2)
+            fun with(name: String, value: String) = JSONObject(result.toString()).put(name, value)
+            board.results = JSONObject().put("weeks", JSONArray().put(with("week", "2026 week 52")))
+                .put("models", JSONArray().put(with("model", "opus").put("effort", "high")).put(with("model", "haiku").put("effort", "instant")))
+            board.cards[2].put("column", "merged").put("ready", false).put("note", "").put("model", "opus").put("used", 4.24)
+            board.readAt = System.currentTimeMillis() / 1000 - 7_200
+            SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+            app.getSharedPreferences("pocketdev-nightshift", Context.MODE_PRIVATE).edit().putBoolean("enabled", true).commit()
+            ActivityScenario.launch(InteractiveMainActivity::class.java).use { scenario ->
+                fun waitFor(text: String) = compose.waitUntilAtLeastOneExists(hasText(text, substring = true), 90_000)
+                fun click(text: String) {
+                    val button = hasText(text, substring = true) and hasClickAction() and isEnabled()
+                    compose.waitUntilAtLeastOneExists(button, 90_000)
+                    compose.onAllNodes(button).onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+                }
+                click("Nightshift")
+                click("Results: 5 of 8 merged in week 52")
+                waitFor("opus, effort: high"); waitFor("what you use at the same time counts too.")
+                click("Limits: enough left"); waitFor("Claude, as of ")
+                picture(scenario, "n7")
+                // Closed again, so that the list below is on the screen.
+                click("Limits: enough left"); click("Results: 5 of 8"); click("Merged 1")
+                waitFor("opus · about 4.2 % of the week")
+                picture(scenario, "n8")
             }
         }
     }
