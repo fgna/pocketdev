@@ -45,6 +45,16 @@ class TerminalsTest {
         await({ controller.state.value }) { sent }
     }
 
+    @Test fun aLatePromptCannotReviveADisconnectedTerminal() {
+        val active = PtyTerminalState(session = 7L, running = true)
+        val stopped = active.copy(running = false)
+        val reconnected = active.copy(session = 8L)
+        assertTrue(active.acceptsOutput(7L))
+        assertFalse(stopped.acceptsOutput(7L))
+        assertFalse(reconnected.acceptsOutput(7L))
+        assertTrue(reconnected.acceptsOutput(8L))
+    }
+
     @Test fun aPreparedCommandDoesNotRunOrReplaceAnExistingDraft() = LocalSshd().use { sshd ->
         SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
         val vm = TerminalsViewModel(app)

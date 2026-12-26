@@ -35,7 +35,10 @@ data class PtyTerminalState(
     val activity: ShellActivity = ShellActivity.UNKNOWN,
     /** Text, colors and cursor of the live screen; null while there is none. */
     val display: TerminalDisplay? = null,
-)
+) {
+    // A final prompt may still arrive after a failed write disconnected this same session.
+    internal fun acceptsOutput(token: Long) = running && session == token
+}
 
 enum class TerminalKey(private val final: Char) {
     UP('A'), DOWN('B'), RIGHT('C'), LEFT('D');
@@ -112,7 +115,7 @@ class TerminalController(private val application: Application, private val scope
                     val activity = current.activity
                     _state.update {
                         // At the shell's own prompt the question can only be part of what is being typed.
-                        if (it.session == token) it.copy(
+                        if (it.acceptsOutput(token)) it.copy(
                             output = display.text.trimEnd(), display = display, activity = activity,
                             secretPrompt = asked && !noSecret && activity != ShellActivity.READY,
                             // Programs that ask for marked pastes edit lines themselves, such as Claude Code or a shell in tmux.
