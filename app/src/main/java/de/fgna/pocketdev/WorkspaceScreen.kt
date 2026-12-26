@@ -195,10 +195,9 @@ internal fun WorkspaceScreen(
 
     val failed = artifact.problem != null || execution.connectionError != null || (execution.exitCode != null && execution.exitCode != 0) ||
         state.sshStatus.state == CheckState.FAILED
+    val work = workInWords(execution, artifact, workflow)
     val sentence = when {
-        artifact.downloading -> "Downloading APK"
-        execution.running && workflow?.running == true -> if (workflow.testsOnly) "Running tests" else "Getting APK"
-        execution.running -> "Running command"
+        work != null -> work
         execution.connectionError != null -> "Connection error"
         execution.exitCode != null && execution.exitCode != 0 -> "Last command failed"
         artifact.problem != null -> "No new APK"

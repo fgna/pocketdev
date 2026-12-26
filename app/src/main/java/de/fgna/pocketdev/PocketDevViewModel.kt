@@ -22,9 +22,11 @@ import de.fgna.pocketdev.data.TestSelectionStore
 import de.fgna.pocketdev.data.AcceptanceStore
 import de.fgna.pocketdev.data.CheckRunStore
 import de.fgna.pocketdev.workflow.ApkEvidence
+import de.fgna.pocketdev.workflow.ApkStage
 import de.fgna.pocketdev.workflow.ApkWorkflow
 import de.fgna.pocketdev.workflow.ApkWorkflowHost
 import de.fgna.pocketdev.workflow.ApkWorkflowRunner
+import de.fgna.pocketdev.workflow.StageStatus
 import de.fgna.pocketdev.workflow.TestCatalog
 import de.fgna.pocketdev.workflow.TestOption
 import de.fgna.pocketdev.workflow.RemoteResult
@@ -98,6 +100,18 @@ data class ProfileEditorState(
     val secret: String = "",
     val error: String? = null,
 )
+
+/** What runs in a tab, or null if nothing does. */
+internal fun workInWords(command: CommandUiState, artifact: ArtifactDownloadState, workflow: ApkWorkflow?): String? {
+    val stage = workflow?.stages?.firstOrNull { it.status == StageStatus.RUNNING }
+    return when {
+        artifact.downloading -> "Downloading APK"
+        stage != null && workflow.stages.any { it.stage == ApkStage.UPDATE } -> "Updating server"
+        stage != null -> if (workflow.testsOnly) "Running tests" else "Getting APK: ${stage.label}"
+        command.running -> "Running command"
+        else -> null
+    }
+}
 
 data class ProjectSessionState(
     val command: CommandUiState = CommandUiState(command = ""),

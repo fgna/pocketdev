@@ -2,7 +2,7 @@
 
 PocketDev starts with the **Overview**, and one tap at the top returns to it. It shows which projects have changes on main that are not yet on the server, built or installed. The check already runs when you open PocketDev, or return to it after more than five minutes, and again when you open the page or tap **Refresh**. Each project appears as soon as it is done. Nothing is checked while PocketDev is closed.
 
-One sentence at the top sums up all projects, for example **2 projects have something new**. These come first, each with its reason. The next step of each one stands out. Projects whose state is unclear follow. Those that are up to date share one line; tap it to see them.
+One sentence at the top sums up all projects, for example **2 projects have something new**. These come first, each with its reason. The next step of each one stands out. While something runs in a project, its row says what, for example **Getting APK: Build**, and offers no action. Projects whose state is unclear follow. Those that are up to date share one line; tap it to see them.
 
 The arrow next to a project shows everything that is known about it: server, stages, several apps, pull requests and issues.
 
