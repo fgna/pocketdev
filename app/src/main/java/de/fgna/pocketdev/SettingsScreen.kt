@@ -42,6 +42,8 @@ import de.fgna.pocketdev.ssh.LocalPortForwardState
 import de.fgna.pocketdev.ui.MORE_PAGE
 import de.fgna.pocketdev.ui.PocketDevHairlineSurface
 import de.fgna.pocketdev.ui.PocketDevPage
+import de.fgna.pocketdev.ssh.SshProfile
+import de.fgna.pocketdev.ssh.SshVersions
 import de.fgna.pocketdev.ui.QuietButton
 import de.fgna.pocketdev.ui.SuggestedButton
 
@@ -219,7 +221,7 @@ internal fun ServerEditorPage(
 }
 
 @Composable
-internal fun AboutPage(onNavigate: (String) -> Unit, onBack: () -> Unit) {
+internal fun AboutPage(servers: List<SshProfile>, onNavigate: (String) -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
     @Suppress("DEPRECATION")
     val installed = remember(context) { context.packageManager.getPackageInfo(context.packageName, 0) }
@@ -231,6 +233,20 @@ internal fun AboutPage(onNavigate: (String) -> Unit, onBack: () -> Unit) {
         if (BuildConfig.COMMIT.isNotEmpty()) {
             Text("Built from ${BuildConfig.COMMIT}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        val components = listOf(
+            "SSH client" to SshVersions.client,
+            "Cryptography" to SshVersions.cryptography,
+            "Android" to "${Build.VERSION.RELEASE} · security update ${Build.VERSION.SECURITY_PATCH.ifBlank { "unknown" }}",
+        )
+        Text("Components", style = MaterialTheme.typography.titleMedium)
+        components.forEach { (name, version) -> Text("$name · $version", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        QuietButton(onClick = {
+            // Neither hosts nor accounts, so that it can be pasted into an issue.
+            val connected = servers.mapNotNull(SshVersions::of).distinct().map { "SSH server · ${it.software} · ${it.algorithms}" }
+            copyText(context, (listOf("PocketDev ${installed.versionName} ($buildId)" + BuildConfig.COMMIT.let { if (it.isEmpty()) "" else " · $it" }) +
+                components.map { (name, version) -> "$name · $version" } + connected).joinToString("\n"))
+        }) { Text("Copy versions") }
+        Text("The software of your SSH servers is under Servers.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

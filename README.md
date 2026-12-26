@@ -15,6 +15,7 @@ PocketDev connects directly over SSH to a machine you already have. Nothing has 
 **Workspace.** Every project has its tab with the output, the buttons you use often and a command field.
 
 - **Get APK** checks for changes, tests, builds, downloads and verifies the app, and skips what is still valid. You choose the tests, for example unit tests, Playwright or an Android emulator. [More](docs/get-apk.md)
+- The current branch is always visible. Tap it to see the others, also those that only exist on origin, and to switch.
 - Long commands go on while the phone is locked. Tests and builds of Get APK also survive a lost connection.
 - Project buttons, for example for Docker Compose, and favorites for your own commands. [Action profiles](docs/action-profiles.md), [favorites](docs/command-favorites.md)
 - **Update server** for projects with a part that runs on the server. [More](docs/overview.md#projects-with-a-part-on-the-server)

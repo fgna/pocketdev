@@ -80,18 +80,18 @@ class OverviewSummaryTest {
         assertEquals("1 new commit on main", several.copy(steps = steps.copy(sync = open, missing = 1)).line.reason)
     }
 
-    @Test fun whatIsNewComesFirstAndOnlyOneActionStandsOut() {
+    @Test fun whatIsNewComesFirstWithItsNextStepHighlighted() {
         val got = mutableListOf<Pair<String, ApkApp?>>()
         val opened = mutableListOf<String>()
         compose.setContent {
             PocketDevTheme { OverviewContent(OverviewState(listOf(current[0], build, several, offline, current[1], current[2])), {}, { opened += it }, { id, app -> got += id to app }, {}, {}, { _, _ -> }, {}, {}) }
         }
         compose.onNodeWithText("2 projects have something new").assertExists()
-        compose.onAllNodes(SemanticsMatcher.expectValue(SuggestedKey, true)).assertCountEquals(1)
+        // Each project that needs it, and none of the others.
+        compose.onAllNodes(SemanticsMatcher.expectValue(SuggestedKey, true)).assertCountEquals(2)
         compose.onAllNodes(hasText("Get APK") and hasClickAction()).assertCountEquals(2)
         picture("overview-new")
-        compose.onNode(SemanticsMatcher.expectValue(SuggestedKey, true)).performClick()
-        compose.onNode(SemanticsMatcher.expectValue(SuggestedKey, false)).performClick()
+        repeat(2) { compose.onAllNodes(SemanticsMatcher.expectValue(SuggestedKey, true))[it].performClick() }
         assertEquals(listOf("trail-map" to null, "weather" to radar), got)
 
         compose.onNodeWithText("notes").assertDoesNotExist()
@@ -116,10 +116,19 @@ class OverviewSummaryTest {
         val done = mutableListOf<Pair<String, OwnBranch>>()
         compose.setContent { PocketDevTheme { OverviewContent(OverviewState(rows), {}, {}, { _, _ -> }, {}, {}, { id, branch -> done += id to branch }, {}, {}) } }
         picture("overview-branches")
-        compose.onAllNodes(SemanticsMatcher.expectValue(SuggestedKey, true)).assertCountEquals(1)
+        compose.onAllNodes(SemanticsMatcher.expectValue(SuggestedKey, true)).assertCountEquals(3)
         for (button in listOf("Check branch", "Push branch", "Pull main")) compose.onNodeWithText(button).performClick()
         assertEquals(rows.take(3).map { it.projectId to it.steps!!.branch }, done)
         assertEquals("1 project has something new", OverviewSummary.of(listOf(rows[0])).headline)
+    }
+
+    /** #273 */
+    @Test fun aProjectWithoutAnAppOffersToPull() {
+        val tool = project("tool", steps.copy(sync = open, missing = 2)).copy(android = false)
+        var pulled: OwnBranch? = null
+        compose.setContent { PocketDevTheme { OverviewContent(OverviewState(listOf(tool)), {}, {}, { _, _ -> }, {}, {}, { _, branch -> pulled = branch }, {}, {}) } }
+        compose.onNode(hasText("Pull main") and SemanticsMatcher.expectValue(SuggestedKey, true)).performClick()
+        assertEquals(OwnBranch("main", Suggestion.PULL), pulled)
     }
 
     @Test fun moreNamesAServerThatIsNotConnected() {

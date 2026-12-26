@@ -29,7 +29,7 @@ data class PtyTerminalState(
     val secretPrompt: Boolean = false,
     /** The shell shows its prompt, or the program seems to take a whole line. */
     val takesLine: Boolean = true,
-    /** Distinguishes successive sessions, so input drafted for one never reaches the next. */
+    /** Distinguishes successive sessions. */
     val session: Long = 0,
     /** Whether the shell itself reported a foreground command or its prompt. [running] only means the connection. */
     val activity: ShellActivity = ShellActivity.UNKNOWN,
@@ -56,7 +56,7 @@ class TerminalController(private val application: Application, private val scope
     @Volatile private var generation = 0L
     private val _state = MutableStateFlow(PtyTerminalState())
     val state = _state.asStateFlow()
-    /** The unsent reply. Kept in memory only, and never passed on to the next session. */
+    /** The unsent reply. Kept in memory only. It waits for a new connection, but is never sent by itself. */
     val draft = mutableStateOf("")
     /** The user said that nothing secret is asked for. Holds until the line is sent. */
     @Volatile private var noSecret = false
@@ -88,13 +88,15 @@ class TerminalController(private val application: Application, private val scope
         cleanupScope.launch { previous.close() }
         val current = PtyTerminalSession()
         val currentScreen = TerminalScreen(viewport.first, viewport.second)
+        // A new shell knows nothing of the lost one, but what that one said stays readable above it.
+        val earlier = _state.value.output
+        if (earlier.isNotEmpty()) currentScreen.consume(earlier.replace("\n", "\r\n") + "\r\n\r\n")
         current.watch(currentScreen)
         session = current
         screen = currentScreen
         val token = ++generation
-        draft.value = ""
         noSecret = false
-        _state.value = PtyTerminalState(running = true, session = token)
+        _state.value = PtyTerminalState(output = earlier, running = true, session = token)
         scope.launch {
             try {
                 val secret = withContext(Dispatchers.IO) {
@@ -120,14 +122,14 @@ class TerminalController(private val application: Application, private val scope
                 }
                 finish(token, null)
             } catch (error: Exception) {
-                finish(token, error.message ?: "SSH terminal failed")
+                finish(token, if (_state.value.display != null) LOST else error.message ?: "SSH terminal failed")
             }
         }
     }
 
     private fun finish(token: Long, error: String?) = _state.update {
         if (it.session != token || !it.running) it
-        else it.copy(running = false, secretPrompt = false, display = null, activity = ShellActivity.UNKNOWN, error = error, output = it.output + "\n[SSH terminal closed]")
+        else it.copy(running = false, secretPrompt = false, display = null, activity = ShellActivity.UNKNOWN, error = error, output = it.output.removeSuffix(CLOSED) + CLOSED)
     }
 
     /** All SSH output-stream operations execute away from Compose's main thread. */
@@ -190,7 +192,12 @@ class TerminalController(private val application: Application, private val scope
             if (accepted) {
                 _state.update { it.copy(error = null) }
                 onSent()
-            } else _state.update { it.copy(error = "Terminal input was not sent. Check the SSH connection.") }
+            } else if (_state.value.display == null) _state.update { it.copy(error = "Not sent, the terminal is still connecting.") }
+            else {
+                // Android can miss that a connection was lost while the phone was idle. This is the first sign of it.
+                finish(token, LOST)
+                cleanupScope.launch { current.close() }
+            }
         }
     }
 
@@ -228,6 +235,8 @@ class TerminalController(private val application: Application, private val scope
 
     private companion object {
         const val ENTER = "\r"
+        const val CLOSED = "\n[SSH terminal closed]"
+        const val LOST = "The SSH connection was lost, and this shell with it. Reconnect opens a new one in the same folder."
         const val PASTE_GAP_MS = 60L
         const val PASTE_WAITS = 15
         const val RESIZE_SETTLE_MS = 150L
