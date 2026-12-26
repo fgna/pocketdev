@@ -110,7 +110,7 @@ def test_only_new_failures_of_a_red_check_go_back(ruled):
 def test_a_new_failure_of_a_red_check_is_never_merged(ruled):
     world = ruled(SUITE)
     world.push("main", suite("Old.one"))
-    row = world.run(claude=[{"shell": suite("Old.one", f"New.{n}")} for n in "abc"])
+    row = world.run(claude=[{"shell": suite("Old.one", "New.two") + f"; echo {n} > web/x"} for n in "abc"])
     assert (row["outcome"], row["code"]) == ("stopped", "tests") and "without this change" not in row["reason"]
 
 

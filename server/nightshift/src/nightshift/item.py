@@ -10,7 +10,7 @@ from pathlib import Path
 from nightshift import git as git_mod
 from nightshift import proc, prompts
 from nightshift.agents import Agent, AgentError, Unavailable, Verdict, parse_verdict
-from nightshift.checks import FILE, Check, Rules, condensed, failures, parse
+from nightshift.checks import ERROR, FILE, Check, Rules, condensed, failures, parse
 from nightshift.config import EFFORTS, PROTECTED, PROVIDERS, Config, RepoConfig
 from nightshift.github import has_label
 
@@ -20,6 +20,7 @@ MARKER = "<!-- nightshift -->"
 QUESTION = "**Nightshift stopped:** Question:"
 UNFINISHED = "Unfinished: "  # subject of a commit that saves work an interrupted agent left behind
 WARNING = "\u26a0 "  # a note that belongs on the board, because something was not really tested
+REPAIRS = 5  # corrections for failing tests, as long as they change something
 REFRESHES = 2  # how often a base branch that moved may be merged in without counting as a correction
 
 
@@ -71,6 +72,9 @@ class Item:
     session: tuple = ("", "", "", 0)  # agent, model and session that wrote last, and the tokens Codex counted in it
     reviewed: tuple = ("", "", ())  # base, commit and findings of the last review that found problems
     corrections: int = 0
+    objections: int = 0  # corrections for reviews and conflicts, which have the limit of the configuration
+    failure: tuple = (set(), 0)  # what failed last, and how many corrections in a row did not change it
+    stronger: int = 0  # how often a correction did not help, which calls for a stronger model
     tokens: dict = field(default_factory=dict)  # for each kind of work, None if an agent did not say
     checks: str = ""
     steps: int = 0
@@ -131,6 +135,7 @@ class Item:
             if problem := self.test(self.head):
                 self.correct(task, base, "tests", "The tests fail", problem)
                 continue
+            self.failure = set(), 0
             verdict = self.review(task, base)
             if not verdict.approved:
                 self.correct(task, base, "review", "The review found problems", "\n".join(
@@ -227,8 +232,7 @@ class Item:
         """Let the implementer work, then commit. No change is a reason to stop. `again` is the shorter prompt for
         the session that wrote before, which does not have to read the project again."""
         before, name = self.head, self.writer
-        # A correction that did not help calls for a stronger model.
-        self.model = getattr(self.config, name).writes_with(self.effort, max(0, self.corrections - 1))
+        self.model = getattr(self.config, name).writes_with(self.effort, self.stronger)
         self.echo(f"  {name} is working" + f" with {self.model}" * bool(self.model))
         self.wrote(name, self.branch)
         try:
@@ -286,14 +290,24 @@ class Item:
             self.echo(f"  could not save the unfinished work: {exc}")
 
     def count(self, code: str, reason: str, details: str) -> None:
-        if self.corrections >= self.config.corrections:
+        """Allow one more correction, or stop. The agent works on failing tests until they are green, unless two
+        corrections in a row leave the same failure."""
+        if code == "tests":
+            failed = failures(details) | failures(details, ERROR) or {details}
+            same = self.failure[1] + 1 if failed == self.failure[0] else 0
+            self.failure = failed, same
+            over = same == 2 or self.corrections - self.objections == REPAIRS or not self.config.corrections
+            if over and all((self.head, c) in self.failed and self.known(self.head, c) for c in self.wanted(self.head)):
+                reason += f", and they fail on {self.base_name} without this change too,"
+        else:
+            same, over = self.objections, self.objections >= self.config.corrections
+            self.objections += not over
+        if over:
             raise Stop(code, f"{reason} after {self.corrections} correction(s).", details)
         self.corrections += 1
+        self.stronger = max(self.stronger, same)
 
     def correct(self, task: str, base: str, code: str, reason: str, problem: str) -> None:
-        if code == "tests" and self.corrections >= self.config.corrections and all(
-                (self.head, c) in self.failed and self.known(self.head, c) for c in self.wanted(self.head)):
-            reason += f", and they fail on {self.base_name} without this change too,"
         self.count(code, reason, problem)
         self.echo(f"  {reason.lower()}: correction {self.corrections}")
         self.git.pristine(self.head)
