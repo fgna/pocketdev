@@ -18,6 +18,8 @@ TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
 CLOSES = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#(\d+)\b", re.I)
 MARKER = "<!-- nightshift -->"
 QUESTION = "**Nightshift stopped:** Question:"
+STEPS = "Acceptance: steps left for you"  # an issue that PocketDev shows under Owner checks
+OWNER = re.compile(r"^[\s>*-]*OWNER:[\s*]*(\S.*)$", re.M)
 UNFINISHED = "Unfinished: "  # subject of a commit that saves work an interrupted agent left behind
 WARNING = "\u26a0 "  # a note that belongs on the board, because something was not really tested
 REPAIRS = 5  # corrections for failing tests, as long as they change something
@@ -452,6 +454,12 @@ class Item:
 
     # --- GitHub ---
 
+    def owner_steps(self) -> list[str]:
+        """What only the owner can do after the merge. An earlier run may have written the change."""
+        earlier = (self.pull or {}).get("body") or ""
+        found = OWNER.findall(self.summary) or OWNER.findall(earlier if MARKER in earlier else "")
+        return [clean(" ".join(step.split())[:300]) for step in found[:3]]
+
     def title(self) -> str:
         return " ".join(self.entry["title"].split())[:200]
 
@@ -506,3 +514,19 @@ def close_merged(gh, label: str, slug: str, number: int, branch: str) -> None:
         gh.remove_label(slug, number, old)
     if branch.startswith("nightshift/"):
         gh.delete_branch(slug, branch)
+
+
+def own_steps(items: list[dict]) -> dict | None:
+    """The issue that collects the steps for the owner. Anyone can choose the title, so the author counts."""
+    return next((i for i in items if i["title"] == STEPS and i.get("author_association") in TRUSTED), None)
+
+
+def leave_steps(gh, slug: str, pull: int, steps: list[str]) -> None:
+    """Show the owner what is left to do. Nothing waits for it."""
+    if not steps:
+        return
+    issue = own_steps(gh.open_items(slug))
+    body = (issue["body"] or "") if issue else ("Nightshift merged these changes. A part of each works only after "
+                                                "you have done this. Nothing waits for it.")
+    body += f"\n\n### From #{pull}\n" + "".join(f"- [ ] {step}\n" for step in steps)
+    gh.write_issue(slug, issue and issue["number"], STEPS, body)
