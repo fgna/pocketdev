@@ -23,6 +23,8 @@ import kotlinx.coroutines.withContext
 
 data class PtyTerminalState(
     val output: String = "",
+    /** Retained output between this shell's latest command markers; independent of the visible viewport. */
+    val copyableOutput: String = "",
     val running: Boolean = false,
     val error: String? = null,
     /** The program appears to wait for a password, token or passphrase. */
@@ -96,7 +98,7 @@ class TerminalController(private val application: Application, private val scope
         screen = currentScreen
         val token = ++generation
         noSecret = false
-        _state.value = PtyTerminalState(output = earlier, running = true, session = token)
+        _state.value = PtyTerminalState(output = earlier, copyableOutput = earlier, running = true, session = token)
         scope.launch {
             try {
                 val secret = withContext(Dispatchers.IO) {
@@ -114,6 +116,7 @@ class TerminalController(private val application: Application, private val scope
                         // At the shell's own prompt the question can only be part of what is being typed.
                         if (it.session == token) it.copy(
                             output = display.text.trimEnd(), display = display, activity = activity,
+                            copyableOutput = currentScreen.copyableOutput(activity),
                             secretPrompt = asked && !noSecret && activity != ShellActivity.READY,
                             // Programs that ask for marked pastes edit lines themselves, such as Claude Code or a shell in tmux.
                             takesLine = activity != ShellActivity.RUNNING || currentScreen.bracketedPaste || InputPromptDetector.asksForLine(line),
@@ -220,7 +223,8 @@ class TerminalController(private val application: Application, private val scope
             }
             if (token == generation && _state.value.running) {
                 val display = currentScreen.display()
-                _state.update { if (it.display == null) it else it.copy(output = display.text.trimEnd(), display = display) }
+                val copyable = currentScreen.copyableOutput(current.activity)
+                _state.update { if (it.display == null) it else it.copy(output = display.text.trimEnd(), display = display, copyableOutput = copyable) }
             }
         }
     }

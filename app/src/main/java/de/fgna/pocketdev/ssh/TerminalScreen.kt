@@ -16,7 +16,18 @@ data class TerminalDisplay(val text: String, val spans: List<TerminalSpan>, val 
  * Pure Kotlin, so rendering is testable without an Android device.
  */
 class TerminalScreen(columns: Int = 80, rows: Int = 24) {
-    private data class Cell(val glyph: String = " ", val style: TerminalStyle = TerminalStyle())
+    // Written spaces belong to the output; unused cells are just padding for the screen.
+    private data class Cell(val glyph: String = " ", val style: TerminalStyle = TerminalStyle(), val written: Boolean = false)
+    private class Line(private val cells: Array<Cell>, var wrapped: Boolean = false) : AbstractList<Cell>() {
+        override val size get() = cells.size
+        override fun get(index: Int) = cells[index]
+        operator fun set(index: Int, cell: Cell) { cells[index] = cell }
+        fun copyOf() = Line(cells.copyOf(), wrapped)
+    }
+    private class HistoryLine(val glyphs: List<String>, val wrapped: Boolean) {
+        val text = glyphs.joinToString("")
+    }
+    private data class Position(val line: Long, val column: Int)
     private var style = TerminalStyle()
     private var cursorVisible = true
 
@@ -29,8 +40,12 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
     // A cell holds one visible character with its combining marks. The empty string is the second
     // half of a wide character, so columns keep matching the remote program's idea of the screen.
     private var cells = Array(rows) { blankRow() }
-    private val scrollback = ArrayDeque<String>()
-    private var savedMain: Array<Array<Cell>>? = null
+    private val scrollback = ArrayDeque<HistoryLine>()
+    private var savedMain: Array<Line>? = null
+    // Absolute line numbers do not change when history is evicted or the viewport loses height.
+    private var screenTop = 0L
+    private var outputStart: Position? = null
+    private var outputEnd: Position? = null
     private var row = 0
     private var col = 0
     private var savedRow = 0
@@ -49,7 +64,7 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
     private var isCommand = false
     private var marked: Mark? = null
 
-    private class Mark(val columns: Int, val cells: Array<Array<Cell>>, val scrollback: List<String>, val row: Int, val col: Int)
+    private class Mark(val columns: Int, val cells: Array<Line>, val scrollback: List<HistoryLine>, val row: Int, val col: Int, val screenTop: Long)
 
     /** Receives operating system commands (OSC), in order with the text around them. They are never shown. */
     var onControlString: (String) -> Unit = {}
@@ -57,7 +72,7 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
     /** Remembers the main screen as it is now, for [rewind]. */
     @Synchronized fun mark() {
         marked = if (savedMain != null) null
-            else Mark(columns, Array(rows) { cells[it].copyOf() }, scrollback.toList(), row, col)
+            else Mark(columns, Array(rows) { cells[it].copyOf() }, scrollback.toList(), row, col, screenTop)
     }
 
     /** Forgets everything shown since [mark]. Without a mark of the same size nothing changes. */
@@ -70,8 +85,55 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
         scrollback.addAll(mark.scrollback)
         row = mark.row
         col = mark.col
+        screenTop = mark.screenTop
         pendingCR = false
         wrapPending = false
+    }
+
+    private fun position() = if (savedMain == null) Position(screenTop + row, if (wrapPending) columns else col)
+        else Position(screenTop + mainRow, mainCol)
+
+    /** Called at the shell's pre-command marker, after the echoed command line. */
+    @Synchronized fun commandStarted() {
+        outputStart = position()
+        outputEnd = null
+    }
+
+    /** Called before the next prompt is printed, even when output has no final newline. */
+    @Synchronized fun commandFinished() { if (outputStart != null) outputEnd = position() }
+
+    /** The retained output of the last command, or the whole terminal when the shell cannot report commands. */
+    @Synchronized fun copyableOutput(activity: ShellActivity): String {
+        if (activity == ShellActivity.UNKNOWN) {
+            val lines = if (savedMain == null) scrollback.toList() else emptyList()
+            val visible = cells.map { it.historyLine() }
+            val last = maxOf(visible.indexOfLast { it.text.isNotEmpty() }, row)
+            return (lines + visible.take(last + 1)).joinText()
+        }
+        val start = outputStart ?: return ""
+        val end = outputEnd ?: position()
+        val firstLine = screenTop - scrollback.size
+        val lines = scrollback.toList() + (savedMain ?: cells).map { it.historyLine() }
+        return buildString {
+            lines.forEachIndexed { index, line ->
+                val number = firstLine + index
+                if (number >= start.line && number <= end.line) {
+                    val from = if (number == start.line) start.column.coerceAtMost(line.glyphs.size) else 0
+                    val until = if (number == end.line) end.column.coerceAtMost(line.glyphs.size) else line.glyphs.size
+                    if (until > from) append(line.glyphs.subList(from, until).joinToString(""))
+                    if (number < end.line && !line.wrapped) append('\n')
+                }
+            }
+        }
+    }
+
+    private fun Line.historyLine() = HistoryLine(take(indexOfLast { it.written } + 1).map { it.glyph }, wrapped)
+
+    private fun List<HistoryLine>.joinText() = buildString {
+        this@joinText.forEachIndexed { index, line ->
+            append(line.text)
+            if (index < this@joinText.lastIndex && !line.wrapped) append('\n')
+        }
     }
 
     /** Programs that enable application cursor keys expect ESC O instead of ESC [ for arrows. */
@@ -170,14 +232,15 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
             return
         }
         if (wrapPending || (width == 2 && col == columns - 1)) {
+            cells[row].wrapped = true
             col = 0
             lineFeed()
             wrapPending = false
         }
         clearWide(row, col)
         if (width == 2) clearWide(row, col + 1)
-        cells[row][col] = Cell(glyph, style)
-        if (width == 2) cells[row][col + 1] = Cell("", style)
+        cells[row][col] = Cell(glyph, style, written = true)
+        if (width == 2) cells[row][col + 1] = Cell("", style, written = true)
         if (col + width > columns - 1) {
             col = columns - 1
             wrapPending = true
@@ -232,10 +295,10 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
         return render()
     }
 
-    private fun resizeBuffer(source: Array<Array<Cell>>, newColumns: Int, newRows: Int): Array<Array<Cell>> =
-        Array(newRows) { r -> Array(newColumns) { c -> source.getOrNull(r)?.getOrNull(c) ?: Cell() } }
+    private fun resizeBuffer(source: Array<Line>, newColumns: Int, newRows: Int): Array<Line> =
+        Array(newRows) { r -> Line(Array(newColumns) { c -> source.getOrNull(r)?.getOrNull(c) ?: Cell() }, source.getOrNull(r)?.wrapped ?: false) }
 
-    private fun blankRow(): Array<Cell> = Array(columns) { Cell() }
+    private fun blankRow() = Line(Array(columns) { Cell() })
 
     private fun lineFeed() {
         when {
@@ -244,9 +307,10 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
         }
     }
 
-    private fun remember(line: Array<Cell>) {
+    private fun remember(line: Line) {
         if (scrollback.size >= MAX_SCROLLBACK) scrollback.removeFirst()
-        scrollback.addLast(line.joinToString("") { it.glyph }.trimEnd())
+        scrollback.addLast(line.historyLine())
+        screenTop++
     }
 
     /** Lines leaving the top of the full main screen become history; partial regions discard them. */
@@ -434,7 +498,7 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
 
     private fun editRow(change: (MutableList<Cell>) -> Unit) {
         clearWide(row, col)
-        cells[row] = cells[row].toMutableList().also(change).toTypedArray()
+        cells[row] = Line(cells[row].toMutableList().also(change).toTypedArray(), cells[row].wrapped)
     }
 
     /** The text in front of the cursor, where a waiting program has printed its question. */
@@ -444,7 +508,7 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
     /** History belongs to the main screen, never to an alternate-screen application. */
     @Synchronized fun renderWithScrollback(): String =
         if (savedMain != null || scrollback.isEmpty()) render()
-        else scrollback.joinToString("\n") + "\n" + render()
+        else scrollback.joinToString("\n") { it.text.trimEnd() } + "\n" + render()
 
     @Synchronized fun render(): String = cells.joinToString("\n") { it.joinToString("") { cell -> cell.glyph }.trimEnd() }.trimEnd()
 
@@ -454,7 +518,7 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
         val spans = mutableListOf<TerminalSpan>()
         val plain = TerminalStyle()
         var cursor: IntRange? = null
-        if (savedMain == null) scrollback.forEach { text.append(it).append('\n') }
+        if (savedMain == null) scrollback.forEach { text.append(it.text.trimEnd()).append('\n') }
         val lastTextRow = cells.indexOfLast { line -> line.any { it.glyph != " " || it.style.background != null || it.style.reverse } }
         val lastRow = maxOf(lastTextRow, if (cursorVisible) row else -1)
         for (r in 0..lastRow) {

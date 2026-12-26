@@ -2,6 +2,8 @@ package de.fgna.pocketdev
 
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.ClipEntry
+import android.content.ClipData
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -242,6 +244,9 @@ private fun ColumnScope.TerminalPage(
                     if (state.running) QuietButton(onClick = { onTextField(!useTextField) }) { Text(if (useTextField) "Type live" else "Use text field") }
                 }
                 TerminalStatus(state.running, state.activity, connecting = state.display == null)
+                QuietButton(enabled = state.copyableOutput.isNotEmpty(), onClick = {
+                    scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("PocketDev", state.copyableOutput))) }
+                }) { Text("Copy") }
                 if (!state.running) SuggestedButton(state.error != null, onClick = vm::reconnect) { Text("Reconnect") }
             }
             state.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }

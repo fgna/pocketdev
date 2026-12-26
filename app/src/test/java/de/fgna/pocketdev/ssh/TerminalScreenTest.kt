@@ -4,6 +4,62 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TerminalScreenTest {
+    @Test fun copiesOutputBeyondTheViewportAndAcrossHeightAndWidthChanges() {
+        val screen = TerminalScreen(32, 8)
+        screen.consume("$ command\r\n")
+        screen.commandStarted()
+        val output = (1..20).joinToString("") { "  line $it  \n" }
+        screen.consume(output)
+        assertEquals(output, screen.copyableOutput(ShellActivity.RUNNING))
+        screen.resize(20, 5)
+        assertEquals(output, screen.copyableOutput(ShellActivity.RUNNING))
+        screen.commandFinished()
+        screen.consume("$ a draft\r\n\r\n\r\n")
+        screen.resize(40, 10)
+        assertEquals(output, screen.copyableOutput(ShellActivity.READY))
+    }
+
+    @Test fun evictedOutputStartsWithWhatIsStillRetained() {
+        val screen = TerminalScreen(20, 5)
+        screen.consume("$ command\r\n")
+        screen.commandStarted()
+        val lines = (1..1200).map { "line $it  " }
+        screen.consume(lines.joinToString("\n", postfix = "\n"))
+        screen.commandFinished()
+        screen.consume("$ ")
+        assertEquals(lines.takeLast(1004).joinToString("\n", postfix = "\n"), screen.copyableOutput(ShellActivity.READY))
+        screen.consume("\u001b[3J")
+        assertEquals(lines.takeLast(4).joinToString("\n", postfix = "\n"), screen.copyableOutput(ShellActivity.READY))
+    }
+
+    @Test fun copiesExplicitSpacesAndNewlinesButDoesNotInsertNewlinesAtSoftWraps() {
+        val screen = TerminalScreen(20, 5)
+        screen.commandStarted()
+        val output = "  " + "x".repeat(45) + "  \n\n  \nlast  "
+        screen.consume(output)
+        screen.commandFinished()
+        screen.consume("$ ")
+        assertEquals(output, screen.copyableOutput(ShellActivity.READY))
+    }
+
+    @Test fun boundariesUseColumnsRatherThanUtf16Offsets() {
+        val screen = TerminalScreen(20, 5)
+        screen.consume("界e\u0301🙂 ")
+        screen.commandStarted()
+        screen.consume(" 界e\u0301🙂  ")
+        screen.commandFinished()
+        screen.consume("$ ")
+        assertEquals(" 界e\u0301🙂  ", screen.copyableOutput(ShellActivity.READY))
+    }
+
+    @Test fun unknownIncludesHistoryAndHasNoSyntheticCursorSpace() {
+        val screen = TerminalScreen(20, 5)
+        assertEquals("", screen.copyableOutput(ShellActivity.UNKNOWN))
+        val output = "welcome\n$ command\n" + "x".repeat(50) + "  \n\n$ "
+        screen.consume(output)
+        assertEquals(output, screen.copyableOutput(ShellActivity.UNKNOWN))
+    }
+
     @Test fun marksOnlyPastedTextAndOnlyOnRequest() {
         val screen = TerminalScreen()
         val block = "cat <<E\n\troot\r\nE"

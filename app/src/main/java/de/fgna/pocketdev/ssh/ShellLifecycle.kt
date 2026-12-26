@@ -31,9 +31,16 @@ internal class ShellLifecycle(private val token: String = UUID.randomUUID().toSt
 
     /**
      * Takes one control string of the terminal. [install] types the hooks into the shell and returns whether it did;
-     * [installed] is called once when the shell has read them.
+     * [installed] is called once when the shell has read them. [commandStarted] and [commandFinished] run at the
+     * markers, before the terminal consumes any following output or prompt text.
      */
-    fun accept(control: String, install: (String) -> Boolean, installed: () -> Unit) {
+    fun accept(
+        control: String,
+        install: (String) -> Boolean,
+        installed: () -> Unit,
+        commandStarted: () -> Unit = {},
+        commandFinished: () -> Unit = {},
+    ) {
         val prefix = "$CODE;$token;"
         if (!control.startsWith(prefix)) return
         val event = control.removePrefix(prefix)
@@ -42,6 +49,7 @@ internal class ShellLifecycle(private val token: String = UUID.randomUUID().toSt
                 installing = hooks(event.removePrefix("S;"))?.let(install) ?: false
             }
             event == READY || event == UNSUPPORTED -> {
+                if (event == READY && activity == ShellActivity.RUNNING) commandFinished()
                 activity = if (event == READY) ShellActivity.READY else ShellActivity.UNKNOWN
                 if (installing) {
                     installing = false
@@ -49,7 +57,10 @@ internal class ShellLifecycle(private val token: String = UUID.randomUUID().toSt
                 }
             }
             // A shell that has never reported its prompt could not report the end of the command either.
-            event == RUNNING -> if (activity == ShellActivity.READY) activity = ShellActivity.RUNNING
+            event == RUNNING -> if (activity == ShellActivity.READY) {
+                commandStarted()
+                activity = ShellActivity.RUNNING
+            }
         }
     }
 

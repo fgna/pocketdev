@@ -33,6 +33,8 @@ class PtyTerminalSession {
                 install = { hooks -> sendUnlessTyped(hooks).also { if (it) screen.mark() } },
                 // The hooks are of no interest to the user, but their own input must stay visible.
                 installed = { if (!hasTyped()) screen.rewind() },
+                commandStarted = screen::commandStarted,
+                commandFinished = screen::commandFinished,
             )
         }
     }

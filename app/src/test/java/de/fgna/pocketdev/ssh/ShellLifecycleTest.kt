@@ -16,11 +16,37 @@ class ShellLifecycleTest {
 
     init {
         screen.onControlString = { control ->
-            lifecycle.accept(control, { hooks -> accepts.also { if (it) { sent += hooks; screen.mark() } } }, { screen.rewind() })
+            lifecycle.accept(
+                control, { hooks -> accepts.also { if (it) { sent += hooks; screen.mark() } } }, { screen.rewind() },
+                screen::commandStarted, screen::commandFinished,
+            )
         }
     }
 
     private fun event(event: String, token: String = "abc") { screen.accept("\u001b]7203;$token;$event\u0007") }
+
+    @Test fun copiesOnlyTheLatestCommandBetweenItsOrderedMarkers() {
+        event("R")
+        assertEquals("", screen.copyableOutput(lifecycle.activity))
+        screen.consume("$ first\r\n\u001b]7203;abc;C\u0007one\r\n\u001b]7203;abc;R\u0007$ ")
+        assertEquals("one\n", screen.copyableOutput(lifecycle.activity))
+        screen.consume("second\r\n\u001b]7203;abc;C\u0007  two  \r\n\r\nthree ")
+        event("R", "other")
+        assertEquals(ShellActivity.RUNNING, lifecycle.activity)
+        assertEquals("  two  \n\nthree ", screen.copyableOutput(lifecycle.activity))
+        event("R")
+        screen.consume("$ next draft")
+        assertEquals("  two  \n\nthree ", screen.copyableOutput(lifecycle.activity))
+        screen.consume("\r\n\u001b]7203;abc;C\u0007\u001b]7203;abc;R\u0007$ ")
+        assertEquals("a command without output replaces the old output", "", screen.copyableOutput(lifecycle.activity))
+    }
+
+    @Test fun unknownCopiesAllTerminalTextInsteadOfUnprovenBoundaries() {
+        screen.consume("$ first\r\nold\r\n")
+        event("C")
+        screen.consume("new\r\n$ ")
+        assertEquals("$ first\nold\nnew\n$ ", screen.copyableOutput(lifecycle.activity))
+    }
 
     @Test fun followsCommandsFromPromptToPrompt() {
         assertEquals(ShellActivity.UNKNOWN, lifecycle.activity)
