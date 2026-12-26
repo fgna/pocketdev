@@ -12,7 +12,7 @@ What needs you comes first on the page, then the run, then the lists of issues a
 |---|---|
 | **Run** | See the current step and the log, start or stop a run, and set a time for every night. A run belongs to the server and goes on without PocketDev. If a chosen agent has used up its limit, PocketDev says until when and suggests another one. It also says if an agent has to log in again on the server. |
 | **Agents** | Choose who implements and who reviews, or leave it to Nightshift. The line below names the limits that are running out; tap it to see all. |
-| **Models** | Under **More → Nightshift**, choose the models of Claude and Codex. With a second model, an agent may review its own work if no other subscription is free. |
+| **Models** | Under **More → Nightshift**, choose the models of Claude and Codex. With a second model, an agent may review its own work if no other subscription is free. The labels `effort: instant`, `effort: medium` and `effort: high` of an issue can each have their own model for writing. |
 | **Repositories** | Choose from the GitHub projects in PocketDev what Nightshift works on. Nightshift finds the test command of Android, Node and Python projects itself. Removing a repository leaves its issues, branches and folders alone. |
 | **Needs you** | Answer a question, give a hint and try again, or merge what is tested and approved. Merging asks for confirmation. |
 | **Queued, Open** | Queue an item. The menu of a queued one moves it up or removes it. |

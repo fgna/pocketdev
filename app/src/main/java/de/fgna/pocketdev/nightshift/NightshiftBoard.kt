@@ -48,7 +48,19 @@ data class Shortage(val agent: Agent, val reviews: Boolean, val untilMs: Long?, 
 data class Substitute(val agent: Agent, val needsModel: Boolean)
 
 /** Empty means the default of the agent. With [review], it may also review its own work. */
-data class AgentModels(val agent: Agent, val model: String, val review: String)
+data class AgentModels(
+    val agent: Agent, val model: String, val review: String,
+    /** The model that writes for a label `effort: …`. Null if this version of Nightshift does not know them. */
+    val byEffort: Map<String, String>? = null,
+) {
+    /** The effort whose model is used, which is the next higher one if [effort] has none. Null means [model]. */
+    fun source(effort: String): String? = EFFORTS.dropWhile { it != effort }.firstOrNull { byEffort.orEmpty().containsKey(it) }
+
+    companion object {
+        /** From the simplest task to the hardest. */
+        val EFFORTS = listOf("instant", "medium", "high")
+    }
+}
 
 /** What Nightshift's own board shows. */
 data class NightshiftBoard(
@@ -136,7 +148,10 @@ data class NightshiftBoard(
                 models = json.optJSONObject("models")?.let { models ->
                     models.keys().asSequence().map { id ->
                         val chosen = models.getJSONObject(id)
-                        AgentModels(Agent(id, emptyList(), 0.0, null), chosen.optString("model"), chosen.optString("review_model"))
+                        AgentModels(
+                            Agent(id, emptyList(), 0.0, null), chosen.optString("model"), chosen.optString("review_model"),
+                            chosen.optJSONObject("models")?.let { all -> all.keys().asSequence().associateWith(all::getString) },
+                        )
                     }.toList()
                 },
             )
