@@ -67,6 +67,7 @@ import de.fgna.pocketdev.ssh.CommandUiState
 import de.fgna.pocketdev.ssh.CodexProgress
 import de.fgna.pocketdev.ssh.GitSshAgent
 import de.fgna.pocketdev.ssh.OutputStreamKind
+import de.fgna.pocketdev.ssh.NewSshKey
 import de.fgna.pocketdev.ssh.SshConnectException
 import de.fgna.pocketdev.ssh.SshConnectionFactory
 import de.fgna.pocketdev.ssh.SshProbeResult
@@ -87,6 +88,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 
 data class ProfileEditorState(
@@ -166,6 +170,8 @@ data class PocketDevState(
     val connections: Map<String, ServerConnection> = emptyMap(),
     /** The server for new projects and while no project is open. */
     val selectedServerId: String? = null,
+    /** What became of a key created for a server, by its ID. */
+    val newKeys: Map<String, ServiceStatus> = emptyMap(),
     val editorOpen: Boolean = false,
     /** Null while a new server is entered. */
     val editorServerId: String? = null,
@@ -464,6 +470,37 @@ class PocketDevViewModel(
         clearPersistedSession(session)
         checkCurrentServer()
         return null
+    }
+
+    /** Signs in with a key from now on that was created on this phone. The sign-in used so far stays until the new one works. */
+    fun createKey(serverId: String) {
+        val profile = _state.value.server(serverId) ?: return
+        if (_state.value.newKeys[serverId]?.state == CheckState.CHECKING) return
+        fun show(status: ServiceStatus) = updateState { it.copy(newKeys = it.newKeys + (serverId to status)) }
+        show(ServiceStatus(CheckState.CHECKING, "Creating the key, adding it on the server and signing in with it."))
+        viewModelScope.launch {
+            val problem = try {
+                withContext(Dispatchers.IO) {
+                    val secret = checkNotNull(repository.loadSecret(serverId)?.ifBlank { null }) { missingSshSecret(profile.authMode).detail.orEmpty() }
+                    val key = NewSshKey.create("PocketDev ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(Date())}")
+                    key.use(profile, secret) { changed ->
+                        check(repository.find(serverId) == profile) { "The server was edited meanwhile." }
+                        repository.save(changed, key.privateKey)
+                    }
+                }
+                null
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: SshConnectException) {
+                sshFailureStatus(error.kind, isVpnActive(getApplication()), System.currentTimeMillis(), error.publicKeyFingerprint)
+            } catch (error: Exception) {
+                ServiceStatus(CheckState.FAILED, error.message ?: "The key could not be created.", System.currentTimeMillis())
+            }
+            if (problem != null) return@launch show(problem)
+            updateState { state -> state.copy(servers = state.servers.map { if (it.id == serverId) it.copy(authMode = AuthMode.PRIVATE_KEY) else it }) }
+            show(ServiceStatus(CheckState.OK, "PocketDev signs in with it now. The way you signed in before still works on the server.", System.currentTimeMillis()))
+            testSsh(serverId)
+        }
     }
 
     private var editorTest: Job? = null

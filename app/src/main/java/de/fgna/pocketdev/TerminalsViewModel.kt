@@ -2,6 +2,7 @@ package de.fgna.pocketdev
 
 import android.app.Application
 import android.content.Context
+import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import de.fgna.pocketdev.ssh.PtyTerminalSession
@@ -33,7 +34,9 @@ internal fun PocketDevState.terminalServers(current: String): List<TerminalServe
     })
 }
 
-data class OpenTerminal(val id: Int, val title: String, val place: TerminalPlace, val controller: TerminalController)
+data class OpenTerminal(val id: Int, val title: String, val place: TerminalPlace, val controller: TerminalController) {
+    val preview = mutableStateOf(false)
+}
 
 data class TerminalsState(
     val open: List<OpenTerminal> = emptyList(),
@@ -85,11 +88,13 @@ class TerminalsViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     /** Opens another terminal, by default where the selected one started. */
-    fun add(place: TerminalPlace? = _state.value.selected?.place) {
+    fun add(place: TerminalPlace? = _state.value.selected?.place, draft: String = "") {
         if (place == null || _state.value.full) return
         val names = _state.value.open.map { it.title }
         val title = generateSequence(1) { it + 1 }.map { if (it == 1) place.name else "${place.name} $it" }.first { it !in names }
         val terminal = OpenTerminal(++lastId, title, place, TerminalController(getApplication(), viewModelScope))
+        terminal.controller.draft.value = draft
+        terminal.preview.value = draft.isNotEmpty()
         _state.update { it.copy(open = it.open + terminal, selectedId = terminal.id) }
         terminal.controller.start(place.profile, place.directory)
         viewModelScope.launch {

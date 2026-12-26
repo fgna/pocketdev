@@ -37,6 +37,9 @@ data class PtyTerminalState(
     val display: TerminalDisplay? = null,
     val lastCommandAndOutput: String? = null,
 ) {
+    // A final prompt may still arrive after a failed write disconnected this same session.
+    internal fun acceptsOutput(token: Long) = running && session == token
+
     internal fun recentLines(count: Int): String =
         output.removeSuffix(TERMINAL_CLOSED).lines().takeLast(count).joinToString("\n")
 }
@@ -120,7 +123,7 @@ class TerminalController(private val application: Application, private val scope
                     val activity = current.activity
                     _state.update {
                         // At the shell's own prompt the question can only be part of what is being typed.
-                        if (it.session == token) it.copy(
+                        if (it.acceptsOutput(token)) it.copy(
                             output = display.text.trimEnd(), display = display, activity = activity,
                             lastCommandAndOutput = current.lastCommandAndOutput ?: it.lastCommandAndOutput,
                             secretPrompt = asked && !noSecret && activity != ShellActivity.READY,

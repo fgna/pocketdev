@@ -58,7 +58,7 @@ def process(cfg, gh, data: Path, quota: Quota, slug: str, entry: dict, echo=prin
     used = {name: round(now - before[name], 1) for name, now in quota.week().items() if now >= before.get(name, 101)}
     record(data, slug, entry, outcome, code=code, reason=reason, pull=pull, head=item.head,
            notes=item.notes, model=item.model, effort=item.effort, used=used, implementer=item.writer, reviewer=item.reviewer,
-           corrections=item.corrections, minutes=round((time.monotonic() - start) / 60, 1))
+           corrections=item.corrections, tokens=item.tokens, minutes=round((time.monotonic() - start) / 60, 1))
     echo(f"  {outcome}{': ' + reason if reason else ''}")
     try:
         if outcome == "merged":
@@ -179,23 +179,28 @@ def work(cfg, gh, data: Path, only: str, echo, spare: bool = False) -> int:
 
 
 def report(data: Path, since: str = "", echo=print) -> None:
-    last: dict[tuple, dict] = {}
+    last, stopped = {}, set()
     for line in records(data):
-        if line["at"] < since:
-            continue
         key = (line["repo"], line["number"])
-        if line["outcome"] != "queued" or key not in last:
+        if line["outcome"] == "stopped":
+            stopped.add(key)
+        if line["at"] >= since and (line["outcome"] != "queued" or key not in last):
             last[key] = line
     last = {key: row for key, row in last.items() if row["outcome"] != "withdrawn"}
-    total = len(last)
-    merged = sum(r["outcome"] == "merged" for r in last.values())
-    if not total:
-        echo("No items recorded.")
-        return
-    echo(f"{merged} of {total} items merged ({100 * merged / total:.0f} %). Goal: 80 % of at least 20.")
+    if not last:
+        return echo("No items recorded.")
+    merged = {key for key, row in last.items() if row["outcome"] == "merged"}
+    total, direct = len(last), len(merged - stopped)
+    echo(f"{len(merged)} of {total} items merged ({100 * len(merged) / total:.0f} %).")
+    echo(f"{direct} of {total} merged without a recorded stop ({100 * direct / total:.1f} %). Goal: 80 % of at least 20.")
     reasons = Counter(r.get("code") or r["outcome"] for r in last.values() if r["outcome"] != "merged")
     for code, count in reasons.most_common():
         echo(f"  {count} x {code}")
+    spent = [r["tokens"] for r in last.values() if r.get("tokens") and None not in r["tokens"].values()]
+    if every := sum(sum(t.values()) for t in spent):
+        parts = [f"{100 * sum(t.get(kind, 0) for t in spent) / every:.0f} % {kind}"
+                 for kind in ("implementation", "corrections", "reviews")]
+        echo(f"  about {every / len(spent):,.0f} tokens for each of {len(spent)} items: {', '.join(parts)}")
     found = results(last.values())
     for r in found["models"]:
         share = "" if r["used"] is None else f", about {r['used']:.1f} % of the week each"
@@ -254,7 +259,7 @@ def try_tests(cfg, gh, data: Path, only: str = "", echo=print) -> int:
             git.checkout(logs / "tree", base)
             item.plan(base)
             echo(f"{slug}: {item.rules.text()}")
-            problem = "\n\n".join(filter(None, [item.rules_problem, *item.failing(base, item.rules.checks).values()]))
+            problem = "\n\n".join(filter(None, [item.rules_problem, *item.failing(base, item.rules.checks, True).values()]))
         except (GitError, GitHubError) as exc:
             problem = str(exc)
         finally:

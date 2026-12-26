@@ -25,6 +25,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -65,10 +66,11 @@ fun OverviewScreen(
     onChecks: (projectId: String) -> Unit,
     onBranch: (projectId: String, OwnBranch) -> Unit,
     vm: OverviewViewModel = viewModel(),
+    onPrepare: (String, String) -> Unit = { _, _ -> },
 ) {
     val state by vm.state.collectAsState()
     LaunchedEffect(Unit) { vm.refresh() }
-    OverviewContent(state, onNavigate, onOpen, onGetApk, onUpdateServer, onChecks, onBranch, vm::sortBy, vm::refresh, work)
+    OverviewContent(state, onNavigate, onOpen, onGetApk, onUpdateServer, onChecks, onBranch, vm::sortBy, vm::refresh, work, onPrepare)
 }
 
 @Composable
@@ -84,6 +86,7 @@ internal fun OverviewContent(
     onRefresh: () -> Unit,
     /** What runs in a project, by its id. */
     work: Map<String, String> = emptyMap(),
+    onPrepare: (String, String) -> Unit = { _, _ -> },
 ) {
     val summary = OverviewSummary.of(state.projects)
     val (working, current) = summary.current.partition { it.projectId in work }
@@ -122,7 +125,7 @@ internal fun OverviewContent(
                     }
                 }
                 fun rows(projects: List<ProjectOverview>) = items(projects, key = { it.projectId }) {
-                    ProjectRow(it, work[it.projectId], state.sort, onOpen, onGetApk, onUpdateServer, onChecks, onBranch)
+                    ProjectRow(it, work[it.projectId], state.sort, onOpen, onGetApk, onUpdateServer, onChecks, onBranch, onPrepare)
                 }
                 rows(summary.new)
                 rows(summary.unclear)
@@ -177,6 +180,7 @@ private fun ProjectRow(
     project: ProjectOverview, work: String?, sort: OverviewSort,
     onOpen: (String) -> Unit, onGetApk: (projectId: String, app: ApkApp?) -> Unit, onUpdateServer: (String) -> Unit, onChecks: (String) -> Unit,
     onBranch: (String, OwnBranch) -> Unit,
+    onPrepare: (String, String) -> Unit,
 ) {
     var details by rememberSaveable { mutableStateOf(false) }
     val line = project.line
@@ -208,6 +212,7 @@ private fun ProjectRow(
             // A button only appears if this project needs it, so it always stands out.
             when {
                 work != null -> Unit
+                project.status == OverviewStatus.BLOCKED -> ResolveBranch(project, onPrepare)
                 branch != null -> SuggestedButton(true, onClick = { onBranch(project.projectId, branch) }) { Text(branch.next.branchLabel) }
                 line.action == Suggestion.UPDATE_SERVER -> SuggestedButton(true, onClick = { onUpdateServer(project.projectId) }) { Text("Update server") }
                 project.android && (line.action == Suggestion.GET_APK || line.action == Suggestion.INSTALL) ->
@@ -219,6 +224,37 @@ private fun ProjectRow(
         }
         if (details) ProjectDetails(project, work != null, onGetApk, onChecks)
     }
+}
+
+@Composable
+internal fun ResolveBranch(project: ProjectOverview, onPrepare: (String, String) -> Unit, enabled: Boolean = true) {
+    val sync = project.steps?.sync ?: return
+    val help = sync.help ?: return
+    if (project.error != null || project.checking) return
+    var choosing by remember(project.projectId, sync) { mutableStateOf(false) }
+    SuggestedButton(true, onClick = { choosing = true }, enabled = enabled) { Text("Resolve") }
+    if (!choosing) return
+    fun prepare(command: String) {
+        choosing = false
+        onPrepare(project.projectId, command)
+    }
+    AlertDialog(
+        onDismissRequest = { choosing = false },
+        title = { Text(project.name) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(sync.text)
+                Text("Review the command in a new terminal before sending it.")
+                QuietButton(onClick = { prepare(help.claude) }) { Text("Ask Claude") }
+                QuietButton(onClick = { prepare(help.codex) }) { Text("Ask Codex") }
+                help.switchCommand?.let { command ->
+                    QuietButton(onClick = { prepare(command) }) { Text("Switch to ${help.main}") }
+                    Text("Your branch and its commits stay in place.")
+                }
+            }
+        },
+        confirmButton = { QuietButton(onClick = { choosing = false }) { Text("Cancel") } },
+    )
 }
 
 @Composable

@@ -163,7 +163,14 @@ internal fun PtyTerminalScreen(vm: TerminalsViewModel, servers: (current: String
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         // Drafts, selections and scroll positions never move to another terminal.
-        key(terminal.id) { TerminalPage(terminal, live, state.usePocketDevKeyboard, state.useTextField, vm::setTextField) }
+        key(terminal.id) {
+            // A prepared command starts in the editor without changing the saved typing preference.
+            var preview by terminal.preview
+            TerminalPage(terminal, live, state.usePocketDevKeyboard, preview || state.useTextField) {
+                preview = false
+                vm.setTextField(it)
+            }
+        }
     }
 }
 

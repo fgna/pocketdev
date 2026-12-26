@@ -46,10 +46,13 @@ CHANGING = re.compile(r"\(?\b([\d.]+m )?[\d.]+ ?m?s\b\)?|:\d+(:\d+)?|\[ *\d+%\]|
                       r"(?<=not ok )\d+|(?<=[✕✖✘×●]) *\d+(?= )")
 
 
-def failures(output: str) -> set[str]:
+ERROR = re.compile(r"^e: |\berror\b", re.I)  # what compilers say
+
+
+def failures(output: str, naming: re.Pattern = FAILURE) -> set[str]:
     """The lines with which test tools name what failed, in a form that is the same in every run."""
     lines = [re.sub(r"^(FAILED \S+) - .*", r"\1", line) for line in re.sub(r"\x1b\[[\d;]*m", "", output).splitlines()]
-    return {" ".join(CHANGING.sub("", line).split())[:300] for line in lines if FAILURE.search(line)}
+    return {" ".join(CHANGING.sub("", line).split())[:300] for line in lines if naming.search(line)}
 
 
 PASSED = re.compile(r"\bPASSED\b|^\s*[✓✔√]|^\s*(--- )?PASS\b|^\s*ok\b|^> Task \S+( (UP-TO-DATE|FROM-CACHE|SKIPPED|NO-SOURCE))?$|^[.sx]+ *(\[ *\d+%\])?$")
