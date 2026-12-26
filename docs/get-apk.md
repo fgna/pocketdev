@@ -2,7 +2,7 @@
 
 **Get APK** brings the current state of an Android project to the phone with one tap. It runs four stages and shows the state of each:
 
-1. **Check changes** fetches from the upstream of the current branch and fast-forwards if that is safe. It never switches branches and never overwrites local edits. If the branch has diverged, a merge is unfinished, local edits are in the way or the remote cannot be reached, the workflow stops here and says why. Without Git, an upstream or a checked-out branch, the files are used as they are.
+1. **Check changes** fetches from the upstream of the current branch and fast-forwards if that is safe. It never switches branches and never overwrites local edits. If the branch has diverged, a merge is unfinished, local edits are in the way or the remote cannot be reached, the workflow stops here and says why. Local files that already have the new contents are not in the way. Without Git, an upstream or a checked-out branch, the files are used as they are.
 2. **Tests** run one after another and stop at the first failure. Which ones is your choice, see below.
 3. **Build** runs the project's Build command.
 4. **Retrieve APK** downloads the APK that belongs to this build and verifies its SHA-256. Only then is the APK offered for installation.

@@ -205,6 +205,30 @@ class ApkWorkflowRunnerTest {
         assertEquals("No branch is checked out, used as it is", note(ApkStage.CHECK))
     }
 
+    @Test fun localFilesWithTheNewContentsAreNotInTheWay() {
+        for (shell in listOf("bash", "dash", "zsh").filter { File("/usr/bin/$it").exists() || File("/bin/$it").exists() }) {
+            fun update() = run(home, ApkWorkflowScripts.update(project.path), shell)
+            write("a b.txt", "local"); write("mine.txt", "mine $shell"); write("src.txt", "new $shell")
+            publish("a b.txt", "generated $shell")
+            publish("src.txt", "new $shell")
+            // One file differs, so nothing at all happens, not even in the index.
+            val before = run(project, "git status --porcelain; git rev-parse HEAD").output
+            assertEquals(shell, 4, update().exitCode)
+            assertTrue(File(root, "errors").readText().contains("Files: a b.txt"))
+            assertEquals(before, run(project, "git status --porcelain; git rev-parse HEAD").output)
+            write("a b.txt", "generated $shell")
+            assertEquals("main updated, new commits: 2", ApkWorkflowScripts.note(update().output))
+            assertEquals("?? mine.txt", run(project, "git status --porcelain").output.trim())
+            assertEquals("new $shell", File(project, "src.txt").readText())
+            // Staged contents exist nowhere else.
+            write("src.txt", "staged $shell"); run(project, "git add src.txt"); write("src.txt", "newer $shell")
+            publish("src.txt", "newer $shell")
+            assertEquals(4, update().exitCode)
+            assertEquals("staged $shell", run(project, "git show :src.txt").output.trim())
+            run(project, "git reset -q --hard origin/main")
+        }
+    }
+
     @Test fun failuresAndStopKeepWhatIsStillValid() {
         write("fail-tests", "")
         assertStages(getApk(), passed, failed, pending, pending)

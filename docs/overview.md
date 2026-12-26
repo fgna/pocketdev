@@ -39,7 +39,13 @@ If the checkout is on another branch and main has new commits in the meantime, t
 | **already in origin/main** | **Pull main** switches back to main. The branch stays. A squash merge is recognized too. |
 | **conflicts with origin/main** | Names the files. Resolve this on the server, for example with a coding agent. |
 
-Only conflicts, an unfinished merge and own commits directly on main are red. Conflicts are found in advance with Git 2.38 or newer, otherwise by the checks. Local edits stay as they are.
+Only conflicts, an unfinished merge, own commits directly on main and local edits in the way are red. Conflicts are found in advance with Git 2.38 or newer, otherwise by the checks. Local edits stay as they are.
+
+## Local edits in the way
+
+If local edits touch files that new commits of main change differently, a pull would overwrite them. The overview then names the files and offers **Resolve** instead of **Get APK**. **Set edits aside and pull** prepares a command in a new terminal that moves all local edits into the Git stash and gets the new commits. `git stash pop` brings the edits back. You can also ask an agent. Edits in other files stay where they are.
+
+If the last **Get APK** in an open project failed, the overview says at which stage.
 
 ## Projects with a part on the server
 

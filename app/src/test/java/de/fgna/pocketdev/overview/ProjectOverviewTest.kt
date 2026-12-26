@@ -143,6 +143,30 @@ class ProjectOverviewTest {
         assertEquals("a commit after the merge is not in main", null, next("me/app").second)
     }
 
+    @Test fun localEditsInTheWayOfNewCommitsOfferToSetThemAside() {
+        prepare()
+        publish("wrapper"); publish("file")
+        fun steps(android: Boolean) = ProjectSteps.of(probe(), android, "", ApkEvidence(), InstalledApp.NoPackage)
+        git("echo mine > other")
+        assertEquals("Other files are not in the way.", OverviewStatus.SYNC, steps(true).status)
+        git("echo x > wrapper")
+        assertEquals("Get APK goes on with the same contents.", OverviewStatus.SYNC, steps(true).status)
+        assertEquals("A plain pull does not.", OverviewStatus.BLOCKED, steps(false).status)
+        git("echo generated > wrapper; echo edit > file")
+        val before = git("git status --porcelain; sha256sum .git/index")
+        val blocked = steps(true)
+        assertEquals("Local edits in file, wrapper are in the way of 2 new commits", blocked.sync.text)
+        assertEquals(Suggestion.NONE, ProjectOverview("p", "p", "s", true, blocked).suggestion())
+        assertEquals(before, git("git status --porcelain; sha256sum .git/index"))
+        git(requireNotNull(blocked.sync.help?.setAsideCommand))
+        assertEquals(OverviewStatus.CURRENT, steps(false).status)
+        assertEquals("edit", git("git show stash@{0}:file"))
+        assertEquals("generated", git("git show stash@{0}^3:wrapper"))
+        // Own commits need more than that.
+        git("git checkout -q HEAD~1; git switch -q -C main; echo own > own; git add own; git commit -q -m own; echo edit > file")
+        assertNull(steps(true).sync.help!!.setAsideCommand)
+    }
+
     @Test fun aSquashMergeIsRecognizedWithoutGitHub() {
         prepare()
         git("git checkout -q -b feature; echo own > own; git add .; git commit -q -m own; echo two > own; git commit -q -am two; git push -q origin feature")

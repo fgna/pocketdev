@@ -23,6 +23,10 @@ data class ProjectProbe(
     val edits: String? = null,
     /** Some of the files with local edits. */
     val editedFiles: List<String> = emptyList(),
+    /** Edited files on main that the missing commits change differently. */
+    val blockedFiles: List<String> = emptyList(),
+    /** Edited files on main that already have the contents of the missing commits. Get APK accepts them, a plain pull does not. */
+    val sameFiles: List<String> = emptyList(),
     val unfinished: Boolean = false,
     /** Only looked up if the branch and main have both moved on. */
     val own: OwnCommits = OwnCommits(),
@@ -79,7 +83,7 @@ internal object ProjectProbeScript {
         val batches = names.chunked(PARALLEL).joinToString("\n") { batch ->
             batch.joinToString("\n") { "$it >\"\$pocketdev_reports/$it\" &" } + "\nwait\ncat " + batch.joinToString(" ") { "\"\$pocketdev_reports/$it\"" }
         }
-        return (listOf(functions, ApkWorkflowScripts.edits) + projects + listOf(
+        return (listOf(functions, ApkWorkflowScripts.edits, ApkWorkflowScripts.overlap) + projects + listOf(
             "(", "pocketdev_reports=\"\$(mktemp -d 2>/dev/null)\"", "if [ -n \"\$pocketdev_reports\" ]; then",
             "trap 'rm -rf \"\$pocketdev_reports\"' EXIT", batches, "else", names.joinToString("\n").ifEmpty { ":" }, "fi", ")", "exit 0",
         )).joinToString("\n")
@@ -168,6 +172,7 @@ internal object ProjectProbeScript {
             printf '%s\n' "@edited" | sed 's/^.. /edited:/'
             (
               cd "@(git rev-parse --show-toplevel)" || exit
+              if [ "@(git symbolic-ref --short -q HEAD)" = "@main" ] && git merge-base --is-ancestor HEAD "@upstream"; then pocketdev_overlap "@upstream"; fi
               printf 'edits:%s\n' "@(pocketdev_edits "@(git ls-files -o --exclude-standard --directory --no-empty-directory | pocketdev_files)")"
             ) 2>/dev/null
           fi
@@ -212,6 +217,8 @@ internal object ProjectProbeScript {
             ahead = distance?.get(0) ?: 0, behind = distance?.get(1) ?: 0,
             dirty = "dirty" in values, edits = values["edits"]?.ifBlank { null },
             editedFiles = report.lines().filter { it.startsWith("edited:") }.map { it.removePrefix("edited:").trim() }, unfinished = "unfinished" in values,
+            blockedFiles = report.lines().filter { it.startsWith("blocked:") }.map { it.removePrefix("blocked:").trim() },
+            sameFiles = report.lines().filter { it.startsWith("same:") }.map { it.removePrefix("same:").trim() },
             own = ProjectProbe.OwnCommits(
                 "contained" in values, report.lines().filter { it.startsWith("conflict:") }.map { it.removePrefix("conflict:").trim() },
                 ProjectProbe.Pushed.entries.firstOrNull { it.name == values["pushed"] } ?: ProjectProbe.Pushed.UNKNOWN, values["pull"]?.toIntOrNull(),

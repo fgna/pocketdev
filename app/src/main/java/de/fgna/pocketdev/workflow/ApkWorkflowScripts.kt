@@ -20,9 +20,47 @@ internal object ApkWorkflowScripts {
     private fun enter(projectPath: String) =
         "cd ${ProjectCommandBuilder.shellQuote(projectPath)} 2>/dev/null || { echo 'The project folder does not exist on the server.' >&2; exit 3; }\n"
 
-    /** Fast-forwards the current branch if that is safe. Fails without changing anything when it is not. */
-    fun update(projectPath: String): String = enter(projectPath) + shell(
+    /**
+     * Defines pocketdev_overlap: which local edits touch files that a fast-forward to @1 changes too. "same:" is a file with
+     * exactly the new contents, "blocked:" any other. Reads only. Names with special characters always count as blocked.
+     */
+    val overlap = shell(
         """
+        pocketdev_overlap() { (
+          cd "@(git rev-parse --show-toplevel)" || exit
+          export GIT_LITERAL_PATHSPECS=1
+          {
+            { git diff --name-only --no-renames HEAD; git diff --cached --name-only --no-renames HEAD; git ls-files -o --exclude-standard; } | sort -u
+            git diff --name-only --no-renames HEAD "@1"
+          } 2>/dev/null | sort | uniq -d | while IFS= read -r name; do
+            case "@name" in \"*) printf 'blocked:%s\n' "@name"; continue ;; esac
+            entry="@(git ls-tree "@1" -- "@name" 2>/dev/null | cut -f1)"
+            staged=other
+            if git diff --cached --quiet HEAD -- "@name" 2>/dev/null; then staged=old
+            elif git diff --cached --quiet "@1" -- "@name" 2>/dev/null; then staged=new; fi
+            case "@entry" in 160000*) continue ;; esac
+            # Git brings back a file that was only deleted.
+            if [ "@staged" = old ] && [ ! -e "@name" ] && [ ! -L "@name" ]; then continue; fi
+            if [ "@staged" != other ] && [ -f "@name" ] && [ ! -L "@name" ] && [ "@(git hash-object --path "@name" -- "@name" 2>/dev/null)" = "@{entry##* }" ]; then
+              printf 'same:%s\n' "@name"
+            else
+              printf 'blocked:%s\n' "@name"
+            fi
+          done
+        ); }
+        """,
+    )
+
+    /** Fast-forwards the current branch if that is safe. Fails without changing anything when it is not. */
+    fun update(projectPath: String): String = enter(projectPath) + overlap + "\n" + shell(
+        """
+        # Files with the new contents are entered in the index, so that Git keeps them instead of refusing. No file is touched.
+        pocketdev_accept() { (
+          cd "@(git rev-parse --show-toplevel)" || exit
+          printf '%s\n' "@1" | sed -n 's/^same://p' | while IFS= read -r name; do
+            GIT_LITERAL_PATHSPECS=1 git ls-tree '__UPSTREAM__' -- "@name"
+          done | git update-index --add --index-info
+        ); }
         if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then echo '${NOTE}Not a Git checkout'; exit 0; fi
         for state in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply; do
           if [ -e "@(git rev-parse --git-path "@state")" ]; then
@@ -44,10 +82,16 @@ internal object ApkWorkflowScripts {
         elif [ "@ahead" != 0 ]; then
           printf '%s and %s have diverged (own commits: %s, new: %s). Merge or rebase first. Nothing was changed.\n' "@branch" "@upstream" "@ahead" "@behind" >&2
           exit 4
+        fi
+        edits=""
+        if [ "@behind" != 0 ]; then edits="@(pocketdev_overlap '__UPSTREAM__')"; fi
+        blocked="@(printf '%s\n' "@edits" | sed -n 's/^blocked://p' | head -n 3 | tr '\n' ' ')"
+        if [ -n "@edits" ] && [ -z "@blocked" ]; then pocketdev_accept "@edits"; fi
+        if [ "@behind" = 0 ]; then :
         elif git -c merge.autoStash=false merge --ff-only --quiet '__UPSTREAM__' </dev/null >&2; then
           printf '${NOTE}%s updated, new commits: %s\n' "@branch" "@behind"
         else
-          printf 'Local edits are in the way of new commits (%s). Commit or undo them first. Nothing was changed.\n' "@behind" >&2
+          printf 'Local edits are in the way of new commits (%s). Commit or undo them first, or use Resolve. Nothing was changed. %s\n' "@behind" "@{blocked:+Files: @blocked}" >&2
           exit 4
         fi
         """,

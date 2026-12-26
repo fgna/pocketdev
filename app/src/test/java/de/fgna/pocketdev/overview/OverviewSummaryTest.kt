@@ -160,6 +160,24 @@ class OverviewSummaryTest {
         assertEquals("1 project has something new", OverviewSummary.of(listOf(rows[0])).headline)
     }
 
+    /** #328 */
+    @Test fun editsInTheWayAreResolvedInsteadOfTryingAgain() {
+        val rows = listOf(
+            project("weather", steps.copy(sync = Step(StepState.BLOCKED, "Local edits in gradlew are in the way of 4 new commits", help = BranchHelp("main", false, canSetAside = true)))),
+            project("notes", steps.copy(sync = open, missing = 1)),
+        )
+        val prepared = mutableListOf<Pair<String, String>>()
+        val failures = rows.associate { it.projectId to "Get APK failed: Tests" }
+        compose.setContent { PocketDevTheme { OverviewContent(OverviewState(rows), {}, {}, { _, _ -> }, {}, {}, { _, _ -> }, {}, {}, onPrepare = { id, command -> prepared += id to command }, failures = failures) } }
+        picture("overview-edits")
+        // The blocked project names its reason, the other one what failed.
+        compose.onAllNodes(hasText("Get APK failed: Tests")).assertCountEquals(1)
+        compose.onAllNodes(hasText("Get APK")).assertCountEquals(1)
+        compose.onNodeWithText("Resolve").performClick()
+        compose.onNodeWithText("Set edits aside and pull").performClick()
+        assertEquals(listOf(rows[0].projectId to "git stash push --include-untracked && git pull --ff-only"), prepared)
+    }
+
     /** #273 */
     @Test fun aProjectWithoutAnAppOffersToPull() {
         val tool = project("tool", steps.copy(sync = open, missing = 2)).copy(android = false)

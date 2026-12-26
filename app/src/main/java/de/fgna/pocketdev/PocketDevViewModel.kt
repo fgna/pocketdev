@@ -117,6 +117,10 @@ internal fun workInWords(command: CommandUiState, artifact: ArtifactDownloadStat
     }
 }
 
+/** At which stage the last Get APK ended, for the overview. */
+internal fun failureInWords(workflow: ApkWorkflow?): String? = workflow?.takeUnless { it.running || it.testsOnly }?.stages
+    ?.firstOrNull { it.status == StageStatus.FAILED && it.stage != ApkStage.UPDATE }?.let { "Get APK failed: ${it.label}" }
+
 data class ProjectSessionState(
     val command: CommandUiState = CommandUiState(command = ""),
     val artifact: ArtifactDownloadState = ArtifactDownloadState(),
