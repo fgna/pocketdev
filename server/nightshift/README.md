@@ -11,7 +11,7 @@ You queue an issue or pull request on the board, or add the label `nightshift` i
 1. **One agent** does the whole task in its own Git worktree. Nightshift pushes the result and opens a pull request.
 2. **Your tests** run on the exact commit, in a clean worktree: one command, or [those that fit the change](#tests-that-fit-the-change).
 3. **A different agent**, or at least a different model, reviews that commit once.
-4. If the tests or the review fail, the agent gets **at most two corrections** in total. A correction continues the earlier session of the agent, so the project is not read again. Every correction is tested and reviewed again. That review concentrates on the open problems and the correction.
+4. If the tests fail, the agent works on them **until they are green**. It stops if two corrections in a row leave the same failure, or after five. For what the review finds, it gets **at most two corrections**. A correction continues the earlier session of the agent, so the project is not read again. Every correction is tested and reviewed again. That review concentrates on the open problems and the correction.
 5. Nightshift **merges**, or it comments with one reason and changes the label to `nightshift-stopped`.
 
 A pull request that is already finished goes straight to step 2. If `main` changed in the meantime, Nightshift merges it in and repeats steps 2 and 3.
