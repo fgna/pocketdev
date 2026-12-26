@@ -17,6 +17,7 @@ from nightshift.records import records
 
 ROLES = ("implementer", "reviewer")
 WEEK, SHORT = 10080, 300  # minutes of the windows of a subscription
+DAY = 86400  # so long before its reset, the reserve of the week starts to shrink, because it would expire
 FIT = 75  # with so much left, an item may start whatever earlier ones took
 CODEX_SECONDS = 8  # Codex answers without using a model
 
@@ -135,29 +136,37 @@ class Quota:
         times = self.times(set(), effort)
         return not times or not min(times.values())
 
-    def required(self, w: dict, need: dict[int, float]) -> float:
-        """What must be left of a window. An item that runs beyond the reset needs only a part of it before."""
-        part = min(1, max(0, w["resets"] - time.time()) / 1800) if w["resets"] else 1
-        return max(self.cfg.reserve, min(FIT, self.cfg.reserve + need.get(w["minutes"], 0) * part))
+    def opens(self, w: dict, need: dict[int, float]) -> float:
+        """0 if enough of a window is left, otherwise when it will be. An item that runs beyond the reset needs only a
+        part of it before. The reserve of the week shrinks on its last day, that of the short window never does."""
+        left, reserve = 100 - w["used"], self.cfg.reserve
+        ahead = w["resets"] - time.time() if w["resets"] else float("inf")
+        kept = reserve * min(1, max(0, ahead) / DAY) if w["minutes"] == WEEK else reserve
+        needed = need.get(w["minutes"], 0) * min(1, max(0, ahead) / 1800)
+        if left > max(kept, min(FIT, kept + needed)):
+            return 0
+        early = max(0, left - needed) / reserve * DAY if w["minutes"] == WEEK and reserve else 0
+        return w["resets"] - min(early, DAY) if w["resets"] else float("inf")
 
     def free_at(self, provider: str, need: dict[int, float]) -> float:
         """0 if the provider may start an item now that needs so much of its windows, otherwise when it may."""
         times = [self.blocked.get(provider, 0)]
         if provider in PAID and self.snapshot(provider).get("usd", 0) >= getattr(self.cfg, provider).max_usd:
             times.append(float("inf"))
-        times += [w["resets"] or float("inf") for w in self.windows(provider)
-                  if 100 - w["used"] <= self.required(w, need)]
+        times += [self.opens(w, need) for w in self.windows(provider)]
         return max(times) if max(times) > time.time() else 0
 
     def expiring_at(self, provider: str) -> float:
-        """0 if more of the week's capacity is left than time until its reset, not counting the reserve. Otherwise when
-        that will be so if nothing else is used, or infinity if the weekly limit is not known."""
+        """0 if more of the week's capacity is left than time until its reset, not counting what is kept of the
+        reserve. Otherwise when that will be so if nothing else is used, or infinity if the weekly limit is not known."""
         now, week = time.time(), WEEK * 60
         for w in self.snapshot(provider).get("windows", []):
             if w["minutes"] == WEEK and w["resets"]:
                 passed = max(0, (now - w["resets"]) // week + 1)  # an old snapshot: the weeks since are not used yet
-                left = 100 - (0 if passed else w["used"]) - self.cfg.reserve
-                at = w["resets"] + passed * week - max(0, left) / 100 * week
+                left, reserve = 100 - (0 if passed else w["used"]), self.cfg.reserve
+                part = max((left - reserve) / 100, 0)  # of the week; on the last day the reserve shrinks with it
+                part = part if part * week >= DAY else left / (100 + reserve * week / DAY)
+                at = w["resets"] + passed * week - part * week
                 return at if at > now else 0
         return float("inf")
 

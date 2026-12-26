@@ -97,7 +97,7 @@ To tell new failures from old ones, Nightshift compares the lines in which Gradl
 Claude, Codex, a local model and one OpenRouter model can implement or review. Choose them on the board, or leave both roles on **Automatic**. Nightshift then decides before every item:
 
 - The subscription with the most spare capacity implements, because that uses far more than a review. Spare means what is left compared to the time until the limit resets, so capacity that would expire is used first.
-- `reserve` (10 %) of each 5-hour and weekly window stays free for your own work. An item that has already started may use it.
+- `reserve` (10 %) of each 5-hour and weekly window stays free for your own work. An item that has already started may use it. On the last day before the weekly reset, the reserve of the week shrinks to zero, because it would expire. That of the 5-hour window stays.
 - An item starts only if what earlier ones took also fits: the median of the last merged items with the same agent and `effort:` label. If the next one does not fit, another queued one that does goes first. With 75 % left, any item may start. `nightshift quota` shows what an item takes.
 - If a limit is hit, other allowed agents take over. If there are none, the run waits for the reset, provided it comes before `max_hours` is over. Otherwise the items stay queued.
 

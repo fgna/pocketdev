@@ -43,11 +43,12 @@ def test_the_subscription_with_more_to_spare_implements(tmp_path):
 
 
 def test_reserve_and_reset(tmp_path):
-    found = quota(tmp_path, claude=(91, 2), codex=(20, 80))
+    found = quota(tmp_path, claude=(91, 30), codex=(20, 80))
     with pytest.raises(Unavailable) as stop:
         found.pick(set())
-    assert not stop.value.provider and 7000 < stop.value.until - time.time() < 7300
-    assert quota(tmp_path, "reserve = 5\n", claude=(91, 2), codex=(20, 80)).pick(set())
+    # 9 % are left. The reserve of 10 % shrinks to that 21.6 hours before the reset.
+    assert not stop.value.provider and stop.value.until - time.time() == pytest.approx(8.4 * 3600, abs=5)
+    assert quota(tmp_path, "reserve = 5\n", claude=(91, 30), codex=(20, 80)).pick(set())
     assert quota(tmp_path, claude=(91, -1), codex=(20, 80)).pick(set())  # the window has reset
 
 
