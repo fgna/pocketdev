@@ -1,6 +1,8 @@
 """#14: corrections and second reviews that do not read everything again."""
 import json
 
+import pytest
+
 from conftest import APPROVE, reject
 
 from nightshift import cli
@@ -86,3 +88,34 @@ def test_the_report_compares_weeks(tmp_path):
     cli.report(tmp_path, echo=out.append)
     assert "  2026 week 51: 1 of 2 merged, 1.5 corrections each, about 7.0 % of the implementer's week each" in out
     assert "  2026 week 52: 1 of 1 merged, 0.0 corrections each, about 3.0 % of the implementer's week each" in out
+
+
+def test_tokens_are_counted_for_each_kind_of_work(world):
+    world.settings += 'implementer = "codex"\nreviewer = "claude"\n'
+    world.gh.add(7)
+    usage = {"input_tokens": 10, "cache_creation_input_tokens": 900, "cache_read_input_tokens": 70_000, "output_tokens": 90}
+    row = world.run(codex=[{"shell": "echo x > new", "session": "0199-ab", "tokens": "4,000"},
+                           {"shell": "echo y > new", "session": "0199-ab", "tokens": "5,500"},  # Codex counts the whole session
+                           {"shell": "echo z > new", "session": "0199-ab", "tokens": "6,000"}],
+                    claude=[{**reject("a"), "usage": usage}, {**reject("b"), "usage": usage}, {**APPROVE, "usage": usage}])
+    assert row["tokens"] == {"implementation": 4000, "corrections": 2000, "reviews": 3000}
+    world.gh.add(8)
+    assert world.run(codex=[{"shell": "echo x > other"}], claude=[APPROVE])["tokens"] == {"implementation": None, "reviews": None}
+    out = []
+    cli.report(world.data, echo=out.append)
+    assert "  about 9,000 tokens for each of 1 items: 44 % implementation, 22 % corrections, 33 % reviews" in out
+
+
+@pytest.mark.parametrize("first, expected", [
+    ({"session": "0199-ab"}, None),
+    ({"session": "0199-ab", "tokens": "0"}, 5500),
+    ({"tokens": "4,000"}, 5500),
+])
+def test_codex_correction_needs_a_baseline_only_on_resume(world, first, expected):
+    world.settings += 'implementer = "codex"\nreviewer = "claude"\n'
+    world.gh.add(7)
+    row = world.run(codex=[{"shell": "echo x > new", **first}, {"shell": "echo y > new", "tokens": "5,500"}],
+                    claude=[reject("a"), APPROVE])
+    assert row["outcome"] == "merged"
+    assert ("resume" in writes(world, "codex")[1]["argv"]) == ("session" in first)
+    assert row["tokens"]["corrections"] == expected

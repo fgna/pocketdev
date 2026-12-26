@@ -48,6 +48,24 @@ def test_a_fault_of_the_change_is_corrected(ruled):
     assert "`bash scripts/ui.sh` ended with exit code 1" in world.calls[1]["prompt"]
 
 
+def test_nothing_else_is_tested_after_a_failure(ruled):
+    world = ruled("bash scripts/ui.sh")
+    row = world.run(claude=[{"shell": "echo bad > value; echo ok, new > web/page"}, {"shell": "echo good > value"}], codex=[APPROVE])
+    unit, browser = UNIT["command"], "bash scripts/ui.sh"
+    assert row["outcome"] == "merged" and row["corrections"] == 1
+    # Twice with the change and once without it, then everything on the exact commit that is merged.
+    assert commands(world) == [unit, unit, unit, unit, browser]
+
+
+def test_the_rest_is_tested_after_a_flaky_or_known_failure(ruled, tmp_path):
+    world = ruled("bash scripts/ui.sh")
+    flaky = f"test -e {tmp_path}/second || {{ touch {tmp_path}/second; false; }}"
+    checks = [{"id": "flaky", "command": flaky}, {"id": "old", "command": "false"}, UNIT]
+    world.push("main", f"echo '{json.dumps({'version': 1, 'checks': checks})}' > .pocketdev/checks.json")
+    row = world.run(claude=[{"shell": f"echo bad {i} > value; echo {i} > new"} for i in range(3)])
+    assert row["code"] == "tests" and not world.gh.merged and "value is wrong" in world.calls[1]["prompt"]
+
+
 def test_a_fault_of_the_change_is_never_merged(ruled):
     world = ruled("bash scripts/ui.sh")
     row = world.run(claude=[{"shell": f"echo bad {i} > web/page"} for i in range(3)])
@@ -92,7 +110,7 @@ def test_only_new_failures_of_a_red_check_go_back(ruled):
 def test_a_new_failure_of_a_red_check_is_never_merged(ruled):
     world = ruled(SUITE)
     world.push("main", suite("Old.one"))
-    row = world.run(claude=[{"shell": suite("Old.one", f"New.{n}")} for n in "abc"])
+    row = world.run(claude=[{"shell": suite("Old.one", "New.two") + f"; echo {n} > web/x"} for n in "abc"])
     assert (row["outcome"], row["code"]) == ("stopped", "tests") and "without this change" not in row["reason"]
 
 
@@ -191,3 +209,14 @@ def test_try_tests_runs_every_check_on_main(ruled):
     cfg = config.parse(world.settings + '[repos."o/r"]\n' + world.repo)
     assert cli.try_tests(cfg, world.gh, world.data, echo=world.out.append) == 1
     assert len(commands(world)) == 2 and "`false` ended with exit code 1" in world.out[-1]
+
+
+def test_setup_failure_on_retry_is_not_a_known_browser_failure(ruled, tmp_path):
+    flag = tmp_path / "once"
+    browser = f"touch {flag}; false"
+    setup = f"if test -e {flag}; then rm {flag}; echo setup-broken; exit 1; fi"
+    world = ruled(browser, setup=setup)
+    row = world.run(claude=[{"shell": "echo new > web/page"}, {"answer": "No change"}], codex=[APPROVE])
+    assert not world.gh.merged and row["code"] == "tests"
+    assert "setup-broken" in world.calls[1]["prompt"]
+    assert commands(world) == [UNIT["command"], browser]

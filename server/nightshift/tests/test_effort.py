@@ -36,6 +36,18 @@ def test_a_correction_that_did_not_help_gets_the_stronger_model(world):
     assert row["outcome"] == "merged" and written_with(world) == ["small", "small", "large"]
 
 
+def test_a_correction_that_makes_progress_keeps_the_model(world):
+    world.settings += MODELS
+    world.gh.add(7)
+    world.gh.add_label("o/r", 7, "effort: instant")
+    world.repo = 'test = "bash ci"\n'
+    world.push("main", "echo true > ci")
+    names = ["a", "b", "c", "c"]
+    steps = [{"shell": f"echo 'echo {n} FAILED; exit 1' > ci; echo {i} > new"} for i, n in enumerate(names)]
+    assert world.run(claude=[*steps, {"shell": "echo true > ci; echo x > new"}], codex=[APPROVE])["outcome"] == "merged"
+    assert written_with(world) == ["small"] * 4 + ["large"]
+
+
 def test_a_pull_request_takes_the_effort_of_its_issue(world):
     world.settings += MODELS
     world.push("feature", "echo x > new")

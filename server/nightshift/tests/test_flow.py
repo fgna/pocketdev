@@ -56,6 +56,38 @@ def test_correction_limit_stops_with_one_reason_and_keeps_the_work(world):
     assert world.show("nightshift/issue-7:new") == "2"
 
 
+FAILS = "echo 'echo {0} FAILED; exit 1' > ci; echo {1} > new"
+
+
+def test_the_agent_works_until_the_tests_are_green(world):
+    world.repo = 'test = "bash ci"\n'
+    world.push("main", "echo true > ci")
+    world.gh.add(7)
+    steps = [{"shell": FAILS.format(f"test_{i}", i)} for i in range(4)]
+    done = {"shell": "echo true > ci; echo done > new"}
+    row = world.run(claude=[*steps, done, done | {"shell": "echo y > new"}, done | {"shell": "echo z > new"}],
+                    codex=[reject("a"), reject("b"), APPROVE])
+    # Four for the tests do not use up the two for the review.
+    assert (row["outcome"], row["corrections"]) == ("merged", 6)
+
+
+def test_corrections_for_tests_end(world):
+    world.repo = 'test = "bash ci"\n'
+    world.push("main", "echo true > ci")
+    world.gh.add(7)
+    row = world.run(claude=[{"shell": FAILS.format("same", i)} for i in range(9)])
+    assert (row["outcome"], row["code"], row["corrections"]) == ("stopped", "tests", 2)
+    world.gh.add(8)
+    row = world.run(claude=[{"shell": FAILS.format(f"test_{i}", i)} for i in range(9)])
+    assert (row["outcome"], row["code"], row["corrections"]) == ("stopped", "tests", 5) and not world.gh.merged
+
+
+def test_no_correction_if_none_is_wanted(world):
+    world.settings = "corrections = 0\nmerge_wait_minutes = 0\n"
+    world.gh.add(7)
+    assert world.run(claude=[{"shell": "echo bad > value"}])["corrections"] == 0 and not world.gh.merged
+
+
 def test_stopped_issue_continues_its_own_pull_request(world):
     world.gh.add(7)
     world.run(claude=[{"shell": f"echo {i} > new"} for i in range(3)], codex=[reject("no")] * 3)

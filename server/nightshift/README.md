@@ -8,10 +8,10 @@ It is the optional and still experimental server part of [PocketDev](../../READM
 
 You queue an issue or pull request on the board, or add the label `nightshift` in the GitHub app. For each item, Nightshift on your host then does the following:
 
-1. **One agent** does the whole task in its own Git worktree. Nightshift pushes the result and opens a pull request.
+1. **One agent** does the whole task in its own Git worktree. It plans a large task itself and works in steps, and if useful tests are missing, it writes them too. An issue needs no preparation for this. Nightshift pushes the result and opens a pull request.
 2. **Your tests** run on the exact commit, in a clean worktree: one command, or [those that fit the change](#tests-that-fit-the-change).
-3. **A different agent**, or at least a different model, reviews that commit once.
-4. If the tests or the review fail, the agent gets **at most two corrections** in total. A correction continues the earlier session of the agent, so the project is not read again. Every correction is tested and reviewed again.
+3. **A different agent**, or at least a different model, reviews that commit once. Only serious problems block: the core of the task is missing, normal use fails, data is lost, security suffers, a test was removed or made useless, or no test covers the core of the change. Everything smaller becomes a note on the pull request.
+4. If the tests fail, the agent works on them **until they are green**. It stops if two corrections in a row leave the same failure, or after five. For what the review finds, it gets **at most two corrections**. A correction continues the earlier session of the agent, so the project is not read again. Every correction is tested and reviewed again. That review concentrates on the open problems and the correction.
 5. Nightshift **merges**, or it comments with one reason and changes the label to `nightshift-stopped`.
 
 A pull request that is already finished goes straight to step 2. If `main` changed in the meantime, Nightshift merges it in and repeats steps 2 and 3.
@@ -53,7 +53,7 @@ The test command is detected for Android, Node and Python projects; otherwise ad
 | `nightshift run` | Work through the queue once |
 | `nightshift board` | Serve the board; `--url` prints its private link |
 | `nightshift quota` | What is left of each subscription |
-| `nightshift report --since 2027-01-01` | Merge rate, the reason for every item that was not merged, and notes on merged ones |
+| `nightshift report --since 2027-01-01` | Merge rate, the reason for every item that was not merged, notes on merged ones, and the tokens for implementation, corrections and reviews. Input that comes from the cache is not counted |
 
 [config.example.toml](config.example.toml) explains all settings. Run `nightshift test` once before the first real run: if the tests fail there, no agent can succeed.
 
@@ -76,14 +76,14 @@ A repository can say itself which tests belong to which files. Put `.pocketdev/c
 
 A check without `paths` runs for every change. If only `lowRisk` files change, no test runs. If a `risky` file or the rules change, every check runs. `*` stays in a folder, `**` crosses folders, and a pattern without `/` fits in any folder. These checks replace `test` from the configuration, and `setup` replaces its `setup`. Without the file nothing changes.
 
-Only one thing blocks: **a check fails because of the change.** The agent then corrects it. Everything else is merged and named in the merge comment and in `nightshift report`:
+Only one thing blocks: **a check fails because of the change.** The agent then corrects it, and the remaining checks wait until that is done. Before a merge, every fitting check has run on the exact commit. Everything else is merged and named in the merge comment and in `nightshift report`:
 
 | What happens | Result |
 | --- | --- |
 | A check fails, then passes when repeated | merged with a note |
 | A check fails on the default branch too, or cannot run on this machine | merged with a warning if another check passed. Failures that only the change has go back to the agent |
 | The change edits the rules or a `.sh` script that a check starts | tested with the version from the default branch, then merged with a note |
-| The reviewer misses a test | merged with a note |
+| The reviewer finds something small, such as a rare edge case or a missing test for a detail | merged with a note |
 | The rules cannot be read | the configured `test` runs, with a note |
 
 If no check can pass on the default branch either, the item stops as before, because nothing would have been tested. `nightshift test` runs every check on the default branch and shows this beforehand.
