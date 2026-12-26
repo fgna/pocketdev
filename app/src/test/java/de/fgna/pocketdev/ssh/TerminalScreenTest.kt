@@ -4,6 +4,196 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TerminalScreenTest {
+    @Test fun promptRedrawAfterResizeCannotOverwriteOutputWithoutAFinalNewline() {
+        val screen = TerminalScreen(40, 8)
+        screen.commandStarted()
+        screen.consume("  second  \r\n\r\nlast ")
+        screen.commandFinished()
+        screen.consume("runner$ ")
+        screen.resize(32, 6)
+        screen.consume("\rrunner$ \u001b[K")
+        assertEquals("  second  \n\nlast ", screen.copyableOutput(ShellActivity.READY))
+        screen.commandStarted()
+        screen.consume("next")
+        assertEquals("next", screen.copyableOutput(ShellActivity.RUNNING))
+    }
+
+    @Test fun erasedWrappedRowsKeepNewOutputLinesSeparate() {
+        for (erase in listOf("\u001b[J", "\u001b[2J", "\u001b[K", "\u001b[2K", "\u001b[20X")) {
+            val screen = TerminalScreen(20, 5)
+            screen.consume("x".repeat(21) + "\u001b[H" + erase)
+            screen.commandStarted()
+            screen.consume("foo\r\nbar\r\n")
+            screen.commandFinished()
+            screen.consume("$ ")
+            assertEquals(erase, "foo\nbar\n", screen.copyableOutput(ShellActivity.READY))
+            assertEquals(erase, "foo\nbar\n$ ", screen.copyableOutput(ShellActivity.UNKNOWN))
+        }
+    }
+
+    @Test fun replacingAWrappedRecalledCommandWithAShortOneKeepsOutputNewlines() {
+        val screen = TerminalScreen(20, 5)
+        screen.consume("$ " + "x".repeat(45) + "\u001b[H\u001b[J$ short\r\n")
+        screen.commandStarted()
+        screen.consume("foo\r\nbar\r\n")
+        screen.commandFinished()
+        screen.consume("$ ")
+        assertEquals("foo\nbar\n", screen.copyableOutput(ShellActivity.READY))
+        assertEquals("$ short\nfoo\nbar\n$ ", screen.copyableOutput(ShellActivity.UNKNOWN))
+    }
+
+    @Test fun anExplicitLineBreakReplacesAnOldSoftWrapEvenAtTheLastColumn() {
+        val screen = TerminalScreen(20, 5)
+        screen.consume("x".repeat(21) + "\u001b[H" + "a".repeat(20) + "\r\nbar\r\n")
+        assertEquals("a".repeat(20) + "\nbar\n", screen.copyableOutput(ShellActivity.UNKNOWN))
+    }
+
+    @Test fun deletingTheEndOfAWrappedRowRemovesItsOldContinuation() {
+        val screen = TerminalScreen(20, 5)
+        screen.consume("x".repeat(21) + "\u001b[H\u001b[3G\u001b[18P\u001b[2;2H")
+        assertEquals("xx\nx", screen.copyableOutput(ShellActivity.UNKNOWN))
+    }
+
+    @Test fun erasingTheEndOfAWrappedRowRemovesItsOldContinuationBeforeAnyRewrite() {
+        for (erase in listOf("\u001b[K", "\u001b[2K", "\u001b[20X")) {
+            val screen = TerminalScreen(20, 5)
+            screen.commandStarted()
+            screen.consume("x".repeat(21) + "\u001b[H" + erase + "\u001b[2;2H")
+            screen.commandFinished()
+            assertEquals(erase, "\nx", screen.copyableOutput(ShellActivity.READY))
+            assertEquals(erase, "\nx", screen.copyableOutput(ShellActivity.UNKNOWN))
+        }
+    }
+
+    @Test fun erasingOnlyTheBeginningOfAWrappedRowKeepsItsContinuation() {
+        val screen = TerminalScreen(20, 5)
+        screen.consume("x".repeat(21) + "\u001b[H\u001b[X\u001b[2;2H")
+        assertEquals(" " + "x".repeat(20), screen.copyableOutput(ShellActivity.UNKNOWN))
+    }
+
+    @Test fun aRunningCommandCanClearTheScreenBeforePrintingShortOrLongOutput() {
+        for (count in listOf(0, 2, 20, 60)) {
+            for (clear in listOf("\u001b[H\u001b[2J", "\u001b[2J\u001b[H", "\u001b[H\u001b[J")) {
+                val screen = TerminalScreen(20, 12)
+                screen.consume("old\r\n".repeat(8) + "$ clear; command\r\n")
+                screen.commandStarted()
+                val output = (1..count).joinToString("") { "line $it\n" }
+                screen.consume(clear)
+                assertEquals("before new output", "", screen.copyableOutput(ShellActivity.RUNNING))
+                screen.consume(output)
+                assertEquals("running, $count lines", output, screen.copyableOutput(ShellActivity.RUNNING))
+                screen.commandFinished()
+                screen.consume("$ a draft")
+                assertEquals("finished, $count lines", output, screen.copyableOutput(ShellActivity.READY))
+            }
+        }
+    }
+
+    @Test fun clearingAtThePromptLeavesNoCopyableOutputFromErasedRows() {
+        val screen = TerminalScreen(20, 12)
+        screen.consume("$ command\r\n")
+        screen.commandStarted()
+        screen.consume("foo\r\nbar\r\n")
+        screen.commandFinished()
+        screen.consume("$ \u001b[H\u001b[2J")
+        assertEquals("", screen.copyableOutput(ShellActivity.READY))
+        screen.consume("$ a draft")
+        assertEquals("", screen.copyableOutput(ShellActivity.READY))
+        assertEquals("$ a draft", screen.copyableOutput(ShellActivity.UNKNOWN))
+    }
+
+    @Test fun clearingAtThePromptRetainsOnlyOutputStillInScrollback() {
+        val screen = TerminalScreen(20, 5)
+        screen.consume("$ command\r\n")
+        screen.commandStarted()
+        val lines = (1..12).map { "line $it\n" }
+        screen.consume(lines.joinToString(""))
+        screen.commandFinished()
+        screen.consume("$ \u001b[H\u001b[2J$ a draft")
+        assertEquals(lines.take(8).joinToString(""), screen.copyableOutput(ShellActivity.READY))
+        screen.consume("\u001b[3J")
+        assertEquals("", screen.copyableOutput(ShellActivity.READY))
+    }
+
+    @Test fun clearingDuringACommandKeepsItsHistoryAndItsNewOutput() {
+        val screen = TerminalScreen(20, 5)
+        screen.consume("$ command\r\n")
+        screen.commandStarted()
+        val lines = (1..12).map { "line $it\n" }
+        screen.consume(lines.joinToString(""))
+        screen.consume("\u001b[H\u001b[2Jfoo\r\nbar\r\n")
+        val retained = lines.take(8).joinToString("") + "foo\nbar\n"
+        assertEquals(retained, screen.copyableOutput(ShellActivity.RUNNING))
+        screen.commandFinished()
+        screen.consume("$ a draft")
+        assertEquals(retained, screen.copyableOutput(ShellActivity.READY))
+    }
+
+    @Test fun clearingAnAlternateScreenDoesNotDiscardTheMainOutputRange() {
+        val screen = TerminalScreen(20, 5)
+        screen.commandStarted()
+        screen.consume("kept\r\n")
+        screen.commandFinished()
+        screen.consume("$ \u001b[?1049h\u001b[H\u001b[2Jother\u001b[?1049l")
+        assertEquals("kept\n", screen.copyableOutput(ShellActivity.READY))
+    }
+
+    @Test fun copiesOutputBeyondTheViewportAndAcrossHeightAndWidthChanges() {
+        val screen = TerminalScreen(32, 8)
+        screen.consume("$ command\r\n")
+        screen.commandStarted()
+        val output = (1..20).joinToString("") { "  line $it  \n" }
+        screen.consume(output)
+        assertEquals(output, screen.copyableOutput(ShellActivity.RUNNING))
+        screen.resize(20, 5)
+        assertEquals(output, screen.copyableOutput(ShellActivity.RUNNING))
+        screen.commandFinished()
+        screen.consume("$ a draft\r\n\r\n\r\n")
+        screen.resize(40, 10)
+        assertEquals(output, screen.copyableOutput(ShellActivity.READY))
+    }
+
+    @Test fun evictedOutputStartsWithWhatIsStillRetained() {
+        val screen = TerminalScreen(20, 5)
+        screen.consume("$ command\r\n")
+        screen.commandStarted()
+        val lines = (1..1200).map { "line $it  " }
+        screen.consume(lines.joinToString("\n", postfix = "\n"))
+        screen.commandFinished()
+        screen.consume("$ ")
+        assertEquals(lines.takeLast(1004).joinToString("\n", postfix = "\n"), screen.copyableOutput(ShellActivity.READY))
+        screen.consume("\u001b[3J")
+        assertEquals(lines.takeLast(4).joinToString("\n", postfix = "\n"), screen.copyableOutput(ShellActivity.READY))
+    }
+
+    @Test fun copiesExplicitSpacesAndNewlinesButDoesNotInsertNewlinesAtSoftWraps() {
+        val screen = TerminalScreen(20, 5)
+        screen.commandStarted()
+        val output = "  " + "x".repeat(45) + "  \n\n  \nlast  "
+        screen.consume(output)
+        screen.commandFinished()
+        screen.consume("$ ")
+        assertEquals(output, screen.copyableOutput(ShellActivity.READY))
+    }
+
+    @Test fun boundariesUseColumnsRatherThanUtf16Offsets() {
+        val screen = TerminalScreen(20, 5)
+        screen.consume("界e\u0301🙂 ")
+        screen.commandStarted()
+        screen.consume(" 界e\u0301🙂  ")
+        screen.commandFinished()
+        screen.consume("$ ")
+        assertEquals(" 界e\u0301🙂  ", screen.copyableOutput(ShellActivity.READY))
+    }
+
+    @Test fun unknownIncludesHistoryAndHasNoSyntheticCursorSpace() {
+        val screen = TerminalScreen(20, 5)
+        assertEquals("", screen.copyableOutput(ShellActivity.UNKNOWN))
+        val output = "welcome\n$ command\n" + "x".repeat(50) + "  \n\n$ "
+        screen.consume(output)
+        assertEquals(output, screen.copyableOutput(ShellActivity.UNKNOWN))
+    }
+
     @Test fun marksOnlyPastedTextAndOnlyOnRequest() {
         val screen = TerminalScreen()
         val block = "cat <<E\n\troot\r\nE"

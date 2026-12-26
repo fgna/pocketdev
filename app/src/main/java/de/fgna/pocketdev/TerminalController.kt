@@ -23,6 +23,8 @@ import kotlinx.coroutines.withContext
 
 data class PtyTerminalState(
     val output: String = "",
+    /** Retained output between this shell's latest command markers; independent of the visible viewport. */
+    val copyableOutput: String = "",
     val running: Boolean = false,
     val error: String? = null,
     /** The program appears to wait for a password, token or passphrase. */
@@ -37,7 +39,6 @@ data class PtyTerminalState(
     val display: TerminalDisplay? = null,
     val lastCommandAndOutput: String? = null,
 ) {
-    // A final prompt may still arrive after a failed write disconnected this same session.
     internal fun acceptsOutput(token: Long) = running && session == token
 
     internal fun recentLines(count: Int): String =
@@ -106,7 +107,7 @@ class TerminalController(private val application: Application, private val scope
         val token = ++generation
         noSecret = false
         _state.value = PtyTerminalState(
-            output = earlier, running = true, session = token, lastCommandAndOutput = _state.value.lastCommandAndOutput,
+            output = earlier, copyableOutput = earlier, running = true, session = token, lastCommandAndOutput = _state.value.lastCommandAndOutput,
         )
         scope.launch {
             try {
@@ -125,6 +126,7 @@ class TerminalController(private val application: Application, private val scope
                         // At the shell's own prompt the question can only be part of what is being typed.
                         if (it.acceptsOutput(token)) it.copy(
                             output = display.text.trimEnd(), display = display, activity = activity,
+                            copyableOutput = currentScreen.copyableOutput(activity),
                             lastCommandAndOutput = current.lastCommandAndOutput ?: it.lastCommandAndOutput,
                             secretPrompt = asked && !noSecret && activity != ShellActivity.READY,
                             // Programs that ask for marked pastes edit lines themselves, such as Claude Code or a shell in tmux.
@@ -232,7 +234,8 @@ class TerminalController(private val application: Application, private val scope
             }
             if (token == generation && _state.value.running) {
                 val display = currentScreen.display()
-                _state.update { if (it.display == null) it else it.copy(output = display.text.trimEnd(), display = display) }
+                val copyable = currentScreen.copyableOutput(current.activity)
+                _state.update { if (it.display == null) it else it.copy(output = display.text.trimEnd(), display = display, copyableOutput = copyable) }
             }
         }
     }

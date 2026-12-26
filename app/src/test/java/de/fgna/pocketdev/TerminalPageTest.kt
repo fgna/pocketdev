@@ -8,6 +8,7 @@ import de.fgna.pocketdev.ssh.LocalSshd
 import de.fgna.pocketdev.ui.PocketDevTheme
 import java.io.File
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import androidx.compose.runtime.getValue
@@ -27,6 +28,110 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class TerminalPageTest {
     @get:Rule val compose = createComposeRule()
+
+    /** #260: one tap copies command output without sending keys or disturbing the draft. */
+    @Test fun copiesTheLastOutputIncludingScrollbackAndARunningCommand() = LocalSshd().use { sshd ->
+        FakeAndroidKeyStore.install()
+        val app = RuntimeEnvironment.getApplication()
+        SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+        val vm = TerminalsViewModel(app)
+        vm.setTextField(true)
+        vm.add(TerminalPlace("t", "app", sshd.profile, sshd.home.path))
+        compose.setContent { PocketDevTheme { PtyTerminalScreen(vm) {} } }
+        val terminal = vm.state.value.selected!!.controller
+        val clipboard = app.getSystemService(android.content.ClipboardManager::class.java)
+        // SSH posts to Android's main looper separately from Compose's frame clock.
+        fun waitFor(condition: () -> Boolean) = compose.waitUntil(60_000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            condition()
+        }
+        fun copy(expected: String) {
+            compose.waitForIdle()
+            assertEquals("Live output before Copy", expected, terminal.state.value.copyableOutput)
+            compose.onNodeWithText("Copy").assertIsEnabled().performClick()
+            compose.waitForIdle()
+            waitFor { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == expected }
+            assertEquals(expected, clipboard.primaryClip!!.getItemAt(0).text.toString())
+        }
+        fun completed(expected: String) = waitFor {
+            terminal.state.value.activity == de.fgna.pocketdev.ssh.ShellActivity.READY && terminal.state.value.copyableOutput == expected
+        }
+        try {
+            waitFor { terminal.state.value.activity == de.fgna.pocketdev.ssh.ShellActivity.READY }
+            compose.onNodeWithText("Copy").assertIsNotEnabled()
+            terminal.sendLine("printf 'first output\\n'")
+            completed("first output\n")
+            copy("first output\n")
+            terminal.sendLine("printf '  second  \\n\\nlast '")
+            completed("  second  \n\nlast ")
+            compose.onNode(hasSetTextAction()).performTextInput("an unsent draft")
+            copy("  second  \n\nlast ")
+            compose.onNode(hasSetTextAction()).assert(hasText("an unsent draft"))
+
+            val longOutput = (1..80).joinToString("") { "line $it\n" }
+            terminal.sendLine("for i in {1..80}; do printf 'line %s\\n' \"\$i\"; done")
+            completed(longOutput)
+            copy(longOutput)
+
+            terminal.sendLine("printf 'in progress'; read -r reply; printf '\\nfinished\\n'")
+            waitFor { terminal.state.value.activity == de.fgna.pocketdev.ssh.ShellActivity.RUNNING && terminal.state.value.copyableOutput == "in progress" }
+            // The menu still has the previous completed command while Copy follows the live one.
+            val previous = requireNotNull(terminal.state.value.lastCommandAndOutput)
+            assertTrue(previous.endsWith(longOutput.trimEnd()))
+            compose.onNodeWithContentDescription("Copy terminal text").performClick()
+            compose.onNodeWithText("Last command and output").assertIsEnabled().performClick()
+            waitFor { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == previous }
+            copy("in progress")
+            assertEquals(de.fgna.pocketdev.ssh.ShellActivity.RUNNING, terminal.state.value.activity)
+            assertEquals("an unsent draft", terminal.draft.value)
+            // An echoed probe confirms the server has processed earlier writes and still waits in the same read.
+            terminal.send("probe")
+            waitFor { terminal.state.value.copyableOutput == "in progressprobe" }
+            assertEquals(de.fgna.pocketdev.ssh.ShellActivity.RUNNING, terminal.state.value.activity)
+            terminal.send("\r")
+            completed("in progressprobe\n\nfinished\n")
+
+            terminal.sendLine(":")
+            completed("")
+            compose.onNodeWithText("Copy").assertIsNotEnabled()
+            assertEquals("in progress", clipboard.primaryClip!!.getItemAt(0).text.toString())
+        } finally {
+            vm.close(vm.state.value.selectedId!!)
+        }
+    }
+
+    @Test fun copyWithUnknownStatusTakesTheWholeTerminal(): Unit = LocalSshd(options = "ForceCommand /bin/sh -i").use { sshd ->
+        FakeAndroidKeyStore.install()
+        val app = RuntimeEnvironment.getApplication()
+        SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+        val vm = TerminalsViewModel(app)
+        vm.setTextField(true)
+        vm.add(TerminalPlace("t", "app", sshd.profile, sshd.home.path))
+        compose.setContent { PocketDevTheme { PtyTerminalScreen(vm) {} } }
+        val terminal = vm.state.value.selected!!.controller
+        val clipboard = app.getSystemService(android.content.ClipboardManager::class.java)
+        try {
+            compose.waitUntil(60_000) { terminal.state.value.display != null }
+            // Set the prompt separately so the startup resize cannot clip the command under test.
+            terminal.sendLine("PS1='COPY-PROMPT> '")
+            compose.waitUntil(60_000) { terminal.state.value.copyableOutput.endsWith("COPY-PROMPT> ") }
+            compose.waitForIdle()
+            terminal.sendLine("printf 'unknown-output\\n'")
+            compose.waitUntil(60_000) {
+                terminal.state.value.copyableOutput.let { it.contains("\nunknown-output\n") && it.endsWith("COPY-PROMPT> ") }
+            }
+            compose.onNodeWithContentDescription("Terminal status: Unknown").assertExists()
+            compose.onNode(hasSetTextAction()).performTextInput("keep this")
+            val output = terminal.state.value.copyableOutput
+            assertTrue(output, output.contains("printf 'unknown-output\\n'"))
+            assertTrue(output.contains("\nunknown-output\n"))
+            compose.onNodeWithText("Copy").performClick()
+            compose.waitUntil(5_000) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == output }
+            compose.onNode(hasSetTextAction()).assert(hasText("keep this"))
+        } finally {
+            vm.close(vm.state.value.selectedId!!)
+        }
+    }
 
     private fun picture(name: String) = System.getenv("POCKETDEV_SCREENSHOTS")?.let { folder ->
         compose.waitForIdle()

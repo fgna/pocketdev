@@ -33,4 +33,39 @@ class TerminalCommandTranscriptTest {
         transcript.onActivity(ShellActivity.READY, screen)
         assertEquals(listOf("$ count") + (1..16).map { "line $it" }, transcript.lastCompleted?.lines())
     }
+
+    @Test fun clearAndNextCommandKeepTheTwoCopyActionsDistinct() {
+        val screen = TerminalScreen(20, 5)
+        val transcript = TerminalCommandTranscript()
+        transcript.onActivity(ShellActivity.READY, screen)
+        screen.consume("$ clear; echo something long\r\n")
+        transcript.onActivity(ShellActivity.RUNNING, screen)
+        screen.consume("\u001b[H\u001b[2Jvalue  \r\n")
+        transcript.onActivity(ShellActivity.READY, screen)
+        assertEquals("value  \n", screen.copyableOutput(ShellActivity.READY))
+        screen.consume("$ next\r\n")
+        transcript.onActivity(ShellActivity.RUNNING, screen)
+        screen.consume("new")
+        assertEquals("new", screen.copyableOutput(ShellActivity.RUNNING))
+        assertEquals("$ clear; echo something long\nvalue  ", transcript.lastCompleted)
+    }
+
+    @Test fun clearingAtThePromptMovesTheCommandStartWithoutAnotherReadyMarker() {
+        for (clear in listOf("\u001b[H\u001b[2J", "\u001b[2J\u001b[H", "\u001b[H\u001b[J")) {
+            val screen = TerminalScreen(32, 8)
+            val transcript = TerminalCommandTranscript()
+            transcript.onActivity(ShellActivity.READY, screen)
+            screen.consume("$ old\r\n")
+            transcript.onActivity(ShellActivity.RUNNING, screen)
+            screen.consume("one\r\ntwo\r\n")
+            transcript.onActivity(ShellActivity.READY, screen)
+            screen.consume("$ " + clear + "$ new\r\n")
+            transcript.onActivity(ShellActivity.RUNNING, screen)
+            assertEquals("$ old\none\ntwo", transcript.lastCompleted)
+            screen.consume("fresh\r\n")
+            transcript.onActivity(ShellActivity.READY, screen)
+            assertEquals("$ new\nfresh", transcript.lastCompleted)
+            assertEquals("fresh\n", screen.copyableOutput(ShellActivity.READY))
+        }
+    }
 }

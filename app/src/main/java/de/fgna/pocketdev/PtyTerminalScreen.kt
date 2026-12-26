@@ -254,21 +254,22 @@ private fun ColumnScope.TerminalPage(
         // Leaves room for a few lines of output above the keys.
         val keyboardHeight = (maxHeight - 200.dp).coerceIn(0.dp, TERMINAL_KEYBOARD_HEIGHT)
         Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            fun copyText(text: String) {
+                scope.launch {
+                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("PocketDev terminal", text)))
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                        Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Box(modifier = Modifier.weight(1f)) {
                     if (state.running) QuietButton(onClick = { onTextField(!useTextField) }) { Text(if (useTextField) "Type live" else "Use text field") }
+                    else SuggestedButton(state.error != null, onClick = vm::reconnect) { Text("Reconnect") }
                 }
                 TerminalStatus(state.running, state.activity, connecting = state.display == null)
-                if (!state.running) SuggestedButton(state.error != null, onClick = vm::reconnect) { Text("Reconnect") }
-                TerminalCopyMenu(state) { text ->
-                    scope.launch {
-                        clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("PocketDev terminal", text)))
-                        // Android 13 and later already show clipboard confirmation.
-                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-                            Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                }
+                QuietButton(enabled = state.copyableOutput.isNotEmpty(), onClick = { copyText(state.copyableOutput) }) { Text("Copy") }
+                TerminalCopyMenu(state, ::copyText)
             }
             state.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
             val tap = if (live) Modifier
