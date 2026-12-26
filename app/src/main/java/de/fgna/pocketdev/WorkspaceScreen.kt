@@ -48,6 +48,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
@@ -120,6 +121,7 @@ internal fun WorkspaceScreen(
     onBranch: (projectId: String, OwnBranch) -> Unit,
     onCopy: (String) -> Unit,
     onUnlockGitKey: () -> Unit,
+    onBranches: () -> Unit,
     onRefreshGitKey: () -> Unit,
     onIssueDraft: () -> Unit,
 ) {
@@ -349,6 +351,11 @@ internal fun WorkspaceScreen(
                 profile == null -> Text("Configure an SSH server to start.", style = MaterialTheme.typography.bodyMedium)
                 project == null -> NoProject(state, busy, onNavigate)
                 else -> {
+                    state.currentGitBranch?.let { branch ->
+                        QuietButton(onClick = onBranches, enabled = canConnect, modifier = Modifier.semantics { contentDescription = "Branch $branch, show branches" }) {
+                            Text("Branch · $branch ▾", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
                     if (details) ProjectDetails(state, project, status) { onRefreshStatus(project.id) }
                     else if (workflow?.running != true && status?.unclear == true) StatusSteps(status)
                     if (project.provider == GitProvider.Forgejo && state.repositories.forgejo == null) Text(RepositorySettings.MISSING, color = MaterialTheme.colorScheme.error)

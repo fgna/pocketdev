@@ -49,6 +49,7 @@ import de.fgna.pocketdev.artifact.SshArtifactRetriever
 import de.fgna.pocketdev.diagnostics.DiagnosticDraftBuilder
 import de.fgna.pocketdev.diagnostics.DiagnosticIssueDraft
 import de.fgna.pocketdev.project.ProjectConfig
+import de.fgna.pocketdev.branches.BranchesPage
 import de.fgna.pocketdev.overview.ProjectOverview
 import de.fgna.pocketdev.overview.Suggestion
 import de.fgna.pocketdev.ui.PocketDevTheme
@@ -79,6 +80,7 @@ fun PocketDevApp(
     onStop: () -> Unit = {},
 ) {
     val state by vm.state.collectAsState()
+    val branches by vm.branches.state.collectAsState()
     val context = LocalContext.current
     var issueDraft by remember(state.project?.id, state.project?.provider, state.project?.githubRepository, state.repositories) { mutableStateOf<DiagnosticIssueDraft?>(null) }
     val tunnelState by LocalPortForwardRuntime.state.collectAsState()
@@ -194,10 +196,14 @@ fun PocketDevApp(
                         save = vm::connectRepositories,
                     )
                     SettingsPage.NIGHTSHIFT -> NightshiftPage(state, nightshift, onNightshiftEnabled, onNightshiftServer, onNightshiftRefresh, onNightshiftModels, onNightshiftUpdate, onNavigate, onSettingsBack)
-                    SettingsPage.ABOUT -> AboutPage(onNavigate, onSettingsBack)
+                    SettingsPage.ABOUT -> AboutPage(state.servers, onNavigate, onSettingsBack)
                     SettingsPage.TUNNEL -> LocalPortForwardPage(state.profile, state.servers, state.hasStoredSecret, tunnelState, onNavigate, onSettingsBack)
                 }
-            } else WorkspaceScreen(
+            } else if (branches != null && branches?.projectId == state.project?.id) BranchesPage(
+                branches!!, busy = vm.checkoutBusy(branches!!.projectId), onSwitch = { withLanPermission { vm.switchBranch(it) } },
+                onRefresh = vm::openBranches, onBack = vm.branches::close,
+            ) else WorkspaceScreen(
+                onBranches = { withLanPermission { vm.openBranches() } },
                 state = state,
                 onTestSsh = { withLanPermission { vm.testSsh() } },
                 onTestForgejo = vm::testForgejo,

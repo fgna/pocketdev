@@ -116,7 +116,7 @@ internal fun OverviewContent(
                     }
                 }
                 fun rows(projects: List<ProjectOverview>) = items(projects, key = { it.projectId }) {
-                    ProjectRow(it, state.sort, suggested = it.projectId == summary.next?.projectId, onOpen, onGetApk, onUpdateServer, onChecks, onBranch)
+                    ProjectRow(it, state.sort, onOpen, onGetApk, onUpdateServer, onChecks, onBranch)
                 }
                 rows(summary.new)
                 rows(summary.unclear)
@@ -166,7 +166,7 @@ private fun Fold(title: String, detail: String?, expanded: Boolean, modifier: Mo
 /** One line for each project. Tapping it opens the project; everything else that is known about it is under the arrow. */
 @Composable
 private fun ProjectRow(
-    project: ProjectOverview, sort: OverviewSort, suggested: Boolean,
+    project: ProjectOverview, sort: OverviewSort,
     onOpen: (String) -> Unit, onGetApk: (projectId: String, app: ApkApp?) -> Unit, onUpdateServer: (String) -> Unit, onChecks: (String) -> Unit,
     onBranch: (String, OwnBranch) -> Unit,
 ) {
@@ -193,12 +193,13 @@ private fun ProjectRow(
                     else -> null
                 }?.takeIf { !details }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = quiet) }
             }
-            val branch = project.steps?.branch?.takeIf { it.next == line.action }
+            val branch = project.steps?.branch?.takeIf { it.next == line.action } ?: OwnBranch("main", Suggestion.PULL).takeIf { line.action == Suggestion.PULL }
+            // A button only appears if this project needs it, so it always stands out.
             when {
-                branch != null -> SuggestedButton(suggested, onClick = { onBranch(project.projectId, branch) }) { Text(branch.next.branchLabel) }
-                line.action == Suggestion.UPDATE_SERVER -> SuggestedButton(suggested, onClick = { onUpdateServer(project.projectId) }) { Text("Update server") }
+                branch != null -> SuggestedButton(true, onClick = { onBranch(project.projectId, branch) }) { Text(branch.next.branchLabel) }
+                line.action == Suggestion.UPDATE_SERVER -> SuggestedButton(true, onClick = { onUpdateServer(project.projectId) }) { Text("Update server") }
                 project.android && (line.action == Suggestion.GET_APK || line.action == Suggestion.INSTALL) ->
-                    SuggestedButton(suggested, onClick = { onGetApk(project.projectId, line.app) }) { Text("Get APK") }
+                    SuggestedButton(true, onClick = { onGetApk(project.projectId, line.app) }) { Text("Get APK") }
             }
             IconButton(onClick = { details = !details }, modifier = Modifier.semantics { contentDescription = if (details) "Hide details of ${project.name}" else "Details of ${project.name}" }) {
                 Text(if (details) "▴" else "▾", style = MaterialTheme.typography.titleLarge, color = quiet, modifier = Modifier.clearAndSetSemantics { })

@@ -208,8 +208,8 @@ private fun ColumnScope.TerminalPage(
                 Box(modifier = Modifier.weight(1f)) {
                     if (state.running) QuietButton(onClick = { onTextField(!useTextField) }) { Text(if (useTextField) "Type live" else "Use text field") }
                 }
-                TerminalStatus(state.running, state.activity)
-                if (!state.running) TextButton(onClick = vm::reconnect) { Text("Reconnect") }
+                TerminalStatus(state.running, state.activity, connecting = state.display == null)
+                if (!state.running) SuggestedButton(state.error != null, onClick = vm::reconnect) { Text("Reconnect") }
             }
             state.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
             val tap = if (live) Modifier
@@ -346,9 +346,10 @@ private fun styledTerminalText(display: TerminalDisplay, showCursor: Boolean) = 
 
 /** Says in words what the highlighted Ctrl-C key shows, and never calls a terminal ready without evidence. */
 @Composable
-internal fun TerminalStatus(connected: Boolean, activity: ShellActivity) {
+internal fun TerminalStatus(connected: Boolean, activity: ShellActivity, connecting: Boolean = false) {
     val status = when {
         !connected -> "Disconnected"
+        connecting -> "Connecting"
         activity == ShellActivity.RUNNING -> "Running"
         activity == ShellActivity.READY -> "Ready"
         else -> "Unknown"

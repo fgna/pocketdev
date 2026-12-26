@@ -21,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import de.fgna.pocketdev.ssh.SshProfile
+import de.fgna.pocketdev.ssh.SshVersions
 import de.fgna.pocketdev.ui.PocketDevHairlineSurface
 import de.fgna.pocketdev.ui.PocketDevPage
 import de.fgna.pocketdev.ui.QuietButton
@@ -64,6 +65,9 @@ internal fun ServersPage(
                         server.account + when (projects) { 0 -> ""; 1 -> " · 1 project"; else -> " · $projects projects" },
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (connection.sshStatus.state == CheckState.OK) SshVersions.of(server)?.let {
+                        Text("${it.software}\n${it.algorithms}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     if (state.servers.size > 1) FilterChip(
                         state.selectedServerId == server.id, { onSelect(server.id) }, { Text("Use for new projects and without a project") },
                     )
