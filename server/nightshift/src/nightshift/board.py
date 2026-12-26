@@ -20,7 +20,7 @@ from nightshift.config import EFFORTS, SUBSCRIPTIONS
 from nightshift.control import run_active
 from nightshift.github import GitHubError, has_label
 from nightshift.item import CLOSES, MARKER, WARNING, close_merged, leave_steps, own_steps, trusted
-from nightshift.quota import Quota, choice, choose, choose_models
+from nightshift.quota import Quota, choice, choose, choose_models, choose_reset
 from nightshift.records import record, records, results, share
 
 PAGE = Path(__file__).with_name("board.html")
@@ -29,14 +29,18 @@ SPARE_SECONDS = 600  # between two looks for spare capacity
 SPARE_PAUSE = 3600  # between two runs that start by themselves, so a lasting problem is not tried all the time
 READY = ("manual", "protected")  # reasons to stop with a tested and approved commit
 
-FOR_OWNER = re.compile(r"\s*(\[[^\]]*acceptance[^\]]*\]|(p\d\s+)?(acceptance|goal|outcome):)", re.I)
+FOR_OWNER = re.compile(r"\s*(\[[^\]]*\b(acceptance|goal|outcome)\b[^\]]*\]|(p\d\s+)?(acceptance\b[^:]{0,40}|goal|outcome):)", re.I)
+DEPENDS = re.compile(r"\b(?:depends on|blocked by)((?:(?:\s|,|and\b)*#\d+)+)", re.I)
 CRITERIA = re.compile(r"^\s*[-*] \[[ x]\] \S|^[#*\s]*(acceptance criteria|definition of done|akzeptanzkriterien)\b", re.I | re.M)
 
 
-def gap(item: dict) -> str:
+def gap(item: dict, others: set[int]) -> str:
     """What an issue lacks before an agent should try it, or nothing. Advice only: the owner can queue it anyway."""
     if FOR_OWNER.match(item["title"]):
         return "for you, not for an agent"
+    needed = {int(n) for found in DEPENDS.findall(item.get("body") or "") for n in re.findall(r"\d+", found)}
+    if waits := sorted(needed & others - {item["number"]}):
+        return "waits for " + " and ".join(f"#{n}" for n in waits)
     lacks = ["acceptance criteria"] * (not CRITERIA.search(item.get("body") or ""))
     lacks += ["an effort label"] * (not any(has_label(item, f"effort: {e}") for e in EFFORTS))
     return "lacks " + " and ".join(lacks) if lacks else ""
@@ -77,7 +81,7 @@ def cards(cfg, slug: str, opened: list[dict], closed: list[dict], last: dict, ru
             "pull_url": f"https://github.com/{slug}/pull/{pull}" if pull and not is_pull else "",
             "labels": sorted(n for n in names if not n.startswith(cfg.label)),
             "can_queue": column == "stopped" or (column == "open" and not note),
-            "gap": gap(item) if column == "open" and not is_pull else None,
+            "gap": gap(item, {i["number"] for i in opened}) if column == "open" and not is_pull else None,
             "ready": column == "stopped" and row.get("code") in READY and bool(pull),
             "question": column == "stopped" and row.get("code") == "question",
             "next": column == "queued" and f"{cfg.label}-next" in names,
@@ -155,9 +159,10 @@ class Board:
                 "day": {name: sum(r["outcome"] == name for r in recent) for name in ("merged", "stopped")}}
 
     def spare(self, waiting: bool, active: bool) -> dict:
-        """Whether runs start by themselves with spare capacity, and when and why the next one does."""
+        """Whether runs start by themselves with spare capacity, and when and why the next one does. The time is a number
+        in place of {at}, because the phone may be in another time zone."""
         chosen, now = control.spare(self.data), time.time()
-        found = {"on": chosen["on"], "ready": False, "note": ""}
+        found = {"on": chosen["on"], "ready": False, "note": "", "at": 0}
         if not chosen["on"] or active:
             return found
         times = Quota(self.cfg, self.data, spare=True).times(set())
@@ -168,12 +173,11 @@ class Board:
             note = "The weekly limits are not known yet. Start one run yourself."
         elif max(times[pair], chosen["after"]) <= now:
             found["ready"], name = True, pair[0].capitalize()
-            note = f"Starts within {SPARE_SECONDS // 60} minutes, because {name} has more left than time until its reset."
+            note = f"Starts within {SPARE_SECONDS // 60} minutes, because the week of {name} ends soon."
         elif chosen["after"] > times[pair]:
-            note = f"Pauses until {datetime.fromtimestamp(chosen['after']):%a %H:%M}."
+            note, found["at"] = "Pauses until {at}.", chosen["after"]
         else:
-            note = (f"Starts {datetime.fromtimestamp(times[pair]):%a %H:%M} if nothing else is used until then. "
-                    f"{pair[0].capitalize()} then has capacity to spare.")
+            note, found["at"] = f"Starts {{at}} to use up the week of {pair[0].capitalize()}, if nothing else is used until then.", times[pair]
         return {**found, "note": note}
 
     def start_spare(self) -> None:
@@ -235,8 +239,8 @@ class Board:
             raise ValueError(f"GitHub does not allow the merge now (state: {pull.get('mergeable_state')}).")
         self.gh.merge(slug, row["pull"], row["head"], f"{pull['title']} (#{row['pull']})")
         record(self.data, slug, {"number": number}, "merged", **{
-            k: row[k] for k in ("pull", "head", "implementer", "reviewer", "model", "effort", "used", "corrections",
-                                "minutes") if k in row})
+            k: row[k] for k in ("pull", "head", "implementer", "reviewer", "model", "effort", "used", "short",
+                                "corrections", "minutes") if k in row})
         close_merged(self.gh, self.cfg.label, slug, number, pull["head"]["ref"])
         self.forget(slug)
         leave_steps(self.gh, slug, row["pull"], row.get("steps", []))
@@ -282,6 +286,9 @@ def server(cfg, gh, data: Path) -> ThreadingHTTPServer:
     def models(body: dict) -> None:
         choose_models(cfg, data, *(get(body, key, str) for key in ("agent", "model", "review_model")),
                       get(body, "models", dict) if "models" in body else None)
+
+    def reset(body: dict) -> None:
+        choose_reset(data, get(body, "agent", str), get(body, "day", int), get(body, "at", str), get(body, "zone", str))
 
     def run(body: dict) -> None:
         (control.start if get(body, "start", bool) else control.stop)(data)
@@ -335,7 +342,8 @@ def server(cfg, gh, data: Path) -> ThreadingHTTPServer:
                     raise ValueError("Bad request")
                 body = json.loads(self.rfile.read(size))
                 action = {"/api/queue": queue, "/api/merge": merge, "/api/roles": roles, "/api/run": run,
-                          "/api/nightly": nightly, "/api/spare": spare, "/api/models": models}.get(self.path)
+                          "/api/nightly": nightly, "/api/spare": spare, "/api/models": models,
+                          "/api/reset": reset}.get(self.path)
                 if not action or not isinstance(body, dict):
                     raise ValueError("Bad request")
                 action(body)

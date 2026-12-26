@@ -42,11 +42,6 @@
             android:foregroundServiceType="dataSync" />
 
         <service
-            android:name=".LocalPortForwardService"
-            android:exported="false"
-            android:foregroundServiceType="dataSync" />
-
-        <service
             android:name=".nightshift.NightshiftWatchService"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />

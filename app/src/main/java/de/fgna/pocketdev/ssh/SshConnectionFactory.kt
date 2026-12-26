@@ -26,7 +26,7 @@ internal sealed interface SshProbeResult {
     data class Authenticated(val publicKeyFingerprint: String?) : SshProbeResult
 }
 
-/** Shared command/tunnel trust and authentication boundary. Discovery never authenticates. */
+/** Trust and sign-in for commands, terminals and transfers. Discovery never authenticates. */
 internal object SshConnectionFactory {
     fun connect(
         profile: SshProfile,

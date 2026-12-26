@@ -5,7 +5,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.runtime.rememberCoroutineScope
+import de.fgna.pocketdev.nightshift.Agent
 import de.fgna.pocketdev.nightshift.AgentModels
+import de.fgna.pocketdev.nightshift.WeeklyReset
 import de.fgna.pocketdev.nightshift.NightshiftState
 import de.fgna.pocketdev.project.ApkApps
 import kotlinx.coroutines.launch
@@ -69,6 +71,7 @@ fun PocketDevApp(
     onNightshiftServer: (String) -> Unit = {},
     onNightshiftRefresh: () -> Unit = {},
     onNightshiftModels: (AgentModels) -> Unit = {},
+    onNightshiftReset: (Agent, WeeklyReset?) -> Unit = { _, _ -> },
     onNightshiftInstall: () -> Unit = {},
     tabsWithNews: List<String> = emptyList(),
     onSettingsBack: () -> Unit = {},
@@ -85,7 +88,6 @@ fun PocketDevApp(
     val branches by vm.branches.state.collectAsState()
     val context = LocalContext.current
     var issueDraft by remember(state.project?.id, state.project?.provider, state.project?.githubRepository, state.repositories) { mutableStateOf<DiagnosticIssueDraft?>(null) }
-    val tunnelState by LocalPortForwardRuntime.state.collectAsState()
     val scope = rememberCoroutineScope()
     var pendingNetworkAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var lanPermissionAsked by rememberSaveable { mutableStateOf(false) }
@@ -154,7 +156,7 @@ fun PocketDevApp(
                 if (settingsPage == SettingsPage.MENU) BackHandler { onNavigate("Workspace") }
                 when (settingsPage) {
                     SettingsPage.MENU -> SettingsMenu(
-                        state, tunnelState, nightshift, openTerminals, usePocketDevKeyboard,
+                        state, nightshift, openTerminals, usePocketDevKeyboard,
                         onPocketDevKeyboard, onNavigate, onSetup = vm::openSetup,
                     )
                     SettingsPage.PROJECTS -> ProjectsPage(
@@ -197,9 +199,8 @@ fun PocketDevApp(
                         dismiss = onSettingsBack,
                         save = vm::connectRepositories,
                     )
-                    SettingsPage.NIGHTSHIFT -> NightshiftPage(state, nightshift, onNightshiftEnabled, onNightshiftNotify, onNightshiftServer, onNightshiftRefresh, onNightshiftModels, onNightshiftInstall, onNavigate, onSettingsBack)
+                    SettingsPage.NIGHTSHIFT -> NightshiftPage(state, nightshift, onNightshiftEnabled, onNightshiftNotify, onNightshiftServer, onNightshiftRefresh, onNightshiftModels, onNightshiftReset, onNightshiftInstall, onNavigate, onSettingsBack)
                     SettingsPage.ABOUT -> AboutPage(state.servers, onNavigate, onSettingsBack)
-                    SettingsPage.TUNNEL -> LocalPortForwardPage(state.profile, state.servers, state.hasStoredSecret, tunnelState, onNavigate, onSettingsBack)
                 }
             } else if (branches != null && branches?.projectId == state.project?.id) BranchesPage(
                 branches!!, busy = vm.checkoutBusy(branches!!.projectId), onSwitch = { withLanPermission { vm.switchBranch(it) } },

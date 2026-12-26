@@ -1,5 +1,8 @@
 package de.fgna.pocketdev.nightshift
 
+import java.time.DayOfWeek
+import java.time.ZoneId
+import java.time.format.TextStyle
 import java.util.Locale
 import kotlin.math.roundToInt
 import org.json.JSONArray
@@ -50,10 +53,16 @@ data class Results(val title: String, val items: Int, val merged: Int, val corre
 fun Double.brief(): String = String.format(Locale.ROOT, "%.1f", this).removeSuffix(".0")
 
 /** One limit of a subscription. */
-data class QuotaWindow(val name: String, val used: Float, val resetsAtMs: Long?)
+data class QuotaWindow(val name: String, val used: Float, val resetsAtMs: Long?, val setByOwner: Boolean = false)
+
+/** When the week of a subscription is reset, set by the owner: [at] as HH:MM, always in the same time [zone]. */
+data class WeeklyReset(val day: DayOfWeek, val at: String, val zone: String = ZoneId.systemDefault().id) {
+    /** Names the time zone only if this phone is in another one now. */
+    val inWords: String get() = "${day.getDisplayName(TextStyle.SHORT, Locale.getDefault())} $at" + if (zone == ZoneId.systemDefault().id) "" else ", $zone"
+}
 
 /** [maxUsd] is only set for an agent that is paid per use. */
-data class Agent(val id: String, val windows: List<QuotaWindow>, val usd: Double, val maxUsd: Double?, val readAtMs: Long? = null) {
+data class Agent(val id: String, val windows: List<QuotaWindow>, val usd: Double, val maxUsd: Double?, val readAtMs: Long? = null, val reset: WeeklyReset? = null) {
     val label = when (id) { "claude" -> "Claude"; "codex" -> "Codex"; "local" -> "Local model"; "openrouter" -> "OpenRouter"; else -> id }
 
     /** The limits that are used up. One that has been reset since the board was read counts no more. */
@@ -81,8 +90,8 @@ data class AgentModels(
     }
 }
 
-/** Runs that start by themselves before capacity expires. [note] says when and why the next one does. */
-data class SpareStart(val on: Boolean, val note: String)
+/** Runs that start by themselves before capacity expires. [note] says when and why the next one does, with [atMs] in place of {at}. */
+data class SpareStart(val on: Boolean, val note: String, val atMs: Long = 0)
 
 /** What only the owner can do after merges in [repository]. It is collected in issue [number] and blocks nothing. */
 data class OwnerSteps(val repository: String, val number: Int, val count: Int) {
@@ -202,7 +211,7 @@ data class NightshiftBoard(
                 byRepository = json.optJSONObject("results")?.optJSONArray("repos")?.objects()?.map { results(it, it.optString("repo").substringAfter('/')) }.orEmpty(),
                 version = json.optString("version"),
                 ownerSteps = json.optJSONArray("steps").objects().map { OwnerSteps(it.getString("repo"), it.getInt("number"), it.getInt("count")) },
-                spare = json.optJSONObject("spare")?.let { SpareStart(it.optBoolean("on"), it.optString("note")) } ?: SpareStart(false, ""),
+                spare = json.optJSONObject("spare")?.let { SpareStart(it.optBoolean("on"), it.optString("note"), (it.optDouble("at", 0.0) * 1000).toLong()) } ?: SpareStart(false, ""),
             )
         }
 
@@ -230,11 +239,13 @@ data class NightshiftBoard(
                 QuotaWindow(
                     window.optString("name"), window.optDouble("used", 0.0).toFloat(),
                     window.optDouble("resets").takeUnless { it.isNaN() || it <= 0 }?.let { (it * 1000).toLong() },
+                    window.optBoolean("set"),
                 )
             },
             usd = value.optDouble("usd", 0.0),
             maxUsd = value.number("max_usd"),
             readAtMs = value.number("at")?.let { (it * 1000).toLong() },
+            reset = value.optJSONObject("reset")?.let { WeeklyReset(DayOfWeek.of(it.getInt("day")), it.getString("at"), it.getString("zone")) },
         )
 
         private fun JSONArray?.objects(): List<JSONObject> = this?.let { array -> List(array.length()) { array.getJSONObject(it) } }.orEmpty()

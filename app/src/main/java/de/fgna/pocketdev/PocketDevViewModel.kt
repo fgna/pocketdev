@@ -185,6 +185,8 @@ data class PocketDevState(
     val editorTrustedFingerprint: String? = null,
     val projects: List<ProjectConfig> = emptyList(),
     val project: ProjectConfig? = null,
+    /** The last opened first. May name deleted projects. */
+    val recentProjectIds: List<String> = emptyList(),
     val sessions: Map<String, ProjectSessionState> = emptyMap(),
     val tabSelection: WorkspaceTabSelection = WorkspaceTabSelection(emptyList(), null),
     val pendingApkChoices: List<String> = emptyList(),
@@ -257,7 +259,7 @@ data class PocketDevState(
             currentWorkingDirectory != null
 
     val command: CommandUiState
-        get() = commandSessionId?.let { sessions[it]?.command } ?: CommandUiState(command = "pwd")
+        get() = commandSessionId?.let { sessions[it]?.command } ?: CommandUiState()
 
     val workflow: ApkWorkflow?
         get() = activeTabId?.let { sessions[it]?.workflow }
@@ -462,7 +464,6 @@ class PocketDevViewModel(
         }
         val session = serverSessionId(serverId)
         if (state.sessions[session]?.command?.running == true) return "Stop the command on ${server.label} first."
-        LocalPortForwardService.stop(getApplication(), serverId)
         repository.remove(serverId)
         val selected = repository.load().selectedId
         updateState {
@@ -659,7 +660,6 @@ class PocketDevViewModel(
             updateState { it.copy(editor = it.editor.copy(error = "Wait for the running commands and downloads on this server first.")) }
             return false
         }
-        LocalPortForwardService.stop(getApplication(), profile.id)
         runCatching { repository.save(profile, editor.secret.ifBlank { null }) }.onFailure {
             updateState { it.copy(editor = it.editor.copy(error = "Could not store the credentials securely on this device.")) }
             return false
@@ -677,7 +677,7 @@ class PocketDevViewModel(
                     workingDirectory = it.projects.firstOrNull { project -> project.id == projectId }?.remotePath,
                     gitBranch = null, artifact = ArtifactDownloadState(), workflow = null,
                 )
-            } + if (known) emptyMap() else mapOf(serverSessionId(profile.id) to ProjectSessionState(command = CommandUiState(command = "pwd")))
+            } + if (known) emptyMap() else mapOf(serverSessionId(profile.id) to ProjectSessionState())
             updated.copy(
                 sessions = sessions,
                 project = displayProject(it.projects.firstOrNull { project -> project.id == it.tabSelection.activeTab?.projectId }, sessions, it.activeTabId),
@@ -988,7 +988,7 @@ class PocketDevViewModel(
             )
         }
         clearPersistedSession(tabId)
-        persistTabs(next)
+        persistTabs(next, opened = false)
         checkCurrentServer()
     }
 
@@ -1023,7 +1023,7 @@ class PocketDevViewModel(
         serverUpdateStore.delete(projectId)
         CheckRunStore(getApplication()).delete(projectId)
         AcceptanceStore(getApplication()).delete(projectId)
-        persistTabs(tabs)
+        persistTabs(tabs, opened = false)
         checkCurrentServer()
     }
 
@@ -1925,7 +1925,7 @@ class PocketDevViewModel(
         val wasRunning = savedStateHandle.get<Boolean>(prefix + "running") == true
         return ProjectSessionState(
             command = CommandUiState(
-                command = savedStateHandle.get<String>(prefix + "command") ?: if (isServerSession(projectId)) "pwd" else "",
+                command = savedStateHandle.get<String>(prefix + "command").orEmpty(),
                 executedCommand = savedStateHandle.get<String>(prefix + "executedCommand"),
                 running = false,
                 stdout = savedStateHandle.get<String>(prefix + "stdout").orEmpty(),
@@ -1985,7 +1985,9 @@ class PocketDevViewModel(
         return WorkspaceTabSelection(emptyList(), null)
     }
 
-    private fun persistTabs(tabs: WorkspaceTabSelection) {
+    /** Another tab that comes up because one was closed does not count as opened. */
+    private fun persistTabs(tabs: WorkspaceTabSelection, opened: Boolean = true) {
+        if (opened) tabs.activeTab?.let { tab -> projectRepository.remember(tab.projectId).let { ids -> updateState { it.copy(recentProjectIds = ids) } } }
         savedStateHandle["tabs.ids"] = ArrayList(tabs.tabs.map { it.id })
         savedStateHandle["tabs.projects"] = ArrayList(tabs.tabs.map { it.projectId })
         savedStateHandle["tabs.titles"] = ArrayList(tabs.tabs.map { it.customTitle.orEmpty() })
@@ -2012,6 +2014,7 @@ class PocketDevViewModel(
             connections = stored.servers.associate { it.id to ServerConnection(hasSecret = !repository.loadSecret(it.id).isNullOrEmpty()) },
             selectedServerId = stored.selectedId,
             projects = projectCollection.projects,
+            recentProjectIds = projectRepository.recent(),
             project = displayProject(projectCollection.projects.firstOrNull { it.id == tabs.activeTab?.projectId }, sessions, tabs.activeTabId),
             sessions = sessions,
             tabSelection = tabs,

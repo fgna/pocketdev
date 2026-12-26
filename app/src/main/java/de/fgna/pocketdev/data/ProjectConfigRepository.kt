@@ -48,6 +48,12 @@ class ProjectConfigRepository(context: Context) {
         return current.copy(activeProjectId = projectId)
     }
 
+    /** The last opened project first. Before anything was remembered, only the last used one is known. */
+    fun recent(): List<String> = prefs.getString(KEY_RECENT, null)?.lines() ?: listOfNotNull(prefs.getString(KEY_ACTIVE_PROJECT_ID, null))
+
+    fun remember(projectId: String): List<String> = (listOf(projectId) + recent()).distinct().take(MAX_RECENT)
+        .also { prefs.edit().putString(KEY_RECENT, it.joinToString("\n")).apply() }
+
     fun delete(projectId: String): ProjectCollection {
         val current = load()
         val projects = current.projects.filterNot { it.id == projectId }
@@ -110,6 +116,8 @@ class ProjectConfigRepository(context: Context) {
     private companion object {
         const val KEY_PROJECTS = "projects.v1"
         const val KEY_ACTIVE_PROJECT_ID = "activeProjectId"
+        const val KEY_RECENT = "recentProjectIds"
+        const val MAX_RECENT = 10
         const val KEY_MIGRATED = "legacyMigrated"
     }
 }

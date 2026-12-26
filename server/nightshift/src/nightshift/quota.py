@@ -8,8 +8,11 @@ import select
 import subprocess
 import time
 from dataclasses import replace
+from datetime import datetime, timedelta
+from math import ceil
 from pathlib import Path
 from statistics import median
+from zoneinfo import ZoneInfo
 
 from nightshift.agents import Unavailable, window
 from nightshift.config import OPENCODE, PAID, SUBSCRIPTIONS, Config, check_models, stored
@@ -17,6 +20,7 @@ from nightshift.records import records
 
 ROLES = ("implementer", "reviewer")
 WEEK, SHORT = 10080, 300  # minutes of the windows of a subscription
+WEEK_SECONDS = WEEK * 60
 DAY = 86400  # so long before its reset, the reserve of the week starts to shrink, because it would expire
 FIT = 75  # with so much left, an item may start whatever earlier ones took
 CODEX_SECONDS = 8  # Codex answers without using a model
@@ -99,12 +103,39 @@ class Quota:
             self.refresh()  # Codex names its reset only here
             until = max([w["resets"] for w in self.windows(provider) if w["used"] >= 100 and w["resets"]],
                         default=until)
+        elif own := self.own_reset(provider, time.time()):
+            until = min(until, own)  # the reported time may be too late
         self.blocked[provider] = max(until, time.time() + 300)  # never retry in a tight loop
 
+    def own_reset(self, provider: str, after: float) -> float:
+        """The first weekly reset after a time, if the owner has set one: always at the same local time, also when the
+        clocks change. Otherwise 0."""
+        if not (own := stored(self.data / "weeks.json", {}).get(provider)):
+            return 0
+        local = datetime.fromtimestamp(after, ZoneInfo(own["zone"]))
+        hour, minute = map(int, own["at"].split(":"))
+        first = local.replace(hour=hour, minute=minute, second=0, microsecond=0, fold=0)
+        first += timedelta(days=(own["day"] - local.isoweekday()) % 7)
+        return (first if first.timestamp() > after else first + timedelta(days=7)).timestamp()
+
     def windows(self, provider: str) -> list[dict]:
-        now = time.time()
-        return [{**w, "used": 0, "resets": 0} if w["resets"] and w["resets"] <= now else w
-                for w in self.snapshot(provider).get("windows", [])]
+        """What is used, and when it is reset. After a reset nothing is used, until the subscription says otherwise."""
+        now, seen, found = time.time(), self.snapshot(provider), []
+        for w in seen.get("windows", []):
+            again = 0
+            if w["minutes"] == WEEK and (first := self.own_reset(provider, seen["at"])):
+                w, again = {**w, "resets": first, "set": True}, self.own_reset(provider, now)
+            elif w["minutes"] == WEEK and w["resets"]:
+                again = w["resets"] + max(0, (now - w["resets"]) // WEEK_SECONDS + 1) * WEEK_SECONDS
+            found.append({**w, "used": 0, "resets": again} if w["resets"] and w["resets"] <= now else w)
+        return found
+
+    def planned(self, provider: str) -> list[dict]:
+        """The windows to plan with. Claude tells its limits only while it works, and the owner may have used a limit
+        reset since. So on the last day of the week, one item is tried instead of trusting an old value."""
+        old = self.only_spare and provider == "claude" and time.time() - self.snapshot(provider).get("at", 0) > DAY
+        return [{**w, "used": 0} if old and w["minutes"] == WEEK and 0 < w["resets"] - time.time() < DAY else w
+                for w in self.windows(provider)]
 
     def state(self) -> dict[tuple[str, int], dict]:
         """The windows of all subscriptions, where they are known."""
@@ -153,30 +184,29 @@ class Quota:
         times = [self.blocked.get(provider, 0)]
         if provider in PAID and self.snapshot(provider).get("usd", 0) >= getattr(self.cfg, provider).max_usd:
             times.append(float("inf"))
-        times += [self.opens(w, need) for w in self.windows(provider)]
+        times += [self.opens(w, need) for w in self.planned(provider)]
         return max(times) if max(times) > time.time() else 0
 
     def expiring_at(self, provider: str) -> float:
-        """0 if more of the week's capacity is left than time until its reset, not counting what is kept of the
-        reserve. Otherwise when that will be so if nothing else is used, or infinity if the weekly limit is not known."""
-        now, week = time.time(), WEEK * 60
-        for w in self.snapshot(provider).get("windows", []):
+        """When a run has to start so that what is left of the week just fits into the 5-hour windows before its reset:
+        0 for now, or infinity if the weekly limit is not known."""
+        rows = [r for r in records(self.data) if r.get("short", {}).get(provider) and provider in r.get("used", {})][-20:]
+        week, short = (sum(r[key][provider] for r in rows) for key in ("used", "short"))
+        # How much of the week a full 5-hour window takes, less the reserve. Too little only means an early start.
+        share = min(1, max(0.05, week / short if short >= 50 else 0.1)) * (100 - self.cfg.reserve)
+        for w in self.planned(provider):
             if w["minutes"] == WEEK and w["resets"]:
-                passed = max(0, (now - w["resets"]) // week + 1)  # an old snapshot: the weeks since are not used yet
-                left, reserve = 100 - (0 if passed else w["used"]), self.cfg.reserve
-                part = max((left - reserve) / 100, 0)  # of the week; on the last day the reserve shrinks with it
-                part = part if part * week >= DAY else left / (100 + reserve * week / DAY)
-                at = w["resets"] + passed * week - part * week
-                return at if at > now else 0
+                at = w["resets"] - ceil(max(0, 100 - w["used"]) / share) * SHORT * 60
+                return at if at > time.time() else 0
         return float("inf")
 
     def spare(self, provider: str) -> float:
-        """Capacity left compared to the time left. Above 1, some of it would expire unused."""
-        scores = [1.0]  # nothing known: neutral
-        if windows := self.windows(provider):
-            scores = [(100 - w["used"]) / 100 / min(1, max(0.02, (w["resets"] - time.time()) / 60 / w["minutes"]))
-                      if w["resets"] else 1.0 for w in windows]
-        return min(scores)
+        """What is left of the week compared to the time left. Above 1, some of it would expire unused. The 5-hour
+        window has no say: it only decides whether an item fits now."""
+        for w in self.planned(provider):
+            if w["minutes"] == WEEK and w["resets"]:
+                return (100 - w["used"]) / 100 / min(1, max(0.02, (w["resets"] - time.time()) / WEEK_SECONDS))
+        return 1.0  # not known: neutral
 
     def times(self, authors: set[str], effort: str | None = None) -> dict[tuple[str, str], float]:
         """Every possible implementer and reviewer, and when they may start: 0 for now."""
@@ -195,7 +225,7 @@ class Quota:
 
         `authors` already worked on the branch. They review it only with their other `review_model`, and only if
         no other subscription is free. Subscriptions come before a local model, and that
-        comes before paid models. The subscription with the most spare capacity implements, because that needs far
+        comes before paid models. The subscription with the most to spare of its week implements, because that needs far
         more than a review. With `effort`, the item must also fit into what is left.
         """
         self.refresh()
@@ -215,7 +245,8 @@ class Quota:
     def overview(self) -> dict:
         return {name: {"windows": self.windows(name), "usd": self.snapshot(name).get("usd", 0),
                        "max_usd": getattr(self.cfg, name).max_usd if name in PAID else None,
-                       "at": self.snapshot(name).get("at")} for name in self.cfg.providers()}
+                       "at": self.snapshot(name).get("at"),
+                       "reset": stored(self.data / "weeks.json", {}).get(name)} for name in self.cfg.providers()}
 
 
 def choice(cfg: Config, data: Path) -> dict[str, str]:
@@ -255,3 +286,17 @@ def choose_models(cfg: Config, data: Path, name: str, model: str, review_model: 
     old = stored(data / "models.json", {})
     (data / "models.json").write_text(json.dumps({**old, name: {**old.get(name, {}), **wanted}}))
     setattr(cfg, name, settings)
+
+
+def choose_reset(data: Path, name: str, day: int, at: str, zone: str) -> None:
+    """The weekly reset of a subscription as weekday (Monday is 1), time and time zone. Without a time, the reported
+    one counts again."""
+    if name not in SUBSCRIPTIONS or not (at == "" or 1 <= day <= 7 and re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", at, re.ASCII)):
+        raise ValueError("This is not a weekday and a time like 09:00.")
+    try:
+        at and ZoneInfo(zone)
+    except (KeyError, ValueError, OSError):
+        raise ValueError(f"The server does not know the time zone {zone[:50]}.") from None
+    others = {key: own for key, own in stored(data / "weeks.json", {}).items() if key != name}
+    own = {name: {"day": day, "at": at, "zone": zone}} if at else {}
+    (data / "weeks.json").write_text(json.dumps({**others, **own}))

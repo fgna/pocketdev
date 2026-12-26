@@ -134,7 +134,7 @@ function drawAgents() {
     }
     for (const w of quota.windows) {
       const reset = w.resets ? ", resets " + new Date(w.resets * 1000).toLocaleString([],
-        {weekday: "short", hour: "2-digit", minute: "2-digit"}) : "";
+        {weekday: "short", hour: "2-digit", minute: "2-digit"}) + (w.set ? " (set by you)" : "") : "";
       rows.push([`${NAMES[name]}, ${w.name}: ${Math.round(100 - w.used)} % left${reset}`, 100 - w.used, 100]);
     }
   }
@@ -158,7 +158,8 @@ function drawAgents() {
 function drawRun() {
   const {active, status} = state.run, button = $("#run button");
   const night = state.nightly ? `Next run tonight at ${state.nightly}` : "No run is active";
-  $("#run p").textContent = active ? status || "Running" : [night, state.spare.note].filter(Boolean).join(". ");
+  $("#run p").textContent = active ? status || "Running" : [night, state.spare.note.replace("{at}",
+    new Date(state.spare.at * 1000).toLocaleString([], {weekday: "short", hour: "2-digit", minute: "2-digit"}))].filter(Boolean).join(". ");
   button.textContent = active ? "Stop" : "Start now";
   button.className = active ? "" : "primary";
   button.disabled = false;

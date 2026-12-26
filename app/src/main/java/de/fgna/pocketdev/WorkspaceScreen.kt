@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -77,7 +78,6 @@ import de.fgna.pocketdev.project.RepositorySettings
 import de.fgna.pocketdev.project.WorkspaceTabSelection
 import de.fgna.pocketdev.project.WorkspaceTabs
 import de.fgna.pocketdev.ui.HEADER_HEIGHT
-import de.fgna.pocketdev.ui.PocketDevCompactMeta
 import de.fgna.pocketdev.ui.PocketDevHairlineSurface
 import de.fgna.pocketdev.ui.PocketDevTabs
 import de.fgna.pocketdev.ui.QuietButton
@@ -206,10 +206,10 @@ internal fun WorkspaceScreen(
         state.sshStatus.state == CheckState.FAILED -> "SSH not connected"
         profile == null -> "SSH setup required"
         !state.hasStoredSecret -> "SSH credentials required"
-        project == null -> "Server only"
         status != null && status.checking && status.checkedAtMs == null -> "Checking…"
         status != null -> (if (status.status == OverviewStatus.CURRENT) "✓ " else "") + status.headline
         state.sshStatus.state == CheckState.CHECKING -> "Checking SSH"
+        project == null -> state.sshStatus.label
         else -> "Ready"
     }
     val tabTitle = WorkspaceTabs.labels(state.tabSelection.tabs, state.projects).firstOrNull { it.tabId == state.activeTabId }?.title ?: "PocketDev"
@@ -309,7 +309,7 @@ internal fun WorkspaceScreen(
                                     modifier = Modifier.weight(1f),
                                     placeholder = {
                                         Text(
-                                            state.currentWorkingDirectory?.takeUnless { elsewhere }?.let { "Command in $it" } ?: "Command",
+                                            state.currentWorkingDirectory?.takeUnless { elsewhere || project == null && execution.executedCommand == null }?.let { "Command in $it" } ?: "Command",
                                             style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
                                         )
                                     },
@@ -332,14 +332,15 @@ internal fun WorkspaceScreen(
                         }
                     }
                 }
-                BottomProjectTabs(
+                if (state.tabSelection.tabs.isEmpty()) Surface(modifier = Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surface) { Spacer(Modifier.navigationBarsPadding()) }
+                else BottomProjectTabs(
                     projects = state.projects,
                     tabs = state.tabSelection,
                     sessions = state.sessions,
                     onSelect = onSelectProject,
                     onOpenTab = onOpenTab,
                     news = tabsWithNews,
-                    onAddProject = { onNavigate(SettingsPage.PROJECTS.title) },
+                    onProjects = { onNavigate(SettingsPage.PROJECTS.title) },
                 )
             }
         },
@@ -351,7 +352,7 @@ internal fun WorkspaceScreen(
             ConnectionAttentionCard(state, onTestSsh, onConfigure, onTestForgejo) { onNavigate(SettingsPage.GIT.title) }
             when {
                 profile == null -> Text("Configure an SSH server to start.", style = MaterialTheme.typography.bodyMedium)
-                project == null -> NoProject(state, busy, onNavigate)
+                project == null -> NoProject(state, busy, onOpenTab, onNavigate)
                 else -> {
                     state.currentGitBranch?.let { branch ->
                         QuietButton(onClick = onBranches, enabled = canConnect, modifier = Modifier.semantics { contentDescription = "Branch $branch, show branches" }) {
@@ -400,18 +401,24 @@ private fun ConfirmRun(name: String, what: String, enabled: Boolean, onDismiss: 
 )
 
 @Composable
-private fun NoProject(state: PocketDevState, busy: Boolean, onNavigate: (String) -> Unit) {
-    PocketDevCompactMeta("Server", state.profile?.description.orEmpty())
-    Text(
-        if (state.projects.isEmpty()) "Git hosting is optional. Add a project later for one-tap actions." else "No project is open. Choose one in the overview.",
-        style = MaterialTheme.typography.bodyMedium,
-    )
-    if (state.hasStoredSecret && !state.terminalAvailable && !busy) {
-        Text("Run pwd below to verify the server and enable the terminal.", style = MaterialTheme.typography.bodySmall)
+private fun NoProject(state: PocketDevState, busy: Boolean, onOpenProject: (String) -> Unit, onNavigate: (String) -> Unit) {
+    val recent = state.recentProjectIds.mapNotNull { id -> state.projects.firstOrNull { it.id == id } }.take(3)
+    if (state.projects.isEmpty()) {
+        Text("Commands and the terminal also work without a project.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        // The connection comes first, and typing a command makes Run the next step.
+        SuggestedButton(state.sshStatus.state == CheckState.OK && state.command.command.isBlank() && !busy, onClick = { onNavigate(SettingsPage.PROJECTS.title) }, enabled = !busy) { Text("Add a project") }
+    } else PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth()) {
+        Column {
+            recent.forEach { project ->
+                Entry(project.name) { onOpenProject(project.id) }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
+            Entry("All projects") { onNavigate("Overview") }
+        }
     }
-    if (state.terminalAvailable) OutlinedButton(onClick = { onNavigate("Terminal") }) { Text("Open SSH terminal") }
-    if (state.projects.isEmpty()) OutlinedButton(onClick = { onNavigate(SettingsPage.PROJECTS.title) }, enabled = !busy) { Text("Projects") }
-    else Button(onClick = { onNavigate("Overview") }) { Text("Open a project") }
+    PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth()) {
+        Entry("Terminal", state.profile?.label.orEmpty(), enabled = state.terminalAvailable) { onNavigate("Terminal") }
+    }
 }
 
 /** Only needed to compare or look something up. */
@@ -509,7 +516,7 @@ internal fun Output(state: PocketDevState, output: String, onCopy: (String) -> U
             VpnSettingsButton()
         }
     }
-    if (output.isBlank()) Text("No output yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (output.isBlank()) { if (result.isNotEmpty()) Text("No output yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     else SelectionContainer { Text(output, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
 }
 
@@ -538,7 +545,7 @@ private fun BottomProjectTabs(
     news: List<String>,
     onSelect: (String) -> Unit,
     onOpenTab: (String) -> Unit,
-    onAddProject: () -> Unit,
+    onProjects: () -> Unit,
 ) {
     val titles = WorkspaceTabs.labels(tabs.tabs, projects)
     Surface(modifier = Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surface, tonalElevation = 3.dp, shadowElevation = 6.dp) {
@@ -570,8 +577,7 @@ private fun BottomProjectTabs(
                 if (currentProjectId != null) {
                     OutlinedButton(onClick = { onOpenTab(currentProjectId) }) { Text("+ Tab") }
                 }
-                if (projects.isEmpty()) TextButton(onClick = onAddProject) { Text("Add project") }
-                else QuietButton(onClick = onAddProject) { Text("Projects") }
+                QuietButton(onClick = onProjects) { Text("Projects") }
             }
         }
     }

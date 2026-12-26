@@ -27,6 +27,7 @@ import de.fgna.pocketdev.nightshift.OwnerSteps
 import de.fgna.pocketdev.nightshift.NightshiftScripts
 import de.fgna.pocketdev.nightshift.QuotaWindow
 import de.fgna.pocketdev.nightshift.Substitute
+import de.fgna.pocketdev.nightshift.WeeklyReset
 import de.fgna.pocketdev.project.ProjectConfig
 import de.fgna.pocketdev.ssh.LocalSshd
 import de.fgna.pocketdev.ssh.SshjCommandExecutor
@@ -91,6 +92,9 @@ class NightshiftTest {
         var readAt: Long? = null
         val monday = (System.currentTimeMillis() / 1000 + 3 * 86_400)
         @Volatile var nightly = ""
+        val spareAt = monday + 3_600
+        /** What the owner has set for Codex. */
+        var reset: JSONObject? = null
         /** Null for versions that do not tell what an item costs. */
         var results: JSONObject? = JSONObject().put("weeks", JSONArray()).put("models", JSONArray())
         /** Null for versions that cannot start by themselves before capacity expires. */
@@ -121,7 +125,7 @@ class NightshiftTest {
             val windows = JSONArray().put(JSONObject().put("name", "5 h").put("used", 40.0).put("resets", 1_800_000_000)).put(JSONObject().put("name", "week").put("used", 71.0).put("resets", JSONObject.NULL))
             fun agent(windows: JSONArray) = JSONObject().put("windows", windows).put("usd", 0).put("max_usd", JSONObject.NULL)
             return JSONObject().put("version", NightshiftPackage.of(app).version).put("cards", JSONArray(cards)).put("repos", JSONArray(repositories.readLines())).put("errors", JSONArray())
-                .put("quota", JSONObject().put("claude", agent(windows).put("at", readAt ?: JSONObject.NULL)).put("codex", agent(if (codexUsed == 0.0) JSONArray() else JSONArray().put(JSONObject().put("name", "week").put("used", codexUsed).put("resets", monday)))))
+                .put("quota", JSONObject().put("claude", agent(windows).put("at", readAt ?: JSONObject.NULL)).put("codex", agent(if (codexUsed == 0.0) JSONArray() else JSONArray().put(JSONObject().put("name", "week").put("used", codexUsed).put("resets", monday).put("set", reset != null))).put("reset", reset ?: JSONObject.NULL)))
                 .put("roles", roles).put("models", models).put("nightly", nightly).put("spare", spare).put("results", results).put("day", JSONObject().put("merged", 2).put("stopped", 1))
                 .put("run", JSONObject().put("active", active).put("status", if (active) "me/app issue #1: testing" else ""))
         }
@@ -132,7 +136,8 @@ class NightshiftTest {
                 "/api/run" -> active = body.getBoolean("start") && !endsAtOnce
                 "/api/roles" -> if (body.getString("implementer") == body.getString("reviewer") && models.optJSONObject(body.getString("reviewer"))?.optString("review_model").isNullOrEmpty()) return 400 to JSONObject().put("error", "To review its own work, claude needs a review_model.") else roles = body
                 "/api/models" -> models.put(body.getString("agent"), JSONObject().put("model", body.getString("model")).put("review_model", body.getString("review_model")).put("models", body.optJSONObject("models")))
-                "/api/spare" -> spare = JSONObject().put("on", body.getBoolean("on")).put("note", if (body.getBoolean("on")) "Starts Sun 21:40 if nothing else is used until then." else "")
+                "/api/spare" -> spare = JSONObject().put("on", body.getBoolean("on")).put("note", if (body.getBoolean("on")) "Starts {at} to use up the week of Claude, if nothing else is used until then." else "").put("at", spareAt)
+                "/api/reset" -> reset = body.takeIf { it.getString("at").isNotEmpty() }
                 "/api/queue" -> if (body.getInt("number") == refused) return 400 to JSONObject().put("error", "This item is closed.") else cards.first { it.getInt("number") == body.getInt("number") }.put("column", if (body.getBoolean("queued")) "queued" else "open").put("question", false)
                 "/api/merge" -> cards.first { it.getInt("number") == body.getInt("number") }.put("column", "merged").put("ready", false)
             }
@@ -623,15 +628,56 @@ class NightshiftTest {
                 click(hasText("Nightshift"))
                 startStandsOut(true)
                 click(switch)
-                waitFor(hasText("Starts Sun 21:40", substring = true))
+                val starts = "Starts " + android.text.format.DateUtils.formatDateTime(app, board.spareAt * 1000, android.text.format.DateUtils.FORMAT_SHOW_WEEKDAY or android.text.format.DateUtils.FORMAT_ABBREV_WEEKDAY or android.text.format.DateUtils.FORMAT_SHOW_TIME) + " to use up"
+                waitFor(hasText(starts, substring = true))
                 startStandsOut(false)
                 picture(scenario, "n6")
                 click(switch)
                 startStandsOut(true)
-                compose.onNode(hasText("Starts Sun 21:40", substring = true)).assertDoesNotExist()
+                compose.onNode(hasText(starts, substring = true)).assertDoesNotExist()
                 assertEquals(listOf("/api/spare" to true, "/api/spare" to false), board.requests.map { (path, body) -> path to body.getBoolean("on") })
             }
         }
+    }
+
+    @Test fun theOwnerSetsTheWeeklyReset(): Unit = LocalSshd().use { sshd ->
+        FakeBoard().use { board ->
+            install(sshd, "echo '${board.url}'")
+            board.codexUsed = 30.0
+            SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+            app.getSharedPreferences("pocketdev-nightshift", Context.MODE_PRIVATE).edit().putBoolean("enabled", true).commit()
+            ActivityScenario.launch(InteractiveMainActivity::class.java).use { scenario ->
+                fun waitFor(text: String) = compose.waitUntilAtLeastOneExists(hasText(text, substring = true), 90_000)
+                fun click(text: String) {
+                    val button = hasText(text) and hasClickAction() and isEnabled()
+                    compose.waitUntilAtLeastOneExists(button, 90_000)
+                    compose.onAllNodes(button).onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+                }
+                fun sent(count: Int) = compose.waitUntil(90_000) { compose.onAllNodes(isRoot()).fetchSemanticsNodes(); board.requests.size == count }
+                val zone = java.time.ZoneId.systemDefault().id
+                click("More"); click("Nightshift"); waitFor("Weekly reset")
+                click("As reported") // the last one is Codex
+                waitFor("Weekly reset of Codex"); waitFor("In the time zone of this phone, $zone.")
+                click("Monday ▾"); click("Friday")
+                waitFor("Friday ▾")
+                click("Save"); sent(1)
+                board.requests[0].let { (path, body) ->
+                    assertEquals("/api/reset", path)
+                    assertEquals(listOf("codex", 5, "09:00", zone), listOf("agent", "day", "at", "zone").map(body::get))
+                }
+                waitFor("Fri 09:00")
+                screenshot(scenario, "n10")
+                click("Fri 09:00"); waitFor("Friday ▾"); click("As reported"); sent(2)
+                assertEquals("", board.requests[1].second.getString("at"))
+            }
+        }
+    }
+
+    @Test fun aResetInAnotherTimeZoneNamesIt() {
+        val day = java.time.DayOfWeek.MONDAY
+        assertEquals("Mon 09:00", WeeklyReset(day, "09:00").inWords)
+        val other = if (java.time.ZoneId.systemDefault().id == "Asia/Tokyo") "Europe/Berlin" else "Asia/Tokyo"
+        assertEquals("Mon 09:00, $other", WeeklyReset(day, "09:00", other).inWords)
     }
 
     @Test fun theBoardTellsWhatItemsCost() {

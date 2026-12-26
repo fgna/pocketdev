@@ -24,7 +24,7 @@ import org.robolectric.annotation.ConscryptMode
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], manifest = Config.NONE, application = Issue155Application::class)
 // Robolectric installs Conscrypt as a JVM-wide JCA provider by default; that breaks
-// SSHJ's PKCS8 key parsing in tests that later run in the same JVM (Issue89LocalPortForwardTest).
+// SSHJ's PKCS8 key parsing in tests that later run in the same JVM (SshSharedConnectionTest).
 @ConscryptMode(ConscryptMode.Mode.OFF)
 class Issue155ProjectEditorTest {
     private lateinit var application: Issue155Application
