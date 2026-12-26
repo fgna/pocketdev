@@ -8,4 +8,6 @@ Normal PocketDev commands export that socket automatically. If the agent has no 
 
 The unlock dialog sends the passphrase over the already authenticated SSH connection as command stdin. The passphrase is not persisted by PocketDev and is not embedded in the remote command line. On the server, `ssh-add` receives it through a temporary `SSH_ASKPASS` helper; the helper is removed immediately after the attempt.
 
+To create a key for a server, see [GitHub](git-hosting.md#github).
+
 The first existing key is selected from `~/.ssh/id_ed25519`, `~/.ssh/id_rsa`, and `~/.ssh/id_ecdsa`.

@@ -253,7 +253,7 @@ private fun PocketDevInteractiveApp(
 
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).imePadding()) {
         if (showTerminal && terminalsState.open.isNotEmpty()) {
-            PtyTerminalScreen(terminals, ::navigate)
+            PtyTerminalScreen(terminals, state::terminalServers, ::navigate)
         } else if (checksProjectId != null) {
             val projectId = checksProjectId!!
             val overviewRow = overviewState.projects.firstOrNull { it.projectId == projectId }

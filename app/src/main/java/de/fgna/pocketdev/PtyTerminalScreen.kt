@@ -59,6 +59,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -93,7 +97,7 @@ import de.fgna.pocketdev.ui.suggested
 
 /** All open terminals. Leaving the page does not end them. */
 @Composable
-internal fun PtyTerminalScreen(vm: TerminalsViewModel, onNavigate: (String) -> Unit) {
+internal fun PtyTerminalScreen(vm: TerminalsViewModel, servers: (current: String) -> List<TerminalServer> = { emptyList() }, onNavigate: (String) -> Unit) {
     val state by vm.state.collectAsState()
     val terminal = state.selected ?: return
     val live by terminal.controller.state.collectAsState()
@@ -136,9 +140,11 @@ internal fun PtyTerminalScreen(vm: TerminalsViewModel, onNavigate: (String) -> U
                     }
                     QuietButton(onClick = { if (live.running) closing = true else close() }) { Text("Close") }
                 }
-                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    state.open.forEach { TerminalTab(it, it.id == terminal.id, it.id in state.news) { vm.select(it.id) } }
-                    QuietButton(onClick = { vm.add() }, enabled = !state.full, modifier = Modifier.semantics { contentDescription = "New terminal" }) { Text("+") }
+                Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(modifier = Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        state.open.forEach { TerminalTab(it, it.id == terminal.id, it.id in state.news, state.severalServers) { vm.select(it.id) } }
+                    }
+                    NewTerminal(terminal.place, servers(terminal.place.profile.id), !state.full) { vm.add(it) }
                 }
                 if (state.full) Text(
                     "${state.open.size} terminals are open. Close one to open another.", modifier = Modifier.padding(start = 12.dp, bottom = 6.dp),
@@ -152,11 +158,38 @@ internal fun PtyTerminalScreen(vm: TerminalsViewModel, onNavigate: (String) -> U
     }
 }
 
+/** Opens one like the [current] terminal. With several servers it asks for the server first. */
 @Composable
-private fun TerminalTab(terminal: OpenTerminal, selected: Boolean, news: Boolean, onSelect: () -> Unit) {
+private fun NewTerminal(current: TerminalPlace, servers: List<TerminalServer>, enabled: Boolean, onAdd: (TerminalPlace) -> Unit) = Box {
+    var asking by remember { mutableStateOf(false) }
+    QuietButton(
+        onClick = { if (servers.size > 1) asking = true else onAdd(current) }, enabled = enabled, modifier = Modifier.semantics { contentDescription = "New terminal" },
+    ) { Text("+") }
+    DropdownMenu(expanded = asking, onDismissRequest = { asking = false }) {
+        servers.forEach { (server, problem) ->
+            val here = server.id == current.profile.id
+            DropdownMenuItem(
+                text = {
+                    Column {
+                        Text(server.label)
+                        Text(problem ?: if (here) current.directory else "Home directory", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.StartEllipsis)
+                    }
+                },
+                enabled = problem == null,
+                onClick = { asking = false; onAdd(if (here) current else TerminalPlace.homeOf(server)) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun TerminalTab(terminal: OpenTerminal, selected: Boolean, news: Boolean, severalServers: Boolean, onSelect: () -> Unit) {
     val state by terminal.controller.state.collectAsState()
-    FilterChip(selected, onSelect, {
-        Text((if (news) "● " else "") + terminal.title + (if (state.running) "" else " · ended"), fontWeight = if (news) FontWeight.Bold else null)
+    val server = terminal.place.profile.label.takeIf { severalServers && it != terminal.place.name }
+    val view = remember { BringIntoViewRequester() }
+    LaunchedEffect(selected) { if (selected) view.bringIntoView() }
+    FilterChip(selected, onSelect, modifier = Modifier.bringIntoViewRequester(view), label = {
+        Text((if (news) "● " else "") + terminal.title + (server?.let { " · $it" } ?: "") + (if (state.running) "" else " · ended"), fontWeight = if (news) FontWeight.Bold else null)
     })
 }
 
@@ -208,8 +241,8 @@ private fun ColumnScope.TerminalPage(
                 Box(modifier = Modifier.weight(1f)) {
                     if (state.running) QuietButton(onClick = { onTextField(!useTextField) }) { Text(if (useTextField) "Type live" else "Use text field") }
                 }
-                TerminalStatus(state.running, state.activity)
-                if (!state.running) TextButton(onClick = vm::reconnect) { Text("Reconnect") }
+                TerminalStatus(state.running, state.activity, connecting = state.display == null)
+                if (!state.running) SuggestedButton(state.error != null, onClick = vm::reconnect) { Text("Reconnect") }
             }
             state.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
             val tap = if (live) Modifier
@@ -346,9 +379,10 @@ private fun styledTerminalText(display: TerminalDisplay, showCursor: Boolean) = 
 
 /** Says in words what the highlighted Ctrl-C key shows, and never calls a terminal ready without evidence. */
 @Composable
-internal fun TerminalStatus(connected: Boolean, activity: ShellActivity) {
+internal fun TerminalStatus(connected: Boolean, activity: ShellActivity, connecting: Boolean = false) {
     val status = when {
         !connected -> "Disconnected"
+        connecting -> "Connecting"
         activity == ShellActivity.RUNNING -> "Running"
         activity == ShellActivity.READY -> "Ready"
         else -> "Unknown"

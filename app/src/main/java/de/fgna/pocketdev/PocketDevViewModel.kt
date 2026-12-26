@@ -14,6 +14,8 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import de.fgna.pocketdev.artifact.ArtifactDownloadState
 import de.fgna.pocketdev.artifact.SshArtifactRetriever
+import de.fgna.pocketdev.branches.GitBranch
+import de.fgna.pocketdev.branches.ProjectBranches
 import de.fgna.pocketdev.data.ApkEvidenceStore
 import de.fgna.pocketdev.data.ServerUpdateStore
 import de.fgna.pocketdev.data.TestSelectionStore
@@ -1296,9 +1298,41 @@ class PocketDevViewModel(
         it.copy(pendingHostKeyFingerprint = null, pendingHostKeyServer = null, pendingHostKeyProjectId = null)
     }
 
-    fun openGitKeyUnlock() = updateState { state ->
-        state.copy(gitKeyUnlockServerId = state.profile?.id).let { open ->
-            state.profile?.let { open.withConnection(it.id) { copy(gitKeyMessage = null) } } ?: open
+    /** Null while the list is closed. */
+    val branches = ProjectBranches(viewModelScope) { project, command ->
+        _state.value.server(project.serverId)?.let { server ->
+            repository.loadSecret(server.id)?.takeIf { it.isNotBlank() }?.let { executor.execute(server, it, GitSshAgent.wrap(command), interactiveSudo = false).trackConnection(server) }
+        }
+    }
+
+    fun openBranches() {
+        _state.value.projects.firstOrNull { it.id == _state.value.project?.id }?.let(branches::open)
+    }
+
+    /** Other tabs of the project use the same checkout. */
+    fun checkoutBusy(projectId: String): Boolean = _state.value.let { state ->
+        state.tabSelection.tabs.any { tab -> tab.projectId == projectId && state.sessions[tab.id]?.let { it.command.running || it.artifact.downloading } == true }
+    }
+
+    fun switchBranch(branch: GitBranch) {
+        val projectId = branches.state.value?.projectId ?: return
+        if (_state.value.project?.id != projectId || checkoutBusy(projectId)) return
+        branches.close()
+        if (prepareProjectHome(branch.switchCommand)) runCommand()
+    }
+
+    /** How each server signs in to GitHub. */
+    val gitHubKeys = GitHubKeys(
+        viewModelScope,
+        run = { server, command, stdin ->
+            repository.loadSecret(server.id)?.takeIf { it.isNotBlank() }?.let { executor.execute(server, it, command, stdinText = stdin).trackConnection(server) }
+        },
+        onChecked = ::refreshGitKeyStatus,
+    )
+
+    fun openGitKeyUnlock(serverId: String? = _state.value.profile?.id) = updateState { state ->
+        state.copy(gitKeyUnlockServerId = serverId).let { open ->
+            state.server(serverId)?.let { open.withConnection(it.id) { copy(gitKeyMessage = null) } } ?: open
         }
     }
 

@@ -190,6 +190,40 @@ class TerminalsTest {
         }
     }
 
+    /** #271: Android can miss a lost connection, so the first failed input ends the terminal and offers a new one. */
+    @Test fun failedInputLeadsToANewConnection() = LocalSshd().use { sshd ->
+        SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+        val vm = TerminalsViewModel(app)
+        val directory = folder(sshd, "app")
+        vm.add(TerminalPlace("t", "app", sshd.profile, directory))
+        val terminal = vm.state.value.selected!!
+        val controller = terminal.controller
+        terminal.reports(ShellActivity.READY)
+        terminal.type("echo earlier; x=old")
+        terminal.shows("earlier")
+        terminal.reports(ShellActivity.READY)
+        val session = TerminalController::class.java.getDeclaredField("session").apply { isAccessible = true }.get(controller)!!
+        session.javaClass.getDeclaredField("input").apply { isAccessible = true }.set(session, object : java.io.OutputStream() {
+            override fun write(b: Int) = throw java.io.IOException("Broken pipe")
+        })
+        controller.draft.value = "touch sent"
+        var sent = false
+        controller.sendLine("touch sent") { sent = true }
+        await({ controller.state.value }) { !controller.state.value.running }
+        assertFalse(sent)
+        assertTrue(controller.state.value.error!!, "Reconnect" in controller.state.value.error!!)
+        assertEquals(ShellActivity.UNKNOWN, controller.state.value.activity)
+
+        controller.reconnect()
+        terminal.reports(ShellActivity.READY)
+        assertEquals(null, controller.state.value.error)
+        assertTrue(controller.state.value.output, "earlier" in controller.state.value.output)
+        assertEquals("touch sent", controller.draft.value)
+        terminal.type("echo \"[@x]\"; pwd; ls | wc -l".replace("@", "$"))
+        terminal.shows("[]\n$directory\n0")
+        vm.close(terminal.id)
+    }
+
     /** #248: a tab typed into a shell asks for a completion, a pasted one is text. */
     @Test fun pastedTextArrivesUnchanged() {
         val shells = listOf("bash", "zsh", "fish").filter { File("/usr/bin/$it").canExecute() }

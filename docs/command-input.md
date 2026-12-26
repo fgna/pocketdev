@@ -15,8 +15,10 @@ need a different workflow. PocketDev detects a limited set of short, visible, un
 
 ## Input in the SSH terminal
 
+If the connection is lost, the terminal says so and offers **Reconnect**. That opens a new shell in the same folder: a program that ran in the old one is not continued. The earlier output and the unsent line stay, and nothing is sent by itself. For work that has to survive, use tmux.
+
 Up to five terminals can be open. Each workspace tab opens its own, **+** adds another one in the same folder, and the
-row at the top switches between them. They go on while another page is shown; a dot marks one with something new.
+row at the top switches between them. With several servers, **+** asks for the server; on another one the terminal starts in the home directory. They go on while another page is shown; a dot marks one with something new.
 
 What you type goes straight into the terminal, letter by letter, so that fish can show its suggestions. Tap the terminal
 to open the Android keyboard, or PocketDev's own if **More → PocketDev terminal keyboard** is on. A connected hardware

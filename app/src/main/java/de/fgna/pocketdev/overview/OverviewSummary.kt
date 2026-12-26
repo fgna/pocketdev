@@ -25,9 +25,6 @@ val ProjectOverview.line: OverviewLine
 
 /** The projects in the order in which they matter; each group keeps the chosen order. */
 data class OverviewSummary(val new: List<ProjectOverview>, val unclear: List<ProjectOverview>, val current: List<ProjectOverview>, val headline: String) {
-    /** The only action that stands out. */
-    val next: ProjectOverview? = new.firstOrNull { it.line.action != Suggestion.NONE && (it.line.action != Suggestion.PULL || it.status == OverviewStatus.BRANCH) }
-
     companion object {
         fun of(projects: List<ProjectOverview>): OverviewSummary {
             val (current, others) = projects.partition { it.overall == OverviewStatus.CURRENT }

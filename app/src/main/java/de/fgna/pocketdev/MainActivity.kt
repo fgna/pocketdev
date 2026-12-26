@@ -49,6 +49,7 @@ import de.fgna.pocketdev.artifact.SshArtifactRetriever
 import de.fgna.pocketdev.diagnostics.DiagnosticDraftBuilder
 import de.fgna.pocketdev.diagnostics.DiagnosticIssueDraft
 import de.fgna.pocketdev.project.ProjectConfig
+import de.fgna.pocketdev.branches.BranchesPage
 import de.fgna.pocketdev.overview.ProjectOverview
 import de.fgna.pocketdev.overview.Suggestion
 import de.fgna.pocketdev.ui.PocketDevTheme
@@ -79,6 +80,7 @@ fun PocketDevApp(
     onStop: () -> Unit = {},
 ) {
     val state by vm.state.collectAsState()
+    val branches by vm.branches.state.collectAsState()
     val context = LocalContext.current
     var issueDraft by remember(state.project?.id, state.project?.provider, state.project?.githubRepository, state.repositories) { mutableStateOf<DiagnosticIssueDraft?>(null) }
     val tunnelState by LocalPortForwardRuntime.state.collectAsState()
@@ -128,7 +130,8 @@ fun PocketDevApp(
                 onTest = { withLanPermission { vm.testEditor() } },
                 onSave = {
                     withLanPermission {
-                        if (vm.saveEditor()) onNavigate(SettingsPage.SERVERS.title)
+                        // A new server for the open project settings leads back to them.
+                        if (vm.saveEditor() && !state.projectEditorOpen) onNavigate(SettingsPage.SERVERS.title)
                     }
                 },
             ) else if (state.projectEditorOpen) ProjectEditorPage(
@@ -141,6 +144,7 @@ fun PocketDevApp(
                 onSelectProfile = vm::selectActionProfile,
                 onSaveProfile = vm::saveActionProfile,
                 onChange = vm::updateProjectEditor,
+                onAddServer = { vm.openEditor(null) },
                 onDismiss = vm::closeProjectEditor,
                 onSave = vm::saveProjectEditor,
                 onDelete = vm::deleteEditedProject,
@@ -173,6 +177,17 @@ fun PocketDevApp(
                         onNavigate = onNavigate, onBack = onSettingsBack,
                     )
                     SettingsPage.GIT -> GitHostingPage(
+                        gitHub = {
+                            val access by vm.gitHubKeys.state.collectAsState()
+                            GitHubServers(
+                                state, access,
+                                onCheck = { withLanPermission { vm.gitHubKeys.check(it) } },
+                                onCreate = { server, passphrase -> withLanPermission { vm.gitHubKeys.create(server, passphrase) } },
+                                onTrust = { withLanPermission { vm.gitHubKeys.trustGitHub(it) } },
+                                onUnlock = { vm.openGitKeyUnlock(it.id) },
+                                onAddServer = { vm.openEditor(null) },
+                            )
+                        },
                         saved = state.repositories,
                         hasToken = state.hasForgejoToken,
                         forgejoStatus = state.forgejoStatus,
@@ -181,10 +196,14 @@ fun PocketDevApp(
                         save = vm::connectRepositories,
                     )
                     SettingsPage.NIGHTSHIFT -> NightshiftPage(state, nightshift, onNightshiftEnabled, onNightshiftServer, onNightshiftRefresh, onNightshiftModels, onNightshiftUpdate, onNavigate, onSettingsBack)
-                    SettingsPage.ABOUT -> AboutPage(onNavigate, onSettingsBack)
+                    SettingsPage.ABOUT -> AboutPage(state.servers, onNavigate, onSettingsBack)
                     SettingsPage.TUNNEL -> LocalPortForwardPage(state.profile, state.servers, state.hasStoredSecret, tunnelState, onNavigate, onSettingsBack)
                 }
-            } else WorkspaceScreen(
+            } else if (branches != null && branches?.projectId == state.project?.id) BranchesPage(
+                branches!!, busy = vm.checkoutBusy(branches!!.projectId), onSwitch = { withLanPermission { vm.switchBranch(it) } },
+                onRefresh = vm::openBranches, onBack = vm.branches::close,
+            ) else WorkspaceScreen(
+                onBranches = { withLanPermission { vm.openBranches() } },
                 state = state,
                 onTestSsh = { withLanPermission { vm.testSsh() } },
                 onTestForgejo = vm::testForgejo,
@@ -223,7 +242,7 @@ fun PocketDevApp(
                     else if (vm.prepareBranch(branch)) runWithLanPermission()
                 },
                 onCopy = { text -> copyText(context, text) },
-                onUnlockGitKey = vm::openGitKeyUnlock,
+                onUnlockGitKey = { vm.openGitKeyUnlock() },
                 onRefreshGitKey = vm::refreshGitKeyStatus,
                 onIssueDraft = {
                     val project = state.project

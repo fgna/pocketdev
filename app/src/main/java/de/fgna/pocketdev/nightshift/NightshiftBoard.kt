@@ -48,7 +48,22 @@ data class Shortage(val agent: Agent, val reviews: Boolean, val untilMs: Long?, 
 data class Substitute(val agent: Agent, val needsModel: Boolean)
 
 /** Empty means the default of the agent. With [review], it may also review its own work. */
-data class AgentModels(val agent: Agent, val model: String, val review: String)
+data class AgentModels(
+    val agent: Agent, val model: String, val review: String,
+    /** The model that writes for a label `effort: …`. Null if this version of Nightshift does not know them. */
+    val byEffort: Map<String, String>? = null,
+) {
+    /** The effort whose model is used, which is the next higher one if [effort] has none. Null means [model]. */
+    fun source(effort: String): String? = EFFORTS.dropWhile { it != effort }.firstOrNull { byEffort.orEmpty().containsKey(it) }
+
+    companion object {
+        /** From the simplest task to the hardest. */
+        val EFFORTS = listOf("instant", "medium", "high")
+    }
+}
+
+/** Runs that start by themselves before capacity expires. [note] says when and why the next one does. */
+data class SpareStart(val on: Boolean, val note: String)
 
 /** What Nightshift's own board shows. */
 data class NightshiftBoard(
@@ -67,7 +82,17 @@ data class NightshiftBoard(
     val log: String,
     /** Null if this version of Nightshift cannot change them. */
     val models: List<AgentModels>? = null,
+    /** Null if this version of Nightshift cannot do that. */
+    val spare: SpareStart? = null,
 ) {
+    /** What PocketDev offers and this version cannot do yet, or null if it can do everything. */
+    val lacks: String? = when {
+        models == null -> "change its models from here"
+        models.any { it.byEffort == null } -> "choose a model for each effort"
+        spare == null -> "start by itself before capacity expires"
+        else -> null
+    }
+
     fun count(column: Column) = items.count { it.column == column }
 
     /** Only for a role with a chosen agent. For the others, Nightshift looks for a free one itself. */
@@ -136,9 +161,13 @@ data class NightshiftBoard(
                 models = json.optJSONObject("models")?.let { models ->
                     models.keys().asSequence().map { id ->
                         val chosen = models.getJSONObject(id)
-                        AgentModels(Agent(id, emptyList(), 0.0, null), chosen.optString("model"), chosen.optString("review_model"))
+                        AgentModels(
+                            Agent(id, emptyList(), 0.0, null), chosen.optString("model"), chosen.optString("review_model"),
+                            chosen.optJSONObject("models")?.let { all -> all.keys().asSequence().associateWith(all::getString) },
+                        )
                     }.toList()
                 },
+                spare = json.optJSONObject("spare")?.let { SpareStart(it.optBoolean("on"), it.optString("note")) },
             )
         }
 

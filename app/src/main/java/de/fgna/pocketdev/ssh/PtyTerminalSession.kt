@@ -139,12 +139,15 @@ class PtyTerminalSession {
     }
 
     companion object {
+        /** Stands for the home directory, whose path is not known before the first connection. */
+        const val HOME = "~"
+
         /** One line that sh, Bash, zsh and fish understand, because the login shell reads it. */
         internal fun projectStartupCommand(directory: String, fish: Boolean = false, lifecycle: ShellLifecycle = ShellLifecycle()): String {
-            require(directory.startsWith("/") && '\n' !in directory && '\r' !in directory) {
+            require((directory == HOME || directory.startsWith("/")) && '\n' !in directory && '\r' !in directory) {
                 "Project directory must be a valid absolute path."
             }
-            val change = "cd " + RemoteShellCommand.quote(directory)
+            val change = if (directory == HOME) "cd" else "cd " + RemoteShellCommand.quote(directory)
             fun end(reason: String) = " || " + RemoteShellCommand.posix("echo \"PocketDev: $reason\" >&2; exit 1")
             return if (fish) "$change && exec fish -l -C ${RemoteShellCommand.quote(lifecycle.reportFish)}" + end("fish or the project directory is unavailable") + "\n"
             else change + end("project directory unavailable") + "; ${lifecycle.report}\n"

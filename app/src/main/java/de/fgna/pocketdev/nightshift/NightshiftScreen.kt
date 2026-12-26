@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -34,6 +35,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimeInput
@@ -193,10 +195,11 @@ private fun RunCard(board: NightshiftBoard, acting: Boolean, mayStandOut: Boolea
             Text(if (board.active) "A run is active" else if (board.nightly.isEmpty()) "No run is active" else "Next run at ${board.nightly}", style = MaterialTheme.typography.titleMedium)
             if (board.active) Text(board.status.ifBlank { "Starting…" }, style = MaterialTheme.typography.bodyMedium)
             else Quiet(if (queued == 0) "Nothing is queued" else "$queued queued")
+            board.spare?.note?.takeIf { it.isNotEmpty() }?.let { Quiet(it) }
         }
         // Queued work without a planned start waits for the owner.
         SuggestedButton(
-            mayStandOut && shortage == null && !board.active && board.nightly.isEmpty() && queued > 0,
+            mayStandOut && shortage == null && !board.active && board.nightly.isEmpty() && board.spare?.on != true && queued > 0,
             enabled = !acting, onClick = { vm.start(!board.active) },
         ) { Text(if (board.active) "Stop run" else "Start now") }
     }
@@ -230,6 +233,16 @@ private fun RunCard(board: NightshiftBoard, acting: Boolean, mayStandOut: Boolea
         if (showLimits) Limits(board)
     }
     Line(if (board.nightly.isEmpty()) "Start every night…" else "Every night at ${board.nightly}", enabled = !acting, onClick = { choosingTime = true })
+    board.spare?.let { spare ->
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Row(
+            modifier = Modifier.fillMaxWidth().toggleable(spare.on, enabled = !acting, role = Role.Switch, onValueChange = vm::setSpare).heightIn(min = 48.dp).padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("Start before capacity expires", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            Switch(checked = spare.on, onCheckedChange = null, enabled = !acting)
+        }
+    }
     Line("Repositories (${board.repositories.size})", onClick = onRepositories)
     if (board.log.isNotBlank()) {
         Line(if (board.active) "Log" else "Log of the last runs", showLog, onClick = { showLog = !showLog })

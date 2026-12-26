@@ -17,6 +17,7 @@ PocketDev brings Git-based development workflows to your Android phone. Coordina
 **Workspace.** Every project has its tab with the output, the buttons you use often and a command field.
 
 - **Get APK** checks for changes, tests, builds, downloads and verifies the app, and skips what is still valid. You choose the tests, for example unit tests, Playwright or an Android emulator. [More](docs/get-apk.md)
+- The current branch is always visible. Tap it to see the others, also those that only exist on origin, and to switch.
 - Long commands go on while the phone is locked. Tests and builds of Get APK also survive a lost connection.
 - Project buttons, for example for Docker Compose, and favorites for your own commands. [Action profiles](docs/action-profiles.md), [favorites](docs/command-favorites.md)
 - **Update server** for projects with a part that runs on the server. [More](docs/overview.md#projects-with-a-part-on-the-server)
@@ -48,7 +49,7 @@ You need Android 8.0 or newer and a server you can reach over SSH, with your dev
 1. Install PocketDev with an APK from the [releases page](https://github.com/fgna/pocketdev/releases), or [build it yourself](#build-and-test).
 2. The setup wizard opens on first launch. Enter your server address, username and password or private key (Ed25519, ECDSA or RSA without a passphrase), then tap **Save and test**. Before anything is sent, PocketDev shows the server's SHA-256 host-key fingerprint. Compare it with the output of `ssh-keygen -lf` for the server's `/etc/ssh/ssh_host_*_key.pub` files. The Forgejo step is optional. Every step can be skipped, and **More → Setup wizard** reopens it.
 3. The workspace shows a notice when a connection needs attention and what to do about it. **More** always shows the state of the servers and Forgejo. For SSH only, choose **Open SSH terminal** or use the command field. No Git account or project is required.
-4. Optionally add a project in **More → Projects**. Enter its remote directory manually or import a GitHub repository by identifier or URL. Cloning needs Git access on the server. For a self-hosted Forgejo, see [GitHub and Forgejo](docs/git-hosting.md).
+4. Optionally add a project in **More → Projects**. Enter its remote directory manually or import a GitHub repository by identifier or URL. Cloning needs Git access on the server. **More → Git hosting** creates the SSH key for GitHub there. For this and a self-hosted Forgejo, see [GitHub and Forgejo](docs/git-hosting.md).
 5. Away from home, the server may be reachable only through a VPN. See [Reaching your server while away](docs/remote-access.md).
 6. Choose an action profile and adjust the project commands to match your build environment. Use the command field or saved favorites for other tasks.
 7. For Android projects, tap **Get APK**. It checks for changes, tests, builds and downloads, and skips what is still valid. See [Get APK](docs/get-apk.md). If multiple artifacts are discovered, select the intended file; PocketDev remembers the selection for the project and verifies its SHA-256 before installation.

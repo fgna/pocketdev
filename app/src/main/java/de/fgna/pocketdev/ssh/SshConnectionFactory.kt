@@ -12,6 +12,7 @@ import net.schmizz.sshj.userauth.UserAuthException
 import net.schmizz.sshj.userauth.keyprovider.KeyPairWrapper
 import net.schmizz.sshj.userauth.password.PasswordFinder
 import net.schmizz.sshj.userauth.password.Resource
+import net.schmizz.sshj.transport.NegotiatedAlgorithms
 import net.schmizz.sshj.transport.verification.HostKeyVerifier
 import java.net.Inet4Address
 import java.net.InetAddress
@@ -42,6 +43,8 @@ internal object SshConnectionFactory {
         var lastFailure: Exception? = null
         for (target in targets) {
             val candidate = clientFactory()
+            var agreed: NegotiatedAlgorithms? = null
+            candidate.addAlgorithmsVerifier { agreed = it; true }
             try {
                 // Register ownership before any blocking network operation, including connect.
                 onClient(candidate)
@@ -63,6 +66,7 @@ internal object SshConnectionFactory {
                     candidate.transport.join(1, TimeUnit.SECONDS)
                     throw error
                 }
+                if (profile.hostKeySha256.isNotBlank()) SshVersions.remember(profile, candidate, agreed)
                 return candidate
             } catch (error: Exception) {
                 lastFailure = error

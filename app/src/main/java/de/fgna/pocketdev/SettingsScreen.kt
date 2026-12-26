@@ -42,6 +42,8 @@ import de.fgna.pocketdev.ssh.LocalPortForwardState
 import de.fgna.pocketdev.ui.MORE_PAGE
 import de.fgna.pocketdev.ui.PocketDevHairlineSurface
 import de.fgna.pocketdev.ui.PocketDevPage
+import de.fgna.pocketdev.ssh.SshProfile
+import de.fgna.pocketdev.ssh.SshVersions
 import de.fgna.pocketdev.ui.QuietButton
 import de.fgna.pocketdev.ui.SuggestedButton
 
@@ -219,7 +221,7 @@ internal fun ServerEditorPage(
 }
 
 @Composable
-internal fun AboutPage(onNavigate: (String) -> Unit, onBack: () -> Unit) {
+internal fun AboutPage(servers: List<SshProfile>, onNavigate: (String) -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
     @Suppress("DEPRECATION")
     val installed = remember(context) { context.packageManager.getPackageInfo(context.packageName, 0) }
@@ -231,6 +233,20 @@ internal fun AboutPage(onNavigate: (String) -> Unit, onBack: () -> Unit) {
         if (BuildConfig.COMMIT.isNotEmpty()) {
             Text("Built from ${BuildConfig.COMMIT}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        val components = listOf(
+            "SSH client" to SshVersions.client,
+            "Cryptography" to SshVersions.cryptography,
+            "Android" to "${Build.VERSION.RELEASE} · security update ${Build.VERSION.SECURITY_PATCH.ifBlank { "unknown" }}",
+        )
+        Text("Components", style = MaterialTheme.typography.titleMedium)
+        components.forEach { (name, version) -> Text("$name · $version", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        QuietButton(onClick = {
+            // Neither hosts nor accounts, so that it can be pasted into an issue.
+            val connected = servers.mapNotNull(SshVersions::of).distinct().map { "SSH server · ${it.software} · ${it.algorithms}" }
+            copyText(context, (listOf("PocketDev ${installed.versionName} ($buildId)" + BuildConfig.COMMIT.let { if (it.isEmpty()) "" else " · $it" }) +
+                components.map { (name, version) -> "$name · $version" } + connected).joinToString("\n"))
+        }) { Text("Copy versions") }
+        Text("The software of your SSH servers is under Servers.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -274,51 +290,81 @@ private val CLAUDE_MODELS = listOf("opus" to "Opus", "sonnet" to "Sonnet", "haik
 private fun NightshiftModels(nightshift: NightshiftState, onModels: (AgentModels) -> Unit, onUpdate: () -> Unit) {
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     val models = nightshift.board?.models
-    var typing by remember { mutableStateOf<Pair<AgentModels, Boolean>?>(null) }
     Text("Models", style = MaterialTheme.typography.titleMedium)
     nightshift.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     nightshift.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = quiet) }
     when {
         nightshift.board == null -> if (nightshift.error == null) Text("Asking the server…", color = quiet)
-        models == null -> UpdateNightshift("The installed version cannot change its models from here yet.", nightshift, onUpdate)
-        else -> models.forEach { chosen ->
-            val names = if (chosen.agent.id == "claude") CLAUDE_MODELS else emptyList()
-            fun label(model: String, empty: String) = if (model.isEmpty()) empty else names.toMap()[model] ?: model
-            PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)) {
-                    Text(chosen.agent.label, style = MaterialTheme.typography.titleMedium)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Model", modifier = Modifier.weight(1f))
-                        Choice(label(chosen.model, "Default"), listOf("" to "Default") + names + (null to "Other…"), !nightshift.acting) { model ->
-                            // Only a named model can be told apart from the one that reviews.
-                            if (model == null) typing = chosen to false
-                            else onModels(chosen.copy(model = model, review = if (model.isEmpty()) "" else chosen.review))
-                        }
-                    }
-                    if (chosen.model.isEmpty()) Text(
-                        "Name a model to let ${chosen.agent.label} review its own work with a second one.",
-                        modifier = Modifier.padding(end = 10.dp), style = MaterialTheme.typography.bodySmall, color = quiet,
-                    ) else Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Reviews its own work with", modifier = Modifier.weight(1f))
-                        Choice(
-                            label(chosen.review, "Never"), listOf("" to "Never") + names.filter { it.first != chosen.model } + (null to "Other…"),
-                            !nightshift.acting,
-                        ) { model -> if (model == null) typing = chosen to true else onModels(chosen.copy(review = model)) }
-                    }
-                    typing?.takeIf { it.first == chosen }?.let { (_, review) ->
-                        var name by remember(review) { mutableStateOf(if (review) chosen.review else chosen.model) }
-                        OutlinedTextField(
-                            name, { name = it }, Modifier.fillMaxWidth().padding(end = 10.dp),
-                            label = { Text(if (review) "Model for its own reviews" else "Name of the model") }, singleLine = true,
-                        )
-                        Row {
-                            TextButton(enabled = name.isNotBlank(), onClick = {
-                                typing = null
-                                onModels(if (review) chosen.copy(review = name.trim()) else chosen.copy(model = name.trim()))
-                            }) { Text("Save") }
-                            TextButton(onClick = { typing = null }) { Text("Cancel") }
-                        }
-                    }
+        models == null -> UpdateNightshift("The installed version cannot ${nightshift.board.lacks} yet.", nightshift, onUpdate)
+        else -> {
+            nightshift.board.lacks?.let { UpdateNightshift("The installed version cannot $it yet.", nightshift, onUpdate) }
+            models.forEach { ModelsOf(it, !nightshift.acting, onModels) }
+        }
+    }
+}
+
+@Composable
+private fun ModelsOf(chosen: AgentModels, enabled: Boolean, onModels: (AgentModels) -> Unit) {
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    val names = if (chosen.agent.id == "claude") CLAUDE_MODELS else emptyList()
+    val other = null to "Other…"
+    fun label(model: String) = names.toMap()[model] ?: model.ifEmpty { "Default" }
+    fun withEffort(effort: String, model: String) =
+        chosen.copy(byEffort = if (model.isEmpty()) chosen.byEffort.orEmpty() - effort else chosen.byEffort.orEmpty() + (effort to model))
+    // What the name is for, what it is now, and what to save with a new one.
+    var typing by remember(chosen) { mutableStateOf<Triple<String, String, (String) -> AgentModels>?>(null) }
+    // Whoever writes must not review, so the one is not offered for the other.
+    val writers = names.filter { it.first != chosen.review }
+    val reviewers = names.filter { it.first != chosen.model && it.first !in chosen.byEffort.orEmpty().values }
+
+    @Composable
+    fun line(title: String, value: String, options: List<Pair<String?, String>>, current: String, field: String, change: (String) -> AgentModels) =
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, modifier = Modifier.weight(1f))
+            Choice(value, options + other, enabled) { model -> if (model == null) typing = Triple(field, current, change) else onModels(change(model)) }
+        }
+
+    PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)) {
+            Text(chosen.agent.label, style = MaterialTheme.typography.titleMedium)
+            // Only a named model can be told apart from the one that reviews.
+            line("Model", label(chosen.model), listOf("" to "Default") + writers, chosen.model, "Name of the model") {
+                chosen.copy(model = it, review = if (it.isEmpty()) "" else chosen.review)
+            }
+            if (chosen.model.isEmpty()) Text(
+                "Name a model to let ${chosen.agent.label} review its own work with a second one.",
+                modifier = Modifier.padding(end = 10.dp), style = MaterialTheme.typography.bodySmall, color = quiet,
+            ) else line(
+                "Reviews its own work with", if (chosen.review.isEmpty()) "Never" else label(chosen.review),
+                listOf("" to "Never") + reviewers, chosen.review, "Model for its own reviews",
+            ) { chosen.copy(review = it) }
+            chosen.byEffort?.let { byEffort ->
+                Text(
+                    "The effort label of an issue can choose who writes. If a correction does not help, the next higher model takes over.",
+                    modifier = Modifier.padding(top = 8.dp, end = 10.dp), style = MaterialTheme.typography.bodySmall, color = quiet,
+                )
+                AgentModels.EFFORTS.forEach { effort ->
+                    val source = chosen.source(effort)
+                    val unset = if (source == null || source == effort) "Model above" else "Same as $source"
+                    line(
+                        "effort: $effort", byEffort[effort]?.let(::label) ?: unset, listOf("" to "None") + writers,
+                        byEffort[effort].orEmpty(), "Model for effort: $effort",
+                    ) { withEffort(effort, it) }
+                }
+                val suggested = AgentModels.EFFORTS.zip(CLAUDE_MODELS.reversed()).filter { (_, model) -> model in writers }
+                if (byEffort.isEmpty() && suggested.isNotEmpty()) QuietButton(
+                    enabled = enabled, onClick = { onModels(chosen.copy(byEffort = suggested.associate { (effort, model) -> effort to model.first })) },
+                ) { Text("Use " + suggested.joinToString { (_, model) -> model.second }) }
+            }
+            typing?.let { (title, current, change) ->
+                var name by remember(title) { mutableStateOf(current) }
+                OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth().padding(end = 10.dp), label = { Text(title) }, singleLine = true)
+                Row {
+                    TextButton(enabled = name.isNotBlank(), onClick = {
+                        typing = null
+                        onModels(change(name.trim()))
+                    }) { Text("Save") }
+                    TextButton(onClick = { typing = null }) { Text("Cancel") }
                 }
             }
         }
