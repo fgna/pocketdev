@@ -2,6 +2,7 @@ package de.fgna.pocketdev.overview
 
 import de.fgna.pocketdev.project.ProjectCommandBuilder
 import de.fgna.pocketdev.workflow.ApkWorkflowScripts
+import de.fgna.pocketdev.workflow.ServerUpdateRunner
 
 /** What the server reported about one checkout. */
 data class ProjectProbe(
@@ -34,6 +35,8 @@ data class ProjectProbe(
     /** The app folder that was compared, and its local edits. */
     val appFolder: String = "",
     val appEdits: String? = null,
+    /** Main brings a script that updates the part on the server. */
+    val serverScript: Boolean = false,
     /** What changed since the commits of interest. A commit that the repository does not have is missing. */
     val since: Map<String, Since> = emptyMap(),
 ) {
@@ -158,6 +161,7 @@ internal object ProjectProbeScript {
           printf 'branch:%s\n' "@(git symbolic-ref --short -q HEAD)"
           printf 'distance:%s\n' "@(git rev-list --left-right --count "HEAD...@upstream" 2>/dev/null)"
           pocketdev_own "@upstream" "@main" "@2"
+          if git cat-file -e "@upstream:./${ServerUpdateRunner.SCRIPT}" 2>/dev/null; then echo serverscript:yes; fi
           edited="@(git status --porcelain 2>/dev/null | head -n 2)"
           if [ -n "@edited" ]; then
             echo dirty:yes
@@ -214,7 +218,7 @@ internal object ProjectProbeScript {
             ),
             apks = ApkWorkflowScripts.parseApks(report), androidPlugin = values["android"]?.let { it == "yes" },
             pullRequests = numbers("counts")?.get(0), issues = numbers("counts")?.get(1),
-            appFolder = values["appfolder"].orEmpty(), appEdits = values["appedits"]?.ifBlank { null },
+            appFolder = values["appfolder"].orEmpty(), appEdits = values["appedits"]?.ifBlank { null }, serverScript = "serverscript" in values,
             since = report.lines().filter { it.startsWith("since:") }.mapNotNull { line ->
                 val fields = line.removePrefix("since:").trim().split(' ')
                 val missing = fields.getOrNull(1)?.toIntOrNull() ?: return@mapNotNull null

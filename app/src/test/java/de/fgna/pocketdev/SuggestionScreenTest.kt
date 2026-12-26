@@ -158,17 +158,22 @@ class SuggestionScreenTest {
         }
     }
 
-    @Test fun theServerIsUpdatedWithOneTap(): Unit = LocalSshd().use { sshd ->
+    @Test fun theServerIsUpdatedWithOneTap() = updatesTheServer("cp level ../running", "")
+
+    @Test fun theRepositoryBringsTheServerUpdate() =
+        updatesTheServer("", "mkdir .pocketdev; echo 'cp level ../running' > .pocketdev/server-update.sh; git add .;")
+
+    private fun updatesTheServer(command: String, script: String): Unit = LocalSshd().use { sshd ->
         val process = ProcessBuilder("bash", "-c", """
             git init -q --bare -b main game.git; git clone -q game.git game 2>/dev/null; cd game
             git config user.name t; git config user.email t@example.org
             echo one > level; git add .; git commit -q -m one; git push -q -u origin HEAD
             cd ..; git clone -q game.git other; cd other; git config user.name t; git config user.email t@example.org
-            echo two > level; git commit -q -am two; git push -q
+            echo two > level; $script git commit -q -am two; git push -q
         """.trimIndent()).directory(sshd.home).start()
         check(process.waitFor() == 0)
         SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
-        ProjectConfigRepository(app).upsert(ProjectConfig("game", File(sshd.home, "game").path, "", "", id = "game", actionProfileId = "generic", serverUpdate = "cp level ../running"))
+        ProjectConfigRepository(app).upsert(ProjectConfig("game", File(sshd.home, "game").path, "", "", id = "game", actionProfileId = "generic", serverUpdate = command))
         ActivityScenario.launch(InteractiveMainActivity::class.java).use {
             fun waitFor(matcher: SemanticsMatcher) = compose.waitUntilAtLeastOneExists(matcher, 90_000)
             waitFor(hasText("Update server") and hasClickAction())
