@@ -250,3 +250,32 @@ def test_same_item_twice_in_one_second_gets_separate_logs(world, monkeypatch):
         world.run(claude=[{"answer": "no"}])
         world.gh.add_label("o/r", 7, "nightshift")
     assert len(list((world.data / "logs").iterdir())) == 2
+
+
+def test_claude_review_ignores_non_object_messages_and_parts():
+    from nightshift.agents import Seen, read_claude
+
+    seen = Seen(failed=True)
+    read_claude([{"message": "working"},
+                 {"message": {"content": [None, "text", 42]}},
+                 {"type": "result", "message": "done", "result": "approved"}], seen)
+    assert seen.text == "approved" and not seen.failed
+
+
+def test_unexpected_error_stops_only_one_item(world, monkeypatch):
+    deliver = cli.Item.deliver
+
+    def fail_first(item):
+        if item.entry["number"] == 7:
+            raise ValueError("private diagnostic")
+        return deliver(item)
+
+    monkeypatch.setattr(cli.Item, "deliver", fail_first)
+    world.gh.add(7)
+    world.gh.add(8)
+    row = world.run(claude=[{"shell": "echo hi > new.txt"}], codex=[APPROVE])
+    assert world.gh.labels(7) == ["nightshift-stopped"]
+    comments = [text for number, text in world.gh.said if number == 7]
+    assert len(comments) == 1 and "ValueError" in comments[0] and "private diagnostic" not in comments[0]
+    assert "ValueError: private diagnostic" in next((world.data / "logs").glob("*/error.log")).read_text()
+    assert row["outcome"] == "merged" and world.gh.labels(8) == ["nightshift-merged"]
