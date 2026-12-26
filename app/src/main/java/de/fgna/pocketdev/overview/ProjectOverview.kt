@@ -9,7 +9,19 @@ import de.fgna.pocketdev.workflow.Revision
 enum class StepState { CURRENT, PENDING, BLOCKED, UNKNOWN, NOT_APPLICABLE }
 
 /** [by] is only set for an installation that PocketDev did not make. */
-data class Step(val state: StepState, val text: String, val by: OtherInstaller? = null)
+data class Step(val state: StepState, val text: String, val by: OtherInstaller? = null, val help: BranchHelp? = null)
+
+/** Drafts only. Never put a filename, diagnostic or arbitrary ref from the checkout into a shell command. */
+data class BranchHelp(val main: String, val canSwitch: Boolean) {
+    private val safeMain = main.takeIf { it.matches(Regex("[A-Za-z0-9_][A-Za-z0-9_./-]*")) }
+    val switchCommand = safeMain?.takeIf { canSwitch }?.let { "git switch --no-guess -- '$it'" }
+    private val target = safeMain?.let { "origin/$it" } ?: "the remote default branch"
+    private val task = "Inspect git status and the current branch first. Resolve the divergence or unfinished merge or rebase " +
+        "with $target on the working branch. Keep our changes and upstream changes. Never discard local edits. " +
+        "Run the project tests. Do not push or merge into the default branch. Stop and ask if unsure."
+    val claude = "claude '$task'"
+    val codex = "codex '$task'"
+}
 
 /** Another app on this phone that installs apps, such as an app store. */
 data class OtherInstaller(val name: String, val atMs: Long)
@@ -74,7 +86,11 @@ data class ProjectSteps(val sync: Step, val build: Step, val install: Step, val 
         /** Compares the checkout, its APK and the installed app with upstream main. What cannot be proven stays unknown. */
         fun of(probe: ProjectProbe, android: Boolean, apkPath: String, evidence: ApkEvidence, installed: InstalledApp, server: ServerPart? = null): ProjectSteps {
             val none = Step(StepState.NOT_APPLICABLE, "No Android app found")
-            val sync = sync(probe)
+            val sync = sync(probe).let { step ->
+                if (step.state != StepState.BLOCKED) step else step.copy(help = BranchHelp(
+                    probe.main, !probe.unfinished && !probe.dirty && probe.branch.isNotEmpty() && probe.branch != probe.main,
+                ))
+            }
             val branch = branch(probe)
             val running = server?.let { server(probe, it) }
             if (!android) return ProjectSteps(sync, none, none, probe.behind, running, branch = branch)

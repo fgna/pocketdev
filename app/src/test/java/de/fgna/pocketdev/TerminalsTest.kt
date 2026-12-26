@@ -45,6 +45,39 @@ class TerminalsTest {
         await({ controller.state.value }) { sent }
     }
 
+    @Test fun aLatePromptCannotReviveADisconnectedTerminal() {
+        val active = PtyTerminalState(session = 7L, running = true)
+        val stopped = active.copy(running = false)
+        val reconnected = active.copy(session = 8L)
+        assertTrue(active.acceptsOutput(7L))
+        assertFalse(stopped.acceptsOutput(7L))
+        assertFalse(reconnected.acceptsOutput(7L))
+        assertTrue(reconnected.acceptsOutput(8L))
+    }
+
+    @Test fun aPreparedCommandDoesNotRunOrReplaceAnExistingDraft() = LocalSshd().use { sshd ->
+        SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+        val vm = TerminalsViewModel(app)
+        val place = TerminalPlace("feature", "app", sshd.profile, folder(sshd, "project"))
+        vm.show(place)
+        val original = vm.state.value.selected!!
+        original.controller.draft.value = "unsent"
+        try {
+            vm.add(place, "touch sent")
+            val prepared = vm.state.value.selected!!
+            assertTrue(prepared.preview.value)
+            assertEquals("touch sent", prepared.controller.draft.value)
+            assertEquals("unsent", original.controller.draft.value)
+            prepared.type("pwd; echo ready")
+            prepared.shows(place.directory)
+            prepared.shows("ready")
+            assertFalse(File(place.directory, "sent").exists())
+            assertFalse("touch sent" in prepared.controller.state.value.output)
+        } finally {
+            vm.state.value.open.forEach { vm.close(it.id) }
+        }
+    }
+
     @Test fun terminalsRunSideBySide() = LocalSshd().use { sshd ->
         SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
         val vm = TerminalsViewModel(app)

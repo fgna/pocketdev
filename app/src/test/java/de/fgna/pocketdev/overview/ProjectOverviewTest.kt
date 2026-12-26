@@ -18,6 +18,41 @@ class ProjectOverviewTest {
     private val app = File(root, "it's an app")
 
     @After fun clean() { root.deleteRecursively() }
+    @Test fun onlyBlockedBranchesOfferAgentDraftsAndOnlyCleanBranchesCanSwitch() {
+        fun help(p: ProjectProbe) = ProjectSteps.of(p, false, "", ApkEvidence(), InstalledApp.NoPackage).sync.help
+        val current = ProjectProbe(ProjectProbe.State.OK, main = "trunk", branch = "feature")
+        assertNull(help(current))
+        val diverged = current.copy(behind = 1, ahead = 2)
+        val conflict = diverged.copy(own = ProjectProbe.OwnCommits(conflicts = listOf("bad'; exit 1; #")))
+        for (probe in listOf(diverged, conflict, current.copy(unfinished = true))) {
+            val help = requireNotNull(help(probe))
+            for ((agent, command) in listOf("claude" to help.claude, "codex" to help.codex)) {
+                val task = run("$agent() { test \"\$#\" = 1 && echo \"\$1\"; }; $command")
+                for (part in listOf("origin/trunk", "Keep our changes", "Never discard local edits", "Run the project tests", "Do not push or merge"))
+                    assertEquals(true, part in task)
+            }
+        }
+        assertNull(help(conflict.copy(dirty = true))!!.switchCommand)
+        assertNull(help(conflict.copy(unfinished = true))!!.switchCommand)
+        assertNull(help(diverged.copy(branch = "trunk"))!!.switchCommand)
+        assertNull(help(diverged.copy(branch = ""))!!.switchCommand)
+        val unsafe = help(conflict.copy(main = "a'; exit 1; #"))!!
+        assertNull(unsafe.switchCommand)
+        assertEquals(false, "exit" in unsafe.claude)
+    }
+
+    @Test fun preparingASwitchLeavesTheCheckoutAloneAndSendingItKeepsTheBranch() {
+        prepare("trunk")
+        git("git switch -qc feature && echo mine > file && git commit -qam mine")
+        val own = git("git rev-parse HEAD")
+        val p = ProjectProbe(ProjectProbe.State.OK, main = "trunk", branch = "feature", ahead = 1, behind = 1)
+        val command = ProjectSteps.of(p, false, "", ApkEvidence(), InstalledApp.NoPackage).sync.help!!.switchCommand!!
+        assertEquals("feature", git("git branch --show-current"))
+        git(command)
+        assertEquals("trunk", git("git branch --show-current"))
+        assertEquals(own, git("git rev-parse feature"))
+    }
+
 
     private fun run(script: String, shell: String = "bash", directory: File = root): String {
         val process = ProcessBuilder(shell, "-c", script).directory(directory).redirectErrorStream(true).apply {

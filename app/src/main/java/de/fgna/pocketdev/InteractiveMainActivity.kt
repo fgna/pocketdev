@@ -192,6 +192,25 @@ private fun PocketDevInteractiveApp(
         showTerminal = destination == "Terminal" && openTerminal()
     }
 
+    fun prepareBranch(id: String, command: String) {
+        if (terminals.state.value.full) {
+            Toast.makeText(context, "Close a terminal to open another.", Toast.LENGTH_LONG).show()
+            return
+        }
+        vm.selectProject(id)
+        val selected = vm.state.value
+        val project = selected.projects.firstOrNull { it.id == id } ?: return
+        val profile = selected.profile
+        val tab = selected.activeTabId
+        if (tab == null || selected.project?.id != id || profile == null || profile.id != project.serverId || !selected.terminalAvailable) {
+            Toast.makeText(context, "Check the SSH connection for this project.", Toast.LENGTH_LONG).show()
+            return
+        }
+        terminals.add(TerminalPlace(tab, project.name, profile, project.remotePath), command)
+        showOverview = false
+        showTerminal = true
+    }
+
     fun checkBranch(projectId: String, branch: String, fromOverview: Boolean) {
         checks.openBranch(projectId, branch)
         checksFromOverview = fromOverview
@@ -347,6 +366,7 @@ private fun PocketDevInteractiveApp(
                 showOverview = false
             }
             OverviewScreen(
+                onPrepare = ::prepareBranch,
                 work = state.tabSelection.tabs.mapNotNull { tab ->
                     val session = state.sessions[tab.id] ?: return@mapNotNull null
                     workInWords(session.command, session.artifact, session.workflow)?.let { tab.projectId to it }
@@ -369,6 +389,7 @@ private fun PocketDevInteractiveApp(
                 if (!checked.refreshing && !checked.projects.map { it.projectId }.containsAll(ids)) overview.refresh()
             }
             PocketDevApp(
+                onPrepare = ::prepareBranch,
                 overview = checked.projects,
                 tabsWithNews = news,
                 onRefreshStatus = overview::refresh,
