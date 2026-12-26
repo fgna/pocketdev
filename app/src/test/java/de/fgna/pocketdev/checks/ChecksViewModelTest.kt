@@ -248,9 +248,10 @@ class ChecksViewModelTest {
                 cd ~/pr; echo "@*" >> log
                 head="@(git -C ../app.git rev-parse refs/heads/$branch)"
                 case "@1 @2" in
-                  "pr list") echo "[{\"number\":7,\"title\":\"A change\",\"headRefName\":\"$branch\",\"headRefOid\":\"@head\",\"baseRefName\":\"main\",\"isDraft\":@(cat draft),\"isCrossRepository\":false}]" ;;
+                  "pr list") [ ! -e none ] || { echo "[]"; exit 0; }; echo "[{\"number\":7,\"title\":\"A change\",\"headRefName\":\"$branch\",\"headRefOid\":\"@head\",\"baseRefName\":\"main\",\"isDraft\":@(cat draft),\"isCrossRepository\":false}]" ;;
                   "pr view") echo "{\"number\":7,\"state\":\"@(cat state)\",\"isDraft\":@(cat draft),\"headRefOid\":\"@head\",\"baseRefName\":\"main\",\"mergeStateStatus\":\"@(cat merge)\",\"reviewDecision\":\"@(cat review)\",\"statusCheckRollup\":[@(cat checks)],\"mergeCommit\":@(cat commit)}" ;;
                   "repo view") echo '{"mergeCommitAllowed":true,"squashMergeAllowed":true,"rebaseMergeAllowed":false,"viewerDefaultMergeMethod":"MERGE"}' ;;
+                  "pr create") rm none ;;
                   "pr ready") echo false > draft ;;
                   "pr merge")
                     [ ! -e before ] || sh ./before
@@ -279,6 +280,34 @@ class ChecksViewModelTest {
     private fun merge() {
         vm.merge("app")
         await("merge") { !state.loading }
+    }
+
+    /** #261: from the overview to a merge, also without a pull request at first. */
+    @Test fun aBranchGetsItsPullRequestAfterTheChecks() = withProject { sshd ->
+        sshd.push("feature", "echo 'good news' > ui.txt")
+        sshd.pullRequest("feature")
+        sshd.set("none", "")
+        sshd.set("draft", "false")
+        vm.openBranch("app", "feature")
+        await("details") { !state.loading && state.details != null }
+        assertTrue(state.details!!.canOpenPullRequest)
+        fun created() = File(sshd.home, "pr/log").readLines().filter { it.startsWith("pr create") }
+        vm.createPullRequest("app")
+        assertEquals("not before the checks", false to emptyList<String>(), state.loading to created())
+        run()
+        assertEquals("Only pull requests can be merged here", gate)
+        vm.createPullRequest("app")
+        await("pull request") { !state.loading }
+        assertNull(state.error)
+        assertEquals(listOf("pr create --repo me/app --head feature --base main --title change --body "), created())
+        assertEquals(7 to false, state.details!!.candidate.pullRequest to state.details!!.canOpenPullRequest)
+        assertNull("the checks still count: $state", gate)
+        merge()
+        assertNotNull(state.runs.first().merged)
+
+        vm.openBranch("app", "gone")
+        await("error") { !state.loading }
+        assertEquals("The branch gone was not found on origin.", state.error)
     }
 
     @Test fun onlyWhatWasCheckedIsMerged() = withProject { sshd ->

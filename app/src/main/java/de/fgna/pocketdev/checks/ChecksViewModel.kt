@@ -36,6 +36,8 @@ data class CandidateDetails(
     val reason: String = "",
     /** Null without a pull request on GitHub. */
     val pullRequest: PullRequestState? = null,
+    /** The branch is on GitHub, but has no pull request yet. */
+    val canOpenPullRequest: Boolean = false,
 ) {
     /** Why this must not be merged now, or null if everything needed is proven for exactly this revision. */
     fun mergeBlocker(run: CheckRun?): String? = when {
@@ -96,7 +98,24 @@ class ChecksViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun refresh(projectId: String) = load(projectId) { target ->
+    fun refresh(projectId: String) = load(projectId) { list(it) }
+
+    /** Goes straight to a branch, for example from the overview. */
+    fun openBranch(projectId: String, branch: String) {
+        change(projectId) { it.copy(details = null) }
+        load(projectId) { openBranch(it, branch) }
+    }
+
+    private suspend fun openBranch(target: ProjectTarget, branch: String) {
+        list(target)
+        val projectId = target.project.id
+        val candidate = checkNotNull(of(projectId).candidates.firstOrNull { it.branch == branch }) { "The branch $branch was not found on origin." }
+        val details = describe(target, candidate)
+        change(projectId) { it.copy(details = details) }
+    }
+
+    private suspend fun list(target: ProjectTarget) {
+        val projectId = target.project.id
         val project = target.project
         val runs = withContext(Dispatchers.IO) { store.load(target.profile, project) }
         change(projectId) { it.copy(runs = runs) }
@@ -125,6 +144,7 @@ class ChecksViewModel(application: Application) : AndroidViewModel(application) 
         return CandidateDetails(
             candidate, revision, answer.files, assessment, fromRepository = rules != null, firstRules = answer.policy == null && answer.proposed != null,
             selected = assessment.selection(assessment.recommended), pullRequest = pullRequest(target, candidate),
+            canOpenPullRequest = target.gitHubRepository != null && candidate.pullRequest == null && of(project.id).pullRequestsKnown,
         )
     }
 
@@ -140,6 +160,18 @@ class ChecksViewModel(application: Application) : AndroidViewModel(application) 
         read(target, MergeScripts.ready(target.project.remotePath, repository, candidate.pullRequest ?: return@load))
         val details = describe(target, candidate.copy(draft = false))
         change(projectId) { it.copy(details = details) }
+    }
+
+    /** The checked branch gets a pull request, so that it can be merged with GitHub's protections. */
+    fun createPullRequest(projectId: String) {
+        val seen = of(projectId).details ?: return
+        val run = of(projectId).runOf(seen.revision.branch) ?: return
+        if (!seen.canOpenPullRequest || of(projectId).running != null || run.blocker(seen.revision, seen.assessment) != null) return
+        load(projectId) { target ->
+            val repository = target.gitHubRepository ?: return@load
+            read(target, MergeScripts.create(target.project.remotePath, repository, seen.revision))
+            openBranch(target, seen.revision.branch)
+        }
     }
 
     /** Looks at everything again and merges only if the owner's view still holds. */

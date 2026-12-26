@@ -83,6 +83,12 @@ internal object MergeScripts {
     fun ready(projectPath: String, repository: String, number: Int): String =
         CheckScripts.enter(projectPath) + "GH_PROMPT_DISABLED=1 gh pr ready $number --repo ${quote(repository)} </dev/null >&2"
 
+    /** The title is that of the first own commit. It can be changed on GitHub. */
+    fun create(projectPath: String, repository: String, revision: MergeRevision): String = CheckScripts.enter(projectPath) + """
+        title="${'$'}(git log --reverse --format=%s ${quote("${revision.baseCommit}..${revision.head}")} -- | head -n 1)"
+        GH_PROMPT_DISABLED=1 gh pr create --repo ${quote(repository)} --head ${quote(revision.branch)} --base ${quote(revision.base)} --title "${'$'}{title:-Changes}" --body '' </dev/null >&2
+    """.trimIndent()
+
     /**
      * Merges only if both branches still are what was checked. Safe to repeat after a lost connection: a pull request
      * that is merged already is only reported. Protections are never bypassed.

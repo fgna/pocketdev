@@ -84,7 +84,7 @@ class OverviewSummaryTest {
         val got = mutableListOf<Pair<String, ApkApp?>>()
         val opened = mutableListOf<String>()
         compose.setContent {
-            PocketDevTheme { OverviewContent(OverviewState(listOf(current[0], build, several, offline, current[1], current[2])), {}, { opened += it }, { id, app -> got += id to app }, {}, {}, {}, {}) }
+            PocketDevTheme { OverviewContent(OverviewState(listOf(current[0], build, several, offline, current[1], current[2])), {}, { opened += it }, { id, app -> got += id to app }, {}, {}, { _, _ -> }, {}, {}) }
         }
         compose.onNodeWithText("2 projects have something new").assertExists()
         compose.onAllNodes(SemanticsMatcher.expectValue(SuggestedKey, true)).assertCountEquals(1)
@@ -102,6 +102,24 @@ class OverviewSummaryTest {
         compose.onNodeWithContentDescription("Details of trail-map").performClick()
         compose.onNodeWithText("Sync · done").assertExists()
         compose.onNodeWithText("Build · open").assertExists()
+    }
+
+    /** #261: red is only for what needs a decision, and every open branch has its next step. */
+    @Test fun openBranchesOfferTheirNextStep() {
+        fun branch(name: String, text: String, next: Suggestion) = project(name, steps.copy(sync = Step(StepState.PENDING, text), branch = OwnBranch("feat/$name", next)))
+        val rows = listOf(
+            branch("trail-map", "feat/trail-map is not merged yet · pull request #12 · 3 commits of origin/main missing", Suggestion.CHECK_BRANCH),
+            branch("weather", "feat/weather is not pushed yet · 1 commit of origin/main missing", Suggestion.PUSH_BRANCH),
+            branch("notes", "feat/notes is already in origin/main", Suggestion.PULL),
+            project("radio", steps.copy(sync = Step(StepState.BLOCKED, "feat/presets conflicts with origin/main in app/Player.kt"))),
+        )
+        val done = mutableListOf<Pair<String, OwnBranch>>()
+        compose.setContent { PocketDevTheme { OverviewContent(OverviewState(rows), {}, {}, { _, _ -> }, {}, {}, { id, branch -> done += id to branch }, {}, {}) } }
+        picture("overview-branches")
+        compose.onAllNodes(SemanticsMatcher.expectValue(SuggestedKey, true)).assertCountEquals(1)
+        for (button in listOf("Check branch", "Push branch", "Pull main")) compose.onNodeWithText(button).performClick()
+        assertEquals(rows.take(3).map { it.projectId to it.steps!!.branch }, done)
+        assertEquals("1 project has something new", OverviewSummary.of(listOf(rows[0])).headline)
     }
 
     @Test fun moreNamesAServerThatIsNotConnected() {

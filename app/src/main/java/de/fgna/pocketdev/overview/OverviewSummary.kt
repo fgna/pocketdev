@@ -14,7 +14,7 @@ val ProjectOverview.line: OverviewLine
         val reason = when {
             own.error != null -> own.error
             steps == null -> "Not checked yet"
-            own.status == OverviewStatus.BLOCKED -> steps.sync.text
+            own.status == OverviewStatus.BLOCKED || own.status == OverviewStatus.BRANCH -> steps.sync.text
             own.status == OverviewStatus.UNKNOWN -> listOfNotNull(steps.sync, steps.server, steps.build, steps.install).firstOrNull { it.state == StepState.UNKNOWN }?.text ?: own.headline
             else -> own.headline
         }
@@ -26,7 +26,7 @@ val ProjectOverview.line: OverviewLine
 /** The projects in the order in which they matter; each group keeps the chosen order. */
 data class OverviewSummary(val new: List<ProjectOverview>, val unclear: List<ProjectOverview>, val current: List<ProjectOverview>, val headline: String) {
     /** The only action that stands out. */
-    val next: ProjectOverview? = new.firstOrNull { it.line.action != Suggestion.NONE && it.line.action != Suggestion.PULL }
+    val next: ProjectOverview? = new.firstOrNull { it.line.action != Suggestion.NONE && (it.line.action != Suggestion.PULL || it.status == OverviewStatus.BRANCH) }
 
     companion object {
         fun of(projects: List<ProjectOverview>): OverviewSummary {

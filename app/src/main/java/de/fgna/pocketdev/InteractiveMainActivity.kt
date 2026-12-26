@@ -180,6 +180,12 @@ private fun PocketDevInteractiveApp(
         showTerminal = destination == "Terminal" && openTerminal()
     }
 
+    fun checkBranch(projectId: String, branch: String, fromOverview: Boolean) {
+        checks.openBranch(projectId, branch)
+        checksFromOverview = fromOverview
+        checksProjectId = projectId
+    }
+
     // Android may have ended the app and with it all terminals.
     LaunchedEffect(Unit) { if (showTerminal && terminalsState.open.isEmpty()) showTerminal = openTerminal() }
 
@@ -269,6 +275,7 @@ private fun PocketDevInteractiveApp(
                 onRun = { reuse -> checks.run(projectId, reuse) },
                 onStop = { checks.stop(projectId) },
                 onReady = { checks.markReady(projectId) },
+                onPullRequest = { checks.createPullRequest(projectId) },
                 onMerge = { checks.merge(projectId) },
                 onGetApk = if (overviewState.projects.none { it.projectId == projectId && it.android }) null else ({ navigate("Workspace"); vm.getApkFor(projectId) }),
                 needsApk = overviewRow?.suggestion() == Suggestion.GET_APK,
@@ -319,6 +326,10 @@ private fun PocketDevInteractiveApp(
                 onGetApk = { id, app -> leaveFor { vm.getApkFor(id, app) } },
                 onUpdateServer = { id -> leaveFor { vm.updateServerFor(id) } },
                 onChecks = { id -> checksFromOverview = true; checksProjectId = id },
+                onBranch = { id, branch ->
+                    if (branch.next == Suggestion.CHECK_BRANCH) checkBranch(id, branch.name, fromOverview = true)
+                    else leaveFor { vm.runBranchFor(id, branch) }
+                },
             )
         } else {
             val checked by overview.state.collectAsState()
@@ -346,6 +357,7 @@ private fun PocketDevInteractiveApp(
                 onNightshiftUpdate = nightshift::update,
                 onSettingsBack = { navigate(if (settingsFromWorkspace) "Workspace" else MORE_PAGE) },
                 onChecks = { id -> checksFromOverview = false; checksProjectId = id },
+                onCheckBranch = { id, branch -> checkBranch(id, branch, fromOverview = false) },
                 onAcceptance = { id -> acceptanceProjectId = id },
                 onStop = {
                     scope.launch {

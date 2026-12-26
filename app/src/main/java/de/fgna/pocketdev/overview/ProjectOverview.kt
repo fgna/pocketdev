@@ -25,6 +25,7 @@ sealed interface InstalledApp {
 /** Ordered by how much attention a project needs. */
 enum class OverviewStatus(val label: String) {
     BLOCKED("Blocked"),
+    BRANCH("Open branch"),
     SYNC("Sync pending"),
     SERVER("Server update pending"),
     BUILD("Build pending"),
@@ -36,6 +37,9 @@ enum class OverviewStatus(val label: String) {
 /** One of several apps of a project. [used] means that it was downloaded to this phone, so its state matters. */
 data class AppSteps(val app: ApkApp, val used: Boolean, val build: Step, val install: Step)
 
+/** The branch of a checkout that main has left behind, and the one thing to do with it. */
+data class OwnBranch(val name: String, val next: Suggestion)
+
 /** The part of a project that runs on the server. [commit] is null if PocketDev has never updated it. */
 data class ServerPart(val commit: String?)
 
@@ -43,10 +47,11 @@ data class ServerPart(val commit: String?)
  * [missing] counts the commits of main that the checkout does not have. [server] is null if no part of the project runs on the server.
  * With [appFolder], new commits do not always need a new APK.
  */
-data class ProjectSteps(val sync: Step, val build: Step, val install: Step, val missing: Int = 0, val server: Step? = null, val appFolder: Boolean = false) {
+data class ProjectSteps(val sync: Step, val build: Step, val install: Step, val missing: Int = 0, val server: Step? = null, val appFolder: Boolean = false, val branch: OwnBranch? = null) {
     val status: OverviewStatus
         get() = when {
             sync.state == StepState.BLOCKED -> OverviewStatus.BLOCKED
+            branch != null -> OverviewStatus.BRANCH
             // Updating the server also updates the checkout.
             server?.state == StepState.PENDING -> OverviewStatus.SERVER
             sync.state == StepState.PENDING -> OverviewStatus.SYNC
@@ -70,13 +75,27 @@ data class ProjectSteps(val sync: Step, val build: Step, val install: Step, val 
         fun of(probe: ProjectProbe, android: Boolean, apkPath: String, evidence: ApkEvidence, installed: InstalledApp, server: ServerPart? = null): ProjectSteps {
             val none = Step(StepState.NOT_APPLICABLE, "No Android app found")
             val sync = sync(probe)
+            val branch = branch(probe)
             val running = server?.let { server(probe, it) }
-            if (!android) return ProjectSteps(sync, none, none, probe.behind, running)
+            if (!android) return ProjectSteps(sync, none, none, probe.behind, running, branch = branch)
             if (probe.state != ProjectProbe.State.OK) {
                 val unknown = Step(StepState.UNKNOWN, "Not compared")
                 return ProjectSteps(sync, unknown, unknown, server = running)
             }
-            return ProjectSteps(sync, build(probe, apkPath, evidence), install(probe, evidence, installed), probe.behind, running, probe.appFolder.isNotEmpty())
+            return ProjectSteps(sync, build(probe, apkPath, evidence), install(probe, evidence, installed), probe.behind, running, probe.appFolder.isNotEmpty(), branch)
+        }
+
+        private fun branch(probe: ProjectProbe): OwnBranch? {
+            if (probe.state != ProjectProbe.State.OK || probe.unfinished || probe.behind == 0 || probe.ahead == 0) return null
+            val next = when {
+                probe.branch.isEmpty() || probe.branch == probe.main -> null
+                probe.own.contained -> Suggestion.PULL
+                probe.own.conflicts.isNotEmpty() -> null
+                probe.own.pushed == ProjectProbe.Pushed.NO -> Suggestion.PUSH_BRANCH
+                probe.own.pushed == ProjectProbe.Pushed.YES -> Suggestion.CHECK_BRANCH
+                else -> null
+            }
+            return next?.let { OwnBranch(probe.branch, it) }
         }
 
         private fun sync(probe: ProjectProbe): Step = when (probe.state) {
@@ -92,13 +111,25 @@ data class ProjectSteps(val sync: Step, val build: Step, val install: Step, val 
                     else -> " · local edits in ${probe.editedFiles.first()}" + if (probe.editedFiles.size > 1) " and more" else ""
                 }
                 val main = "origin/${probe.main}"
-                when {
-                    probe.unfinished -> Step(StepState.BLOCKED, "A merge or rebase is not finished$place")
-                    probe.behind > 0 && probe.ahead > 0 ->
-                        Step(StepState.BLOCKED, "Diverged from $main: ${commits(probe.behind)} missing, ${probe.ahead} own$place$edits")
-                    probe.behind > 0 -> Step(StepState.PENDING, "${commits(probe.behind)} of $main missing$place$edits")
-                    else -> Step(StepState.CURRENT, "Contains $main ${short(probe.upstream)}" +
-                        (if (probe.ahead > 0) " · ${commits(probe.ahead)} ahead" else "") + place + edits)
+                val conflicts = probe.own.conflicts
+                val behind = " · ${commits(probe.behind)} of $main missing$edits"
+                val pull = probe.own.pullRequest?.let { " · pull request #$it" }.orEmpty()
+                when (branch(probe)?.next) {
+                    Suggestion.PULL -> Step(StepState.PENDING, "${probe.branch} is already in $main$edits")
+                    Suggestion.PUSH_BRANCH -> Step(StepState.PENDING, "${probe.branch} is not pushed yet$pull$behind")
+                    Suggestion.CHECK_BRANCH -> Step(StepState.PENDING, "${probe.branch} is not merged yet$pull$behind")
+                    else -> when {
+                        probe.unfinished -> Step(StepState.BLOCKED, "A merge or rebase is not finished$place")
+                        probe.behind > 0 && conflicts.isNotEmpty() -> Step(
+                            StepState.BLOCKED,
+                            "${probe.branch} conflicts with $main in ${conflicts.take(2).joinToString()}${if (conflicts.size > 2) " and more" else ""}$pull$edits",
+                        )
+                        probe.behind > 0 && probe.ahead > 0 ->
+                            Step(StepState.BLOCKED, "Diverged from $main: ${commits(probe.behind)} missing, ${probe.ahead} own$place$edits")
+                        probe.behind > 0 -> Step(StepState.PENDING, "${commits(probe.behind)} of $main missing$place$edits")
+                        else -> Step(StepState.CURRENT, "Contains $main ${short(probe.upstream)}" +
+                            (if (probe.ahead > 0) " · ${commits(probe.ahead)} ahead" else "") + place + edits)
+                    }
                 }
             }
         }
@@ -162,7 +193,7 @@ data class ProjectSteps(val sync: Step, val build: Step, val install: Step, val 
     }
 }
 
-enum class Suggestion { NONE, PULL, UPDATE_SERVER, GET_APK, INSTALL }
+enum class Suggestion { NONE, PULL, PUSH_BRANCH, CHECK_BRANCH, UPDATE_SERVER, GET_APK, INSTALL }
 
 /** One row of the overview. */
 data class ProjectOverview(
@@ -203,6 +234,7 @@ data class ProjectOverview(
     fun suggestion(getApk: Boolean = android): Suggestion {
         val steps = steps.takeIf { error == null } ?: return Suggestion.NONE
         return when {
+            steps.branch != null -> steps.branch.next
             steps.sync.state != StepState.PENDING && steps.sync.state != StepState.CURRENT -> Suggestion.NONE
             steps.server != null && steps.server.state != StepState.CURRENT -> Suggestion.UPDATE_SERVER
             !getApk -> if (steps.sync.state == StepState.PENDING) Suggestion.PULL else Suggestion.NONE
@@ -238,6 +270,11 @@ data class ProjectOverview(
         OverviewStatus.BUILD -> "Latest APK is not built yet"
         OverviewStatus.INSTALL -> "Latest APK is not installed yet"
         OverviewStatus.BLOCKED -> "Blocked"
+        OverviewStatus.BRANCH -> when (steps?.branch?.next) {
+            Suggestion.PULL -> "The branch is already in main"
+            Suggestion.PUSH_BRANCH -> "The branch is not pushed yet"
+            else -> "The branch is not merged yet"
+        }
         OverviewStatus.UNKNOWN -> "Status unknown"
     }
 }

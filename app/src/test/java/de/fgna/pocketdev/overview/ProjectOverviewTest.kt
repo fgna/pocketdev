@@ -71,6 +71,55 @@ class ProjectOverviewTest {
         assertEquals(OverviewStatus.BLOCKED to "A merge or rebase is not finished · on side", sync(probe()))
     }
 
+    /** #261: an open branch comes with the one thing that makes sense next. */
+    @Test fun aBranchBehindMainComesWithItsNextStep() {
+        prepare()
+        git("git checkout -q -b feature; echo own > own; git add .; git commit -q -m own")
+        publish("a")
+        fun next(repository: String? = null) = ProjectSteps.of(probe(repository = repository), true, "", ApkEvidence(), InstalledApp.NoPackage).let { steps ->
+            assertEquals(steps.branch?.next ?: Suggestion.NONE, ProjectOverview("p", "p", "s", true, steps).suggestion())
+            Triple(steps.status, steps.branch?.next, steps.sync.text)
+        }
+        fun local() = git("git rev-parse HEAD; git status --porcelain; sha256sum .git/index; git for-each-ref; ls .git")
+        val before = local()
+        assertEquals(Triple(OverviewStatus.BRANCH, Suggestion.PUSH_BRANCH, "feature is not pushed yet · 1 commit of origin/main missing"), next())
+        assertEquals(before, local())
+        git("git push -q origin feature")
+        assertEquals(Triple(OverviewStatus.BRANCH, Suggestion.CHECK_BRANCH, "feature is not merged yet · 1 commit of origin/main missing"), next())
+        git("echo more > own; git commit -q -am more")
+        assertEquals(Suggestion.PUSH_BRANCH, next().second)
+
+        // Somebody else pushed to the branch: a push would fail.
+        git("git push -q origin feature; git reset -q --hard HEAD~1; echo different > own; git commit -q -am different")
+        assertEquals(OverviewStatus.BLOCKED to null, next().let { it.first to it.second })
+        git("git push -q -f origin feature")
+
+        // gh knows the pull request, also one that was merged with later changes to the same file.
+        val head = git("git rev-parse HEAD")
+        fun pulls(line: String) = File(tools, "gh").apply { writeText("#!/bin/bash\ncase \"\$1 \$2\" in 'pr list') echo \"\$@\" > '$root/arguments'; echo '$line';; esac\n"); setExecutable(true) }
+        pulls("OPEN 12 $head")
+        assertEquals("feature is not merged yet · pull request #12 · 1 commit of origin/main missing", next("me/app").third)
+        assertEquals(true, File(root, "arguments").readText().startsWith("pr list --repo me/app --head feature --base main --state all"))
+        run("cd other && git pull -q && echo later > own && git add . && git commit -q -m later && git push -q")
+        assertEquals(Triple(OverviewStatus.BLOCKED, null, "feature conflicts with origin/main in own · pull request #12"), next("me/app"))
+        pulls("MERGED 12 $head")
+        assertEquals(Triple(OverviewStatus.BRANCH, Suggestion.PULL, "feature is already in origin/main"), next("me/app"))
+        git("echo new > new; git add .; git commit -q -m new")
+        assertEquals("a commit after the merge is not in main", null, next("me/app").second)
+    }
+
+    @Test fun aSquashMergeIsRecognizedWithoutGitHub() {
+        prepare()
+        git("git checkout -q -b feature; echo own > own; git add .; git commit -q -m own; echo two > own; git commit -q -am two; git push -q origin feature")
+        run("cd other && git pull -q && git merge -q --squash origin/feature && git commit -q -m squashed && git push -q")
+        assertEquals("feature is already in origin/main", sync(probe()).second)
+        // Own commits on main itself, or without a branch, need a decision.
+        git("git checkout -q main; echo x > x; git add .; git commit -q -m x")
+        assertEquals(OverviewStatus.BLOCKED, sync(probe()).first)
+        git("git checkout -q --detach")
+        assertEquals(OverviewStatus.BLOCKED, sync(probe()).first)
+    }
+
     @Test fun aBuildWithTheSameLocalEditsIsCurrent() {
         prepare()
         publish("a")
@@ -171,10 +220,12 @@ class ProjectOverviewTest {
         prepare()
         publish("a")
         File(tools, "git").apply {
-            writeText("#!/bin/bash\nfor a; do case ${'$'}a in -h) echo old; exit 129;; *write-fetch-head) echo unknown option; exit 129;; esac; done\nexec /usr/bin/git \"${'$'}@\"\n")
+            writeText("#!/bin/bash\nfor a; do case ${'$'}a in -h) echo old; exit 129;; --write-tree) exit 129;; *write-fetch-head) echo unknown option; exit 129;; esac; done\nexec /usr/bin/git \"${'$'}@\"\n")
             setExecutable(true)
         }
         assertEquals(OverviewStatus.SYNC, sync(probe()).first)
+        git("git checkout -q -b feature; echo own > own; git add .; git commit -q -m own; git push -q origin feature")
+        assertEquals("The checks find out about conflicts.", "feature is not merged yet · 1 commit of origin/main missing", sync(probe()).second)
     }
 
     @Test fun anotherDefaultBranchIsUsedIfThereIsNoMain() {

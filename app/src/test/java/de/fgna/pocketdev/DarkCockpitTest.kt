@@ -59,7 +59,7 @@ class DarkCockpitTest {
         var needed by mutableStateOf(true)
         val run = CheckRun(MergeRevision("feature", "a".repeat(40), "main", "b".repeat(40)), "", emptyList(), 1, 2, merged = MergeRecord("c".repeat(40), 3, true))
         compose.setContent {
-            ChecksScreen("app", ProjectChecks(runs = listOf(run)), {}, "Workspace", {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, needsApk = needed)
+            ChecksScreen("app", ProjectChecks(runs = listOf(run)), {}, "Workspace", {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, needsApk = needed)
         }
         assertSuggested("Get APK")
         needed = false

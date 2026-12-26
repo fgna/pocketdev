@@ -23,6 +23,8 @@ data class ProjectProbe(
     /** Some of the files with local edits. */
     val editedFiles: List<String> = emptyList(),
     val unfinished: Boolean = false,
+    /** Only looked up if the branch and main have both moved on. */
+    val own: OwnCommits = OwnCommits(),
     val apks: Map<String, String> = emptyMap(),
     /** Whether the Gradle files use the Android plugin, or null if that was not checked. */
     val androidPlugin: Boolean? = null,
@@ -37,6 +39,18 @@ data class ProjectProbe(
 ) {
     /** [missing] counts the commits of upstream main that came later. [app] tells whether the app folder is different, null without one. */
     data class Since(val missing: Int, val app: Boolean?)
+
+    /** What became of the commits that main does not have. */
+    data class OwnCommits(
+        /** Main has the same changes already, for example after a squash merge. */
+        val contained: Boolean = false,
+        /** Some of the files in which a merge would conflict. */
+        val conflicts: List<String> = emptyList(),
+        val pushed: Pushed = Pushed.UNKNOWN,
+        val pullRequest: Int? = null,
+    )
+
+    enum class Pushed { YES, NO, /** The branch on origin has commits that are missing here. */ OTHER, UNKNOWN }
 
     enum class State { OK, MISSING, NO_GIT, NO_REMOTE, OFFLINE }
 }
@@ -80,6 +94,33 @@ internal object ProjectProbeScript {
             echo android:no
           fi
         ); }
+        # The merge is only tried out in the object store. Git before 2.38 cannot do that and says nothing.
+        pocketdev_own() { (
+          branch="@(git symbolic-ref --short -q HEAD)"
+          if [ -z "@branch" ] || [ "@branch" = "@2" ]; then exit; fi
+          if git merge-base --is-ancestor "@1" HEAD 2>/dev/null || git merge-base --is-ancestor HEAD "@1" 2>/dev/null; then exit; fi
+          merged="@(git merge-tree --write-tree --name-only --no-messages "@1" HEAD 2>/dev/null)"
+          case "@?" in
+            0) if [ "@merged" = "@(git rev-parse "@1^{tree}")" ]; then echo contained:yes; fi ;;
+            1) printf '%s\n' "@merged" | sed 1d | head -n 3 | sed 's/^/conflict:/' ;;
+          esac
+          if answer="@(pocketdev_limit git ls-remote origin "refs/heads/@branch" </dev/null 2>/dev/null)"; then
+            remote="@(printf '%s\n' "@answer" | cut -f1 | head -n 1)"
+            if [ -z "@remote" ]; then echo pushed:NO
+            elif [ "@remote" = "@(git rev-parse HEAD)" ]; then echo pushed:YES
+            elif git merge-base --is-ancestor "@remote" HEAD 2>/dev/null; then echo pushed:NO
+            else echo pushed:OTHER; fi
+          fi
+          if [ -n "@3" ] && command -v gh >/dev/null 2>&1; then
+            pocketdev_limit gh pr list --repo "@3" --head "@branch" --base "@2" --state all --limit 20 --json number,state,headRefOid \
+              --jq '.[] | "\(.state) \(.number) \(.headRefOid)"' </dev/null 2>/dev/null | while read -r result number sha; do
+              case "@result" in
+                OPEN) printf 'pull:%s\n' "@number" ;;
+                MERGED) if git merge-base --is-ancestor HEAD "@sha" 2>/dev/null; then echo contained:yes; fi ;;
+              esac
+            done
+          fi
+        ); }
         pocketdev_overview() { (
           cd "@1" 2>/dev/null || { echo state:MISSING; exit; }
           git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo state:NO_GIT; exit; }
@@ -116,6 +157,7 @@ internal object ProjectProbeScript {
           printf 'head:%s\n' "@(git rev-parse -q --verify HEAD)"
           printf 'branch:%s\n' "@(git symbolic-ref --short -q HEAD)"
           printf 'distance:%s\n' "@(git rev-list --left-right --count "HEAD...@upstream" 2>/dev/null)"
+          pocketdev_own "@upstream" "@main" "@2"
           edited="@(git status --porcelain 2>/dev/null | head -n 2)"
           if [ -n "@edited" ]; then
             echo dirty:yes
@@ -166,6 +208,10 @@ internal object ProjectProbeScript {
             ahead = distance?.get(0) ?: 0, behind = distance?.get(1) ?: 0,
             dirty = "dirty" in values, edits = values["edits"]?.ifBlank { null },
             editedFiles = report.lines().filter { it.startsWith("edited:") }.map { it.removePrefix("edited:").trim() }, unfinished = "unfinished" in values,
+            own = ProjectProbe.OwnCommits(
+                "contained" in values, report.lines().filter { it.startsWith("conflict:") }.map { it.removePrefix("conflict:").trim() },
+                ProjectProbe.Pushed.entries.firstOrNull { it.name == values["pushed"] } ?: ProjectProbe.Pushed.UNKNOWN, values["pull"]?.toIntOrNull(),
+            ),
             apks = ApkWorkflowScripts.parseApks(report), androidPlugin = values["android"]?.let { it == "yes" },
             pullRequests = numbers("counts")?.get(0), issues = numbers("counts")?.get(1),
             appFolder = values["appfolder"].orEmpty(), appEdits = values["appedits"]?.ifBlank { null },

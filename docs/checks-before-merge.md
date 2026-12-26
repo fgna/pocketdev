@@ -1,6 +1,6 @@
 # Checks before merge
 
-PocketDev can check a branch or pull request on your server before it is merged. Open **⋮ → Checks before merge** in a project, or **Checks** in the overview.
+PocketDev can check a branch or pull request on your server before it is merged. Open **⋮ → Checks before merge** in a project, or **Checks** or **Check branch** in the overview.
 
 What is checked is the state that a merge would create: the branch combined with the current target branch, in a fresh copy below `~/.cache/pocketdev/checks`. Your project folder, its branches and local edits stay as they are. Untracked files such as `.env` or `local.properties` are not copied, so checks need made-up test data. Only the path of the Android SDK is passed on.
 
@@ -41,6 +41,8 @@ The result records the exact commits, what ran and how it ended, what was skippe
 If a check fails, its copy stays on the server for a day, for example to look at a Playwright report.
 
 ## Merging
+
+A branch without a pull request gets one with **Create pull request**, once its checks have passed. Its title is that of the first commit.
 
 For a pull request on GitHub, **Merge into …** becomes available when nothing stands against it:
 

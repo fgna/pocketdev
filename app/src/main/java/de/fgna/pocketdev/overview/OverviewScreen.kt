@@ -60,11 +60,12 @@ fun OverviewScreen(
     onGetApk: (projectId: String, app: ApkApp?) -> Unit,
     onUpdateServer: (String) -> Unit,
     onChecks: (projectId: String) -> Unit,
+    onBranch: (projectId: String, OwnBranch) -> Unit,
     vm: OverviewViewModel = viewModel(),
 ) {
     val state by vm.state.collectAsState()
     LaunchedEffect(Unit) { vm.refresh() }
-    OverviewContent(state, onNavigate, onOpen, onGetApk, onUpdateServer, onChecks, vm::sortBy, vm::refresh)
+    OverviewContent(state, onNavigate, onOpen, onGetApk, onUpdateServer, onChecks, onBranch, vm::sortBy, vm::refresh)
 }
 
 @Composable
@@ -75,6 +76,7 @@ internal fun OverviewContent(
     onGetApk: (projectId: String, app: ApkApp?) -> Unit,
     onUpdateServer: (String) -> Unit,
     onChecks: (projectId: String) -> Unit,
+    onBranch: (projectId: String, OwnBranch) -> Unit,
     onSort: (OverviewSort) -> Unit,
     onRefresh: () -> Unit,
 ) {
@@ -114,7 +116,7 @@ internal fun OverviewContent(
                     }
                 }
                 fun rows(projects: List<ProjectOverview>) = items(projects, key = { it.projectId }) {
-                    ProjectRow(it, state.sort, suggested = it.projectId == summary.next?.projectId, onOpen, onGetApk, onUpdateServer, onChecks)
+                    ProjectRow(it, state.sort, suggested = it.projectId == summary.next?.projectId, onOpen, onGetApk, onUpdateServer, onChecks, onBranch)
                 }
                 rows(summary.new)
                 rows(summary.unclear)
@@ -166,6 +168,7 @@ private fun Fold(title: String, detail: String?, expanded: Boolean, modifier: Mo
 private fun ProjectRow(
     project: ProjectOverview, sort: OverviewSort, suggested: Boolean,
     onOpen: (String) -> Unit, onGetApk: (projectId: String, app: ApkApp?) -> Unit, onUpdateServer: (String) -> Unit, onChecks: (String) -> Unit,
+    onBranch: (String, OwnBranch) -> Unit,
 ) {
     var details by rememberSaveable { mutableStateOf(false) }
     val line = project.line
@@ -190,7 +193,9 @@ private fun ProjectRow(
                     else -> null
                 }?.takeIf { !details }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = quiet) }
             }
+            val branch = project.steps?.branch?.takeIf { it.next == line.action }
             when {
+                branch != null -> SuggestedButton(suggested, onClick = { onBranch(project.projectId, branch) }) { Text(branch.next.branchLabel) }
                 line.action == Suggestion.UPDATE_SERVER -> SuggestedButton(suggested, onClick = { onUpdateServer(project.projectId) }) { Text("Update server") }
                 project.android && (line.action == Suggestion.GET_APK || line.action == Suggestion.INSTALL) ->
                     SuggestedButton(suggested, onClick = { onGetApk(project.projectId, line.app) }) { Text("Get APK") }
@@ -303,6 +308,13 @@ private fun StepLine(name: String, step: Step, outdated: Boolean) {
         Text(if (outdated) "?" else symbol, style = MaterialTheme.typography.bodySmall, color = if (outdated) MaterialTheme.colorScheme.onSurfaceVariant else color)
         Text("$name · ${step.text}" + (step.by?.let { " · by ${it.text()}" } ?: "") + if (outdated) " (last known)" else "", style = MaterialTheme.typography.bodySmall)
     }
+}
+
+/** What the button for a branch says. */
+internal val Suggestion.branchLabel get() = when (this) {
+    Suggestion.PUSH_BRANCH -> "Push branch"
+    Suggestion.CHECK_BRANCH -> "Check branch"
+    else -> "Pull main"
 }
 
 internal fun OtherInstaller.text() = "$name · ${age(atMs)}"

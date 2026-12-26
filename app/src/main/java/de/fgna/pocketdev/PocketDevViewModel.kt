@@ -1,6 +1,8 @@
 package de.fgna.pocketdev
 
 import android.app.Application
+import de.fgna.pocketdev.overview.OwnBranch
+import de.fgna.pocketdev.overview.Suggestion
 import de.fgna.pocketdev.project.ApkApp
 import de.fgna.pocketdev.project.ForgejoTls
 import de.fgna.pocketdev.project.ForgejoConfig
@@ -1518,6 +1520,17 @@ class PocketDevViewModel(
 
     /** Fails without changing anything when local commits or edits stand in the way. */
     fun preparePullMain(): Boolean = prepareProjectHome("git switch main && git pull --ff-only")
+
+    fun prepareBranch(branch: OwnBranch): Boolean = when (branch.next) {
+        Suggestion.PULL -> preparePullMain()
+        Suggestion.PUSH_BRANCH -> prepareProjectHome("git push -u origin ${ProjectCommandBuilder.shellQuote(branch.name)}")
+        else -> false
+    }
+
+    fun runBranchFor(projectId: String, branch: OwnBranch) {
+        selectProject(projectId)
+        if (_state.value.project?.id == projectId && prepareBranch(branch)) runCommand()
+    }
 
     fun prepareProjectHome(command: String = "pwd"): Boolean {
         // The displayed project carries the current directory as its path; only the saved one knows its home.

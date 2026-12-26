@@ -10,7 +10,7 @@ Tap a project to open its tab, and use Back to return. Tabs stay open until Pock
 
 The project says the same in one sentence below its name, for example **Latest APK is installed** or **2 new commits on main**. While something runs or after a failure, it says that instead. Tap it to see the server, the branch, the stages, the APK and **Refresh**. If the project is blocked or its status is unknown, the stages are shown without that.
 
-The output fills the page. What is used often is at the bottom, together with the command field: **Get APK**, **Pull main**, **Git status**, the project's own buttons and favorites. Swipe them sideways if there are more. The rest is in the **⋮** menu. Only the next useful action stands out: **Get APK**, **Open APK**, **Update server** or **Pull main**. If everything is current, none does.
+The output fills the page. What is used often is at the bottom, together with the command field: **Get APK**, **Pull main**, **Git status**, the project's own buttons and favorites. Swipe them sideways if there are more. The rest is in the **⋮** menu. Only the next useful action stands out: **Get APK**, **Open APK**, **Update server**, **Check branch**, **Push branch** or **Pull main**. If everything is current, none does.
 
 The status is checked again after each command, download or Get APK in that project, when you tap **Refresh** there, and when you change the project after more than five minutes.
 
@@ -27,6 +27,19 @@ A check downloads new commits of main without changing `origin/main`. It never p
 Projects without an Android app show this under **APK** and have only the Sync stage. **Get APK** appears once a check has found an Android app: its Gradle files use the Android plugin, an APK exists, or the project has its own Build command. An app that was never built shows **No APK built yet**. The project itself also hides its **Get APK** button then; it stays available under **More**.
 
 If a project has [several apps](get-apk.md#several-apps-in-one-project), the overview names the one that matters most. The arrow lists each with its own state and its own **Get APK**. An app that you never downloaded with PocketDev says **Not on this phone yet** and does not affect the status of the project.
+
+## An open branch
+
+If the checkout is on another branch and main has new commits in the meantime, the overview and the project offer the next step:
+
+| Shown | Next step |
+|---|---|
+| **not pushed yet** | **Push branch** sends its commits to origin. |
+| **not merged yet** | **Check branch** opens the [checks](checks-before-merge.md) of this branch. They test it together with the current main; then you can merge it there. |
+| **already in origin/main** | **Pull main** switches back to main. The branch stays. A squash merge is recognized too. |
+| **conflicts with origin/main** | Names the files. Resolve this on the server, for example with a coding agent. |
+
+Only conflicts, an unfinished merge and own commits directly on main are red. Conflicts are found in advance with Git 2.38 or newer, otherwise by the checks. Local edits stay as they are.
 
 ## Projects with a part on the server
 
