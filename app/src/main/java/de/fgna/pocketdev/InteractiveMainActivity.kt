@@ -321,6 +321,10 @@ private fun PocketDevInteractiveApp(
                 showOverview = false
             }
             OverviewScreen(
+                work = state.tabSelection.tabs.mapNotNull { tab ->
+                    val session = state.sessions[tab.id] ?: return@mapNotNull null
+                    workInWords(session.command, session.artifact, session.workflow)?.let { tab.projectId to it }
+                }.toMap(),
                 onNavigate = ::navigate,
                 onOpen = { id -> leaveFor { vm.selectProject(id) } },
                 onGetApk = { id, app -> leaveFor { vm.getApkFor(id, app) } },

@@ -5,9 +5,14 @@ import android.graphics.Canvas
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import de.fgna.pocketdev.artifact.ArtifactDownloadState
 import de.fgna.pocketdev.CheckState
+import de.fgna.pocketdev.ssh.CommandUiState
 import de.fgna.pocketdev.PocketDevState
 import de.fgna.pocketdev.ServerConnection
 import de.fgna.pocketdev.ServiceStatus
@@ -18,6 +23,10 @@ import de.fgna.pocketdev.ssh.LocalPortForwardState
 import de.fgna.pocketdev.ssh.SshProfile
 import de.fgna.pocketdev.ui.PocketDevTheme
 import de.fgna.pocketdev.ui.SuggestedKey
+import de.fgna.pocketdev.workInWords
+import de.fgna.pocketdev.workflow.ApkStage
+import de.fgna.pocketdev.workflow.ApkWorkflow
+import de.fgna.pocketdev.workflow.StageStatus
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -102,6 +111,35 @@ class OverviewSummaryTest {
         compose.onNodeWithContentDescription("Details of trail-map").performClick()
         compose.onNodeWithText("Sync · done").assertExists()
         compose.onNodeWithText("Build · open").assertExists()
+    }
+
+    /** #287 */
+    @Test fun whatRunsIsShownInsteadOfAnAction() {
+        val stages = ApkWorkflow().with(ApkStage.CHECK, StageStatus.PASSED).with(ApkStage.BUILD, StageStatus.RUNNING)
+        val busy = CommandUiState(command = "", running = true)
+        assertEquals("Getting APK: Build", workInWords(busy, ArtifactDownloadState(), stages))
+        assertEquals("Updating server", workInWords(busy, ArtifactDownloadState(), ApkWorkflow.serverUpdate().with(ApkStage.CHECK, StageStatus.RUNNING)))
+        assertEquals("Running tests", workInWords(busy, ArtifactDownloadState(), ApkWorkflow.of(emptyMap(), buildApk = false).with(ApkStage.TEST, StageStatus.RUNNING)))
+        assertEquals("Running command", workInWords(busy, ArtifactDownloadState(), ApkWorkflow().with(ApkStage.BUILD, StageStatus.FAILED)))
+        assertEquals(null, workInWords(CommandUiState(command = ""), ArtifactDownloadState(), ApkWorkflow().with(ApkStage.BUILD, StageStatus.FAILED)))
+
+        var work by mutableStateOf(mapOf("trail-map" to "Getting APK: Build", "weather" to "Downloading APK", "notes" to "Running command"))
+        compose.mainClock.autoAdvance = false // the progress symbol never rests
+        compose.setContent { PocketDevTheme { OverviewContent(OverviewState(listOf(build, several) + current), {}, {}, { _, _ -> }, {}, {}, { _, _ -> }, {}, {}, work) } }
+        compose.mainClock.advanceTimeBy(500)
+        for (text in work.values) compose.onNodeWithText(text).assertExists()
+        compose.onNodeWithText("2 more are up to date").assertExists()
+        compose.onAllNodes(hasText("Get APK")).assertCountEquals(0)
+        compose.onNodeWithContentDescription("Details of weather").performClick()
+        compose.mainClock.advanceTimeBy(500)
+        compose.onAllNodes(hasText("Get APK")).assertCountEquals(0)
+        compose.onNodeWithContentDescription("Hide details of weather").performClick()
+        compose.mainClock.advanceTimeBy(500)
+        picture("overview-work")
+        work = emptyMap()
+        compose.mainClock.advanceTimeBy(500)
+        compose.onAllNodes(hasText("Get APK")).assertCountEquals(2)
+        compose.onNodeWithText("3 more are up to date").assertExists()
     }
 
     /** #261: red is only for what needs a decision, and every open branch has its next step. */

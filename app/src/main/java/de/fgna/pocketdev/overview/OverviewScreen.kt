@@ -16,9 +16,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -55,6 +57,7 @@ import de.fgna.pocketdev.ui.SuggestedButton
 
 @Composable
 fun OverviewScreen(
+    work: Map<String, String>,
     onNavigate: (String) -> Unit,
     onOpen: (projectId: String) -> Unit,
     onGetApk: (projectId: String, app: ApkApp?) -> Unit,
@@ -65,7 +68,7 @@ fun OverviewScreen(
 ) {
     val state by vm.state.collectAsState()
     LaunchedEffect(Unit) { vm.refresh() }
-    OverviewContent(state, onNavigate, onOpen, onGetApk, onUpdateServer, onChecks, onBranch, vm::sortBy, vm::refresh)
+    OverviewContent(state, onNavigate, onOpen, onGetApk, onUpdateServer, onChecks, onBranch, vm::sortBy, vm::refresh, work)
 }
 
 @Composable
@@ -79,8 +82,11 @@ internal fun OverviewContent(
     onBranch: (projectId: String, OwnBranch) -> Unit,
     onSort: (OverviewSort) -> Unit,
     onRefresh: () -> Unit,
+    /** What runs in a project, by its id. */
+    work: Map<String, String> = emptyMap(),
 ) {
     val summary = OverviewSummary.of(state.projects)
+    val (working, current) = summary.current.partition { it.projectId in work }
     // With nothing else to show, the projects themselves are more useful than their number.
     var showCurrent by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val expanded = showCurrent ?: (summary.current.size == state.projects.size)
@@ -116,18 +122,20 @@ internal fun OverviewContent(
                     }
                 }
                 fun rows(projects: List<ProjectOverview>) = items(projects, key = { it.projectId }) {
-                    ProjectRow(it, state.sort, onOpen, onGetApk, onUpdateServer, onChecks, onBranch)
+                    ProjectRow(it, work[it.projectId], state.sort, onOpen, onGetApk, onUpdateServer, onChecks, onBranch)
                 }
                 rows(summary.new)
                 rows(summary.unclear)
-                if (summary.current.isNotEmpty() && summary.current.size < state.projects.size) item(key = "current") {
-                    val number = summary.current.size
+                // What runs is never folded away.
+                rows(working)
+                if (current.isNotEmpty() && current.size < state.projects.size) item(key = "current") {
+                    val number = current.size
                     Fold(
-                        if (number == 1) "1 more is up to date" else "$number more are up to date", summary.current.joinToString { it.name }.takeUnless { expanded },
+                        if (number == 1) "1 more is up to date" else "$number more are up to date", current.joinToString { it.name }.takeUnless { expanded },
                         expanded, modifier = Modifier.clickable(onClickLabel = if (expanded) "Hide" else "Show") { showCurrent = !expanded },
                     )
                 }
-                if (expanded || summary.current.size == state.projects.size) rows(summary.current)
+                if (expanded || current.size == state.projects.size) rows(current)
             }
         }
     }
@@ -166,7 +174,7 @@ private fun Fold(title: String, detail: String?, expanded: Boolean, modifier: Mo
 /** One line for each project. Tapping it opens the project; everything else that is known about it is under the arrow. */
 @Composable
 private fun ProjectRow(
-    project: ProjectOverview, sort: OverviewSort,
+    project: ProjectOverview, work: String?, sort: OverviewSort,
     onOpen: (String) -> Unit, onGetApk: (projectId: String, app: ApkApp?) -> Unit, onUpdateServer: (String) -> Unit, onChecks: (String) -> Unit,
     onBranch: (String, OwnBranch) -> Unit,
 ) {
@@ -185,7 +193,10 @@ private fun ProjectRow(
                     else -> line.reason
                 }
                 val problem = !project.checking && (project.error != null || project.overall == OverviewStatus.BLOCKED)
-                text?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = if (problem) MaterialTheme.colorScheme.error else quiet) }
+                if (work != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CircularProgressIndicator(modifier = Modifier.size(14.dp), color = quiet, strokeWidth = 2.dp)
+                    Text(work, style = MaterialTheme.typography.bodyMedium)
+                } else text?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = if (problem) MaterialTheme.colorScheme.error else quiet) }
                 // Otherwise the order would have no visible reason.
                 when (sort) {
                     OverviewSort.PULL_REQUESTS -> "Pull requests ${project.pullRequests ?: "?"}"
@@ -196,6 +207,7 @@ private fun ProjectRow(
             val branch = project.steps?.branch?.takeIf { it.next == line.action } ?: OwnBranch("main", Suggestion.PULL).takeIf { line.action == Suggestion.PULL }
             // A button only appears if this project needs it, so it always stands out.
             when {
+                work != null -> Unit
                 branch != null -> SuggestedButton(true, onClick = { onBranch(project.projectId, branch) }) { Text(branch.next.branchLabel) }
                 line.action == Suggestion.UPDATE_SERVER -> SuggestedButton(true, onClick = { onUpdateServer(project.projectId) }) { Text("Update server") }
                 project.android && (line.action == Suggestion.GET_APK || line.action == Suggestion.INSTALL) ->
@@ -205,12 +217,12 @@ private fun ProjectRow(
                 Text(if (details) "▴" else "▾", style = MaterialTheme.typography.titleLarge, color = quiet, modifier = Modifier.clearAndSetSemantics { })
             }
         }
-        if (details) ProjectDetails(project, onGetApk, onChecks)
+        if (details) ProjectDetails(project, work != null, onGetApk, onChecks)
     }
 }
 
 @Composable
-private fun ProjectDetails(project: ProjectOverview, onGetApk: (projectId: String, app: ApkApp?) -> Unit, onChecks: (String) -> Unit) {
+private fun ProjectDetails(project: ProjectOverview, working: Boolean, onGetApk: (projectId: String, app: ApkApp?) -> Unit, onChecks: (String) -> Unit) {
     val context = LocalContext.current
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     Column(modifier = Modifier.padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -219,7 +231,7 @@ private fun ProjectDetails(project: ProjectOverview, onGetApk: (projectId: Strin
             style = MaterialTheme.typography.bodySmall, color = quiet,
         )
         StatusSteps(project)
-        project.apps.forEach { AppLine(project, it) { onGetApk(project.projectId, it.app) } }
+        project.apps.forEach { AppLine(project, it, working) { onGetApk(project.projectId, it.app) } }
         FlowRow {
             // A missing number is not zero.
             project.pullRequestsUrl?.let { url -> QuietButton(onClick = { open(context, url) }) { Text("Pull requests ${project.pullRequests ?: "?"}") } }
@@ -283,8 +295,8 @@ internal fun StatusSteps(project: ProjectOverview) {
 
 /** One of several apps: only what matters most, and the way to get it. */
 @Composable
-private fun AppLine(project: ProjectOverview, app: AppSteps, onGetApk: () -> Unit) {
-    val offered = !app.used || project.of(app).needsApk
+private fun AppLine(project: ProjectOverview, app: AppSteps, working: Boolean, onGetApk: () -> Unit) {
+    val offered = !working && (!app.used || project.of(app).needsApk)
     val open = listOf(app.build, app.install).firstOrNull { it.state != StepState.CURRENT }
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(modifier = Modifier.weight(1f)) {
