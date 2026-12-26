@@ -50,6 +50,7 @@ import de.fgna.pocketdev.diagnostics.DiagnosticDraftBuilder
 import de.fgna.pocketdev.diagnostics.DiagnosticIssueDraft
 import de.fgna.pocketdev.project.ProjectConfig
 import de.fgna.pocketdev.overview.ProjectOverview
+import de.fgna.pocketdev.overview.Suggestion
 import de.fgna.pocketdev.ui.PocketDevTheme
 import java.io.File
 
@@ -70,6 +71,7 @@ fun PocketDevApp(
     tabsWithNews: List<String> = emptyList(),
     onSettingsBack: () -> Unit = {},
     onChecks: (projectId: String) -> Unit = {},
+    onCheckBranch: (projectId: String, branch: String) -> Unit = { _, _ -> },
     onAcceptance: (projectId: String) -> Unit = {},
     overview: List<ProjectOverview> = emptyList(),
     onRefreshStatus: (projectId: String) -> Unit = {},
@@ -216,6 +218,10 @@ fun PocketDevApp(
                 onStop = onStop,
                 onProjectHome = { if (vm.prepareProjectHome()) runWithLanPermission() },
                 onPullMain = { if (vm.preparePullMain()) runWithLanPermission() },
+                onBranch = { id, branch ->
+                    if (branch.next == Suggestion.CHECK_BRANCH) onCheckBranch(id, branch.name)
+                    else if (vm.prepareBranch(branch)) runWithLanPermission()
+                },
                 onCopy = { text -> copyText(context, text) },
                 onUnlockGitKey = vm::openGitKeyUnlock,
                 onRefreshGitKey = vm::refreshGitKeyStatus,

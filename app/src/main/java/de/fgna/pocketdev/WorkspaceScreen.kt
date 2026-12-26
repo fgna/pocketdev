@@ -61,6 +61,8 @@ import de.fgna.pocketdev.overview.ProjectOverview
 import de.fgna.pocketdev.overview.ProjectStatus
 import de.fgna.pocketdev.overview.StatusSteps
 import de.fgna.pocketdev.overview.Suggestion
+import de.fgna.pocketdev.overview.OwnBranch
+import de.fgna.pocketdev.overview.branchLabel
 import de.fgna.pocketdev.overview.unclear
 import de.fgna.pocketdev.project.ActionDefinition
 import de.fgna.pocketdev.project.ActionProfileTemplates
@@ -115,6 +117,7 @@ internal fun WorkspaceScreen(
     onStop: () -> Unit,
     onProjectHome: () -> Unit,
     onPullMain: () -> Unit,
+    onBranch: (projectId: String, OwnBranch) -> Unit,
     onCopy: (String) -> Unit,
     onUnlockGitKey: () -> Unit,
     onRefreshGitKey: () -> Unit,
@@ -278,6 +281,9 @@ internal fun WorkspaceScreen(
                                         suggestion == Suggestion.GET_APK || suggestion == Suggestion.INSTALL && artifact.localPath == null,
                                         onClick = startGetApk, enabled = canConnect && !busy,
                                     ) { Text("Get APK") }
+                                    status?.steps?.branch?.takeIf { it.next == suggestion && it.next != Suggestion.PULL }?.let { branch ->
+                                        SuggestedButton(true, onClick = { onBranch(project.id, branch) }, enabled = canConnect && !busy) { Text(branch.next.branchLabel) }
+                                    }
                                     SuggestedButton(suggestion == Suggestion.PULL, onClick = onPullMain, enabled = !busy && state.hasStoredSecret) { Text("Pull main") }
                                     direct.forEach { action -> SuggestedButton(false, onClick = { startAction(action) }, enabled = !busy) { Text(action.label) } }
                                     if (profile != null) WebPageButton(project.webPage, profile.host)

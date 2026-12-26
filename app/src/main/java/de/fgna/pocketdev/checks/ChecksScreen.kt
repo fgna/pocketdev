@@ -61,6 +61,7 @@ fun ChecksScreen(
     onRun: (reuse: Boolean) -> Unit,
     onStop: () -> Unit,
     onReady: () -> Unit,
+    onPullRequest: () -> Unit,
     onMerge: () -> Unit,
     /** The next step after a merge: Get APK, or null for a project without an app. */
     onGetApk: (() -> Unit)?,
@@ -86,7 +87,7 @@ fun ChecksScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            if (details == null) Candidates(state, onOpen, onGetApk, needsApk) else Details(state, details, onClose, onLevel, onToggle, onReason, onRun, onStop, onReady, onMerge)
+            if (details == null) Candidates(state, onOpen, onGetApk, needsApk) else Details(state, details, onClose, onLevel, onToggle, onReason, onRun, onStop, onReady, onPullRequest, onMerge)
         }
     }
 }
@@ -165,6 +166,7 @@ private fun Details(
     onRun: (Boolean) -> Unit,
     onStop: () -> Unit,
     onReady: () -> Unit,
+    onPullRequest: () -> Unit,
     onMerge: () -> Unit,
 ) {
     val candidate = details.candidate
@@ -259,7 +261,29 @@ private fun Details(
             }
         }
     }
-    if (!here) MergeCard(state, details, run, onReady, onMerge)
+    if (!here) {
+        if (details.canOpenPullRequest) PullRequestCard(state, details, run, onPullRequest)
+        MergeCard(state, details, run, onReady, onMerge)
+    }
+}
+
+/** A merge goes through a pull request, so that GitHub's own rules count. */
+@Composable
+private fun PullRequestCard(state: ProjectChecks, details: CandidateDetails, run: CheckRun, onPullRequest: () -> Unit) {
+    var asking by remember(details.revision) { mutableStateOf(false) }
+    val passed = run.blocker(details.revision, details.assessment) == null
+    Card {
+        Text("Merge", style = MaterialTheme.typography.titleMedium)
+        Quiet("This branch needs a pull request first.")
+        SuggestedButton(passed, modifier = Modifier.fillMaxWidth(), enabled = passed && state.running == null && !state.loading, onClick = { asking = true }) { Text("Create pull request") }
+    }
+    if (asking) AlertDialog(
+        onDismissRequest = { asking = false },
+        title = { Text("Create a pull request?") },
+        text = { Text("${details.revision.branch} → ${details.revision.base}\nIt is visible to everyone who can see the repository on GitHub.") },
+        confirmButton = { QuietButton(onClick = { asking = false; onPullRequest() }) { Text("Create") } },
+        dismissButton = { QuietButton(onClick = { asking = false }) { Text("Cancel") } },
+    )
 }
 
 @Composable
