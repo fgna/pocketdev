@@ -1,0 +1,146 @@
+import fcntl
+import json
+import threading
+import urllib.error
+import urllib.request
+
+import pytest
+from conftest import APPROVE, reject
+
+from nightshift import board, config
+from nightshift.item import MARKER
+from nightshift.records import record
+
+
+def make(world, extra=""):
+    world.data.mkdir(exist_ok=True)
+    cfg = config.parse('board_port = 0\n[repos."o/r"]\ntest = "true"\n' + extra)
+    return cfg, board.Board(cfg, world.gh, world.data)
+
+
+def columns(found):
+    return {c["number"]: c["column"] for c in found.state(fresh=True)["cards"]}
+
+
+def untagged(world, number, **more):
+    world.gh.add(number, **more)
+    world.gh.remove_label("o/r", number, "nightshift")
+
+
+def test_untagged_items_are_shown_and_queued_with_one_call(world):
+    untagged(world, 7)
+    _, found = make(world)
+    assert columns(found) == {7: "open"} and found.state()["cards"][0]["can_queue"]
+    found.queue("o/r", 7, True)
+    assert world.gh.labels(7) == ["nightshift"] and columns(found) == {7: "queued"}
+    found.queue("o/r", 7, False)
+    assert columns(found) == {7: "open"}
+
+
+def test_stopped_item_shows_reason_and_pull_request_and_can_be_retried(world):
+    world.gh.add(7)
+    world.run(claude=[{"shell": f"echo {i} > new"} for i in range(3)], codex=[reject("no")] * 3)
+    untagged(world, 100, pull="nightshift/issue-7", body=f"Closes #7 {MARKER}")
+    _, found = make(world)
+    card, = found.state()["cards"]  # Nightshift's own PR has no second card
+    assert card["column"] == "stopped" and "2 correction" in card["note"] and card["pull_url"].endswith("/pull/100")
+    found.queue("o/r", 7, True)
+    assert world.gh.labels(7) == ["nightshift"]
+
+
+def test_merged_by_nightshift_or_by_the_owner(world):
+    world.gh.add(7)
+    world.run(claude=[{"shell": "echo x > new"}], codex=[APPROVE])
+    untagged(world, 8)
+    untagged(world, 9)
+    for number in (8, 9):
+        world.gh.add_label("o/r", number, "nightshift-stopped")
+    for number, why in ((7, "completed"), (8, "completed"), (9, "not_planned")):
+        world.gh.items[number].update(state="closed", state_reason=why, closed_at="2026-12-02T00:00:00Z")
+    _, found = make(world)
+    assert columns(found) == {7: "merged", 8: "merged"} and found.state()["day"] == {"merged": 1, "stopped": 0}
+
+
+def test_running_needs_an_active_run_not_only_a_record(world):
+    world.gh.add(7)
+    _, found = make(world)
+    record(world.data, "o/r", {"number": 7}, "started")
+    assert columns(found) == {7: "queued"}
+    with (world.data / "lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        assert columns(found) == {7: "running"}
+
+
+def test_items_nightshift_would_refuse_cannot_be_queued(world):
+    untagged(world, 5, login="stranger", association="NONE")
+    untagged(world, 7)
+    untagged(world, 3, pull="feature", body="Fixes #7")
+    _, found = make(world)
+    cards = {c["number"]: c for c in found.state()["cards"]}
+    assert not cards[5]["can_queue"] and not cards[7]["can_queue"] and cards[3]["can_queue"]
+    assert "PR #3" in cards[7]["note"]
+    for slug, number in (("o/r", 5), ("x/y", 7)):
+        with pytest.raises(ValueError):
+            found.queue(slug, number, True)
+    assert world.gh.labels(5) == []
+
+
+def test_http_needs_the_key_and_validates_input(world):
+    untagged(world, 7)
+    cfg, _ = make(world)
+    httpd = board.server(cfg, world.gh, world.data)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    key = board.token(world.data)
+
+    def call(path, key="", body=None):
+        request = urllib.request.Request(f"http://127.0.0.1:{httpd.server_port}{path}", data=body,
+                                         headers={"X-Nightshift-Key": key})
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        try:
+            with opener.open(request, timeout=10) as answer:
+                return answer.status, answer.read()
+        except urllib.error.HTTPError as error:
+            return error.code, error.read()
+
+    good = json.dumps({"repo": "o/r", "number": 7, "queued": True}).encode()
+    try:
+        status, page = call("/")
+        assert status == 200 and b"Nightshift" in page and key.encode() not in page
+        assert call("/api/board")[0] == call("/api/queue", "wrong", good)[0] == 403
+        assert world.gh.labels(7) == []
+        assert json.loads(call("/api/board", key)[1])["cards"][0]["number"] == 7
+        for bad in (b"[]", b"no", b'{"repo": "o/r", "number": "7", "queued": true}', b"x" * 2000):
+            assert call("/api/queue", key, bad)[0] == 400
+        assert call("/api/queue", key, good)[0] == 200 and world.gh.labels(7) == ["nightshift"]
+        assert call("/api/models", key, b'{"agent": "claude", "model": "opus", "review_model": "sonnet"}')[0] == 200
+        assert json.loads(call("/api/board", key)[1])["models"]["claude"] == {"model": "opus", "review_model": "sonnet", "models": {}}
+        assert call("/api/models", key, b'{"agent": "claude", "model": "", "review_model": "", "models": {"high": "opus"}}')[0] == 200
+        assert json.loads(call("/api/board", key)[1])["models"]["claude"]["models"] == {"high": "opus"}
+        for bad in (b'{"huge": "x"}', b'{"high": ""}', b'{"high": 1}', b'{"high": ["x"]}', b'{"high": "--settings"}', b'"x"', b'null'):
+            assert call("/api/models", key, b'{"agent": "claude", "model": "", "review_model": "", "models": ' + bad + b'}')[0] == 400
+        assert json.loads(call("/api/board", key)[1])["models"]["claude"]["models"] == {"high": "opus"}
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+    assert (world.data / "board-token").stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize("title, body, effort, gap", [
+    ("Add a theme", "### Acceptance criteria\n\n- [ ] It is dark.", "effort: medium", ""),
+    ("Add a theme", "**Definition of done**\nIt is dark.", "effort: high", ""),
+    ("Add a theme", "- [ ] It is dark.", "effort: instant", ""),
+    ("Add a theme", "It should meet the acceptance criteria.", "effort: medium", "lacks acceptance criteria"),
+    ("Add a theme", "- [ ] It is dark.", "bug", "lacks an effort label"),
+    ("Add a theme", None, "bug", "lacks acceptance criteria and an effort label"),
+    ("Acceptance: is it right?", "- [ ] Yes", "effort: instant", "for you, not for an agent"),
+    ("[MVP Acceptance] Try it", "- [ ] Yes", "effort: instant", "for you, not for an agent"),
+])
+def test_the_board_tells_what_an_issue_lacks(world, title, body, effort, gap):
+    untagged(world, 7, title=title, body=body)
+    world.gh.add_label("o/r", 7, effort)
+    untagged(world, 8, title=title, body=body or "", pull="topic")
+    _, found = make(world)
+    card = {c["number"]: c for c in found.state()["cards"]}
+    assert (card[7]["gap"], card[8]["gap"]) == (gap, None)
+    found.queue("o/r", 7, True)  # advice only
+    assert next(c for c in found.state(fresh=True)["cards"] if c["number"] == 7)["gap"] is None

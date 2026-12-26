@@ -25,7 +25,7 @@ Current accepted capabilities include:
 - APK retrieval retry after transient SSH/SFTP failures;
 - project-independent two-way Files transfer page;
 - reviewable `Git Issue` diagnostic flow for failed commands;
-- optional Nightshift page that shows and controls the board of a Nightshift installation on the server. PocketDev itself runs no agents.
+- optional and experimental Nightshift: it lets coding agents on the server work through issues. PocketDev installs it, updates it and shows and controls its board. PocketDev itself runs no agents.
 
 ## Architecture
 
@@ -44,6 +44,8 @@ Existing development server
 ```
 
 Do not introduce a required server daemon unless a concrete limitation of direct SSH justifies it.
+
+`server/nightshift` holds the optional server part in Python, with [its own rules](server/nightshift/AGENTS.md). It is packed into the app as plain files and belongs to the same version. Everything else in PocketDev must work without it.
 
 UI code should not own SSH implementation details. Project configuration should remain separate from transport code so non-Android remote projects can still be controlled.
 
@@ -122,6 +124,8 @@ For Android validation, the standard local gate is:
 ./gradlew testDebugUnitTest assembleDebug
 adb install -r --user 0 app/build/outputs/apk/debug/app-debug.apk
 ```
+
+For changes in `server/nightshift`, run `python -m pytest` there. `NightshiftTest` installs the real files, so changes of the installation or of the board need both.
 
 When repository changes are documentation-only, device validation is generally unnecessary, but syntax/build-affecting maintenance still needs an appropriate local check.
 

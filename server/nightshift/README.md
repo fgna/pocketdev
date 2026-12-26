@@ -1,0 +1,181 @@
+# Nightshift
+
+Nightshift works through labelled GitHub issues and pull requests while you sleep. Each item ends as a merge or with one comment that names the reason it stopped.
+
+It is the optional and still experimental server part of [PocketDev](../../README.md). PocketDev installs, shows and controls it, but works fully without it.
+
+## How it works
+
+You queue an issue or pull request on the board, or add the label `nightshift` in the GitHub app. For each item, Nightshift on your host then does the following:
+
+1. **One agent** does the whole task in its own Git worktree. Nightshift pushes the result and opens a pull request.
+2. **Your tests** run on the exact commit, in a clean worktree: one command, or [those that fit the change](#tests-that-fit-the-change).
+3. **A different agent**, or at least a different model, reviews that commit once.
+4. If the tests or the review fail, the agent gets **at most two corrections** in total. A correction continues the earlier session of the agent, so the project is not read again. Every correction is tested and reviewed again.
+5. Nightshift **merges**, or it comments with one reason and changes the label to `nightshift-stopped`.
+
+A pull request that is already finished goes straight to step 2. If `main` changed in the meantime, Nightshift merges it in and repeats steps 2 and 3.
+
+If a task needs a decision only you can make, the agent stops with a question instead of guessing. To try a stopped item again, comment if you want to add something, and set the label `nightshift` again.
+
+## Setup
+
+You need Python 3.11+, `git`, and logged-in `gh`, `claude` and `codex`. On Linux, Claude's sandbox also needs `bubblewrap` and `socat`, and a host that allows user namespaces. Nightshift tries this before every run: if it says that Claude cannot run commands, agents still work, but cannot compile or test anything themselves.
+
+In PocketDev, turn on **More → Nightshift**, tap **Install Nightshift** and choose the repositories. PocketDev brings the files along, checks them after the transfer and names what is still missing on the server. **Update Nightshift** appears when PocketDev brings another version. Without PocketDev, do the same from a checkout:
+
+```bash
+python3 server/nightshift/setup/nightshift-setup/install.py server/nightshift/src
+nightshift add owner/name
+```
+
+| What | Where |
+| --- | --- |
+| Program, one folder for each version | `~/.local/lib/nightshift` |
+| Command | `~/.local/bin/nightshift` |
+| Service of the board | `nightshift-board` in your own systemd services |
+| Settings | `~/.config/nightshift/config.toml` |
+| Clones, logs and results | `~/.local/share/nightshift` |
+
+An update changes nothing while a run is active. If the new version does not work or its board does not answer, the version before comes back. An installation from before Nightshift became part of PocketDev is taken over with its settings, queue and results; its old folder stays and can be deleted.
+
+To remove Nightshift, run `systemctl --user disable --now nightshift-board` and delete these files.
+
+The test command is detected for Android, Node and Python projects; otherwise add it as a second argument of `nightshift add`. Finished items are merged automatically; set `merge = false` for a repository if you want to merge there yourself.
+
+| Command | Purpose |
+| --- | --- |
+| `nightshift add owner/name` | Add another repository, optionally with `'TEST COMMAND'` |
+| `nightshift remove owner/name` | Stop working on a repository. Its issues and branches stay |
+| `nightshift test` | Run setup and tests on the default branch, without an agent or quota |
+| `nightshift check` | Check tools, Git identity and repository access |
+| `nightshift list` | Show the queue |
+| `nightshift run` | Work through the queue once |
+| `nightshift board` | Serve the board; `--url` prints its private link |
+| `nightshift quota` | What is left of each subscription |
+| `nightshift report --since 2027-01-01` | Merge rate, the reason for every item that was not merged, and notes on merged ones |
+
+[config.example.toml](config.example.toml) explains all settings. Run `nightshift test` once before the first real run: if the tests fail there, no agent can succeed.
+
+## Tests that fit the change
+
+A repository can say itself which tests belong to which files. Put `.pocketdev/checks.json` on the default branch. PocketDev reads the same file:
+
+```json
+{
+  "version": 1,
+  "setup": "npm ci",
+  "lowRisk": ["docs/**", "*.md"],
+  "risky": ["package-lock.json"],
+  "checks": [
+    {"id": "unit", "name": "Unit tests", "command": "npm test"},
+    {"id": "browser", "name": "Browser tests", "command": "bash scripts/test-ui.sh", "paths": ["web/**"]}
+  ]
+}
+```
+
+A check without `paths` runs for every change. If only `lowRisk` files change, no test runs. If a `risky` file or the rules change, every check runs. `*` stays in a folder, `**` crosses folders, and a pattern without `/` fits in any folder. These checks replace `test` from the configuration, and `setup` replaces its `setup`. Without the file nothing changes.
+
+Only one thing blocks: **a check fails because of the change.** The agent then corrects it. Everything else is merged and named in the merge comment and in `nightshift report`:
+
+| What happens | Result |
+| --- | --- |
+| A check fails, then passes when repeated | merged with a note |
+| A check fails on the default branch too, or cannot run on this machine | merged with a warning if another check passed. Failures that only the change has go back to the agent |
+| The change edits the rules or a `.sh` script that a check starts | tested with the version from the default branch, then merged with a note |
+| The reviewer misses a test | merged with a note |
+| The rules cannot be read | the configured `test` runs, with a note |
+
+If no check can pass on the default branch either, the item stops as before, because nothing would have been tested. `nightshift test` runs every check on the default branch and shows this beforehand.
+
+To tell new failures from old ones, Nightshift compares the lines in which Gradle, pytest, Playwright, Jest, Go and similar tools name a failed test. If a tool names none, a check that is red on the default branch says nothing about the change. Keep the default branch green on this host, or the warning ⚠ in the merge comment and on the board stays.
+
+### Agents and subscriptions
+
+Claude, Codex, a local model and one OpenRouter model can implement or review. Choose them on the board, or leave both roles on **Automatic**. Nightshift then decides before every item:
+
+- The subscription with the most spare capacity implements, because that uses far more than a review. Spare means what is left compared to the time until the limit resets, so capacity that would expire is used first.
+- `reserve` (10 %) of each 5-hour and weekly window stays free for your own work. An item that has already started may use it.
+- If a limit is hit, other allowed agents take over. If there are none, the run waits for the reset, provided it comes before `max_hours` is over. Otherwise the items stay queued.
+
+Codex reports its limits on request. Claude reports them with each answer, so what the board shows for Claude is from its last call.
+
+To keep working while the other subscription is empty, an agent may review its own work with another model:
+
+```toml
+[claude]
+model = "opus"
+review_model = "sonnet"
+```
+
+PocketDev sets the same under **More → Nightshift**. A model chosen there counts instead of the one in the file. This happens only if no other subscription is free. It comes before OpenRouter. Models of one provider tend to miss the same mistakes, so it is a weaker check.
+
+The model can also fit the task. The label `effort: instant`, `effort: medium` or `effort: high` of the issue then decides who writes:
+
+```toml
+[claude]
+models = { instant = "haiku", medium = "sonnet", high = "opus" }
+```
+
+If a correction does not help, the next one uses the stronger model. Without a label, `model` counts. If an effort is missing here, the next higher one is used. A `review_model` must not be one of these. PocketDev sets these models under **More → Nightshift** too. `nightshift report` shows for each model how many items were merged, how many corrections they needed and about how much of the weekly limit they took. Your own use at the same time is included in that. It also compares the weeks, so you can see whether items become cheaper. PocketDev shows the same on its Nightshift page.
+
+A local model, for example Qwen in Ollama, also runs through [opencode](https://opencode.ai). Define its provider in `~/.config/opencode/opencode.json` and set its name:
+
+```toml
+reviewer = ["codex", "claude", "local"]   # in the first lines of the file
+
+[local]
+model = "ollama/qwen3.6:35b-a3b"
+```
+
+In automatic mode it is used only where you list it and no subscription is free, but before OpenRouter.
+
+OpenRouter needs [opencode](https://opencode.ai) (`npm i -g opencode-ai`), one `opencode auth login` and a `model` under `[openrouter]`. It costs money per use: `max_usd` limits a run, and a credit limit on the key in OpenRouter is a good second barrier. In automatic mode it is used only if you add it to `implementer` or `reviewer`, and only when no subscription is free. Models that run through opencode get no shell, so they cannot run tests themselves.
+
+### The board
+
+The board shows all open issues and pull requests of the configured repositories in five columns: **Open**, **Queued**, **Running**, **Needs you** and **Merged**. One tap does the rest:
+
+- **Queue** an item, move it up with **Do next**, or remove it. An open issue says if it lacks acceptance criteria or an `effort:` label, because an agent then often comes back with a question. You can queue it anyway. Issues that start with `Acceptance:` or `Goal:` are for you. Items queued during a run are still included.
+- **Start now** and **Stop**, or a fixed time for a run **every night**. This is off until you set it. The host must be on at that time.
+- **Start before capacity expires**: a run starts by itself while something is queued and Claude or Codex has more of its week left than time until the reset, for example 60 % with two days to go. The `reserve` for you is not counted as left. This is checked again before every item, so your own use slows it down. The board says when and why the next run starts. It never uses OpenRouter, it pauses for 12 hours if you stop a run, and it is off until you turn it on. Claude reports its limits only while it works, so your own use is noticed with the first item.
+- **Answer** a question of an agent, or add a hint and try again. The text becomes a comment on the item.
+- **Merge** an item that is tested and approved but was left for you. If the pull request has changed since, it is refused.
+- See the current step, what is left of each subscription, and choose the agents. PocketDev can also choose their models.
+
+The columns are GitHub labels, so changes in the GitHub app show up here too. Items you merge yourself after a stop also move to Merged.
+
+The board is a systemd user service. By default it only listens on the host itself, which is all PocketDev needs. To open it in a browser on the phone, set the host's LAN or VPN address as the first line of `config.toml` and run `systemctl --user restart nightshift-board`:
+
+```toml
+board_host = "192.168.1.2"
+```
+
+`nightshift board --url` prints the private link. Open it once in the phone's browser, which then remembers the key. The link contains the key, and whoever has it can queue, start and merge work. The connection is plain HTTP, so use this only in your own network or VPN and never expose the board to the internet.
+
+## What always holds
+
+- Only a commit that passed the review and its tests is merged. The only exceptions are checks from the repository's rules that also fail without the change; they are named, and at least one other check has passed. Changes to `lowRisk` files alone need no test. GitHub refuses the merge if the branch has changed since.
+- No model reviews its own work. An agent reviews a branch it has worked on only if you set a different `review_model` for it. Nightshift swaps the roles where needed, also for branches named `claude/…` or `codex/…`.
+- Changes to workflows, agent instructions, `.env` files and your own `protected` paths are left for you to merge.
+- Issues and comments from people outside the repository are not passed to an agent.
+- Nightshift never force-pushes and never merges against GitHub's branch rules.
+
+## Limits
+
+- Agents and tests receive no GitHub token and no `gh` login through their environment. Claude also runs in its sandbox. **Your test and setup commands, and Codex when reading files, are not isolated from the rest of your account.** Use a separate host user if that matters to you.
+- Claude's sandbox blocks the network and writes outside the worktree. Use `setup` for downloads, and `agent_write` or `agent_domains` where the agent needs more.
+- If an agent reaches its limit in the middle of an issue, or you stop the run, the unfinished edits are pushed to its branch and the next attempt continues there. In other pull requests they are discarded.
+- Items run one after another. There is no dependency handling.
+
+## When this project counts as a success
+
+At least 80 % of 20 or more queued items across several repositories are merged. `nightshift report` counts every item that was ever queued. No new features are added before that. If the goal is missed, the project ends.
+
+## Development
+
+```bash
+cd server/nightshift && pip install pytest && python -m pytest
+```
+
+The tests use real Git repositories and scripted stand-ins for `claude`, `codex`, `opencode` and GitHub. Licensed under [Apache-2.0](LICENSE).

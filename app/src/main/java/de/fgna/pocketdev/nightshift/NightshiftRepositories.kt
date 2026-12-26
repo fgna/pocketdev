@@ -38,7 +38,7 @@ private const val SEARCH_FROM = 8
 @Composable
 internal fun NightshiftRepositories(
     selected: List<String>, projects: List<String>, state: NightshiftState,
-    onAdd: (String) -> Unit, onRemove: (String) -> Unit, onUpdate: () -> Unit, onBack: () -> Unit,
+    onAdd: (String) -> Unit, onRemove: (String) -> Unit, onBack: () -> Unit,
 ) {
     var search by rememberSaveable { mutableStateOf("") }
     var removing by remember { mutableStateOf<String?>(null) }
@@ -49,8 +49,6 @@ internal fun NightshiftRepositories(
         if (state.acting) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         state.message?.let { Quiet(it) }
-        // Versions that cannot change their models cannot remove a repository either.
-        if (state.board?.models == null) UpdateNightshift("The installed version cannot remove a repository yet.", state, onUpdate)
         if (selected.size + others.size >= SEARCH_FROM) OutlinedTextField(
             value = search, onValueChange = { search = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Search") },
         )
@@ -71,14 +69,25 @@ internal fun NightshiftRepositories(
     }
 }
 
-/** Offered only if the installed version lacks something that PocketDev needs. */
+/** Offered only if Nightshift is missing on the server or is another version than the one PocketDev brings along. */
 @Composable
-internal fun UpdateNightshift(reason: String, state: NightshiftState, onUpdate: () -> Unit) {
+internal fun InstallNightshift(state: NightshiftState, onInstall: () -> Unit) {
+    when {
+        state.setup == NightshiftSetup.MISSING -> {
+            Text("Nightshift is not on this server yet", style = MaterialTheme.typography.titleMedium)
+            Quiet(
+                "It lets coding agents work through your issues. It is optional and still experimental.\n\n" +
+                    "PocketDev puts its files into ~/.local/lib/nightshift, the command nightshift into ~/.local/bin and the service of its board into your own systemd services. It needs no administrator rights.\n\n" +
+                    "The server needs Python 3.11, git, the GitHub command line tool gh, and Claude Code or Codex. What is missing is named afterwards.",
+            )
+        }
+        state.outdated -> Quiet("PocketDev brings another version of Nightshift along." + if (state.board?.active == true) " It can be updated when the run has ended." else " Settings, queue and results stay.")
+        else -> return
+    }
     val active = state.board?.active == true
-    Quiet(if (active) "$reason It can be updated when the run has ended." else reason)
-    SuggestedButton(!active, enabled = !active && !state.acting, onClick = onUpdate) { Text(if (state.updating) "Updating…" else "Update Nightshift") }
-    if (state.updating) Quiet("This can take a minute.")
-    state.updateLog?.let { SelectionContainer { Quiet(it) } }
+    SuggestedButton(!active, enabled = !active && !state.acting, onClick = onInstall) {
+        Text(if (state.setup == NightshiftSetup.MISSING) (if (state.installing) "Installing…" else "Install Nightshift") else if (state.installing) "Updating…" else "Update Nightshift")
+    }
 }
 
 @Composable

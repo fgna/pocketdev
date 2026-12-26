@@ -6,13 +6,14 @@ import androidx.lifecycle.viewModelScope
 import de.fgna.pocketdev.nightshift.NightshiftWatch.KEY_ENABLED
 import de.fgna.pocketdev.nightshift.NightshiftWatch.KEY_NOTIFY
 import de.fgna.pocketdev.nightshift.NightshiftWatch.KEY_SERVER
-import de.fgna.pocketdev.ssh.GitSshAgent
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 data class NightshiftState(
@@ -24,14 +25,26 @@ data class NightshiftState(
     val loading: Boolean = false,
     /** An action was sent and is not answered yet. */
     val acting: Boolean = false,
-    val updating: Boolean = false,
-    /** What the last update printed, if it did not lead to a current version. */
-    val updateLog: String? = null,
+    val installing: Boolean = false,
+    /** What the server still lacks, as told by the last installation. */
+    val hints: List<String> = emptyList(),
+    /** Why there is no board yet, if that is no error. */
+    val setup: NightshiftSetup? = null,
+    /** The version that PocketDev brings along. */
+    val version: String = "",
     val message: String? = null,
     val error: String? = null,
     /** Tells with a notification when a run has ended. */
     val notify: Boolean = true,
-)
+) {
+    val outdated: Boolean get() = board != null && version.isNotEmpty() && board.version != version
+}
+
+enum class NightshiftSetup {
+    MISSING,
+    /** Installed, but without a repository to work on. */
+    EMPTY,
+}
 
 /** Follows and controls Nightshift on one server. The run itself belongs to the server and does not need PocketDev. */
 class NightshiftViewModel(application: Application) : AndroidViewModel(application) {
@@ -65,7 +78,7 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
         prefs.edit().putString(KEY_SERVER, serverId).apply()
         NightshiftWatch.forget(getApplication())
         generation++
-        _state.update { NightshiftState(it.enabled, serverId, notify = it.notify) }
+        _state.update { NightshiftState(it.enabled, serverId, notify = it.notify, version = it.version) }
     }
 
     fun refresh(fresh: Boolean = false) {
@@ -79,17 +92,25 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
         val before = actions
         val request = ++requests
         val result = attempt {
+            val version = withContext(Dispatchers.IO) { NightshiftPackage.of(getApplication()).version }
+            _state.update { it.copy(version = version) }
             connection.board(_state.value.serverId, fresh)
         }
         if (asked != generation) return
         // Answers can overtake each other. An older one never replaces a newer one.
         val board = result.getOrNull()?.takeIf { request > answered }?.also { answered = request; seen(it) }
+        val problem = result.exceptionOrNull()?.message
+        val setup = when {
+            problem == NightshiftScripts.NOT_INSTALLED -> NightshiftSetup.MISSING
+            problem.orEmpty().contains(NightshiftScripts.NOT_CONFIGURED) -> NightshiftSetup.EMPTY
+            else -> null
+        }
         // An action may have started and even ended meanwhile. What it reported is newer than this answer.
         val newest = actions == before
         _state.update {
             it.copy(
-                loading = false, message = it.message.takeUnless { text -> newest && text == STARTING && board?.active == false }, board = board ?: it.board,
-                error = if (newest) result.exceptionOrNull()?.message else it.error,
+                loading = false, message = it.message.takeUnless { text -> newest && text == STARTING && board?.active == false }, board = if (setup != null) null else board ?: it.board,
+                setup = setup, error = if (setup != null) null else if (newest) problem else it.error,
             )
         }
     }
@@ -106,7 +127,7 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
 
     fun setModels(models: AgentModels) = act(
         "/api/models", JSONObject().put("agent", models.agent.id).put("model", models.model).put("review_model", models.review)
-            .apply { models.byEffort?.let { put("models", JSONObject(it)) } },
+            .put("models", JSONObject(models.byEffort)),
         "Saved. It applies from the next run.",
     )
 
@@ -136,21 +157,17 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
 
     fun removeRepository(name: String) = act("$name is removed.") { changeRepository(name, add = false) }
 
-    /** Brings the installed version up to date. Afterwards the board shows what it can do. */
-    fun update() {
+    /** Also takes over an installation from before the move. Settings, queue and results stay. */
+    fun install() {
         if (_state.value.acting) return
-        _state.update { it.copy(updating = true, updateLog = null) }
-        act("Nightshift is up to date.") {
+        _state.update { it.copy(installing = true, hints = emptyList()) }
+        act("Nightshift is installed.") {
             try {
-                val output = run(GitSshAgent.wrap(NightshiftScripts.update()))
-                // The setup also reports problems of the configuration. Whether the update worked is up to the board.
-                val board = NightshiftBoard.parse(NightshiftScripts.parse(run(NightshiftScripts.load(false))), "")
-                if (board.lacks != null) {
-                    _state.update { it.copy(updateLog = output.trim().lines().takeLast(LOG_LINES).joinToString("\n")) }
-                    error("The update did not lead to a current version.")
-                }
+                val nightshift = withContext(Dispatchers.IO) { NightshiftPackage.of(getApplication()) }
+                val output = connection.run(_state.value.serverId, nightshift.script, nightshift.content)
+                _state.update { it.copy(setup = null, hints = NightshiftPackage.hints(output)) }
             } finally {
-                _state.update { it.copy(updating = false) }
+                _state.update { it.copy(installing = false) }
             }
         }
     }
@@ -159,8 +176,7 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
         try {
             run(NightshiftScripts.repository(name, add))
         } catch (error: IllegalStateException) {
-            val reason = error.message.orEmpty().removePrefix("nightshift: ")
-            throw IllegalStateException(if ("invalid choice" in reason) "This needs a newer Nightshift." else reason)
+            throw IllegalStateException(error.message.orEmpty().removePrefix("nightshift: "))
         }
     }
 
@@ -199,6 +215,5 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
 
     private companion object {
         const val STARTING = "The run is starting."
-        const val LOG_LINES = 20
     }
 }

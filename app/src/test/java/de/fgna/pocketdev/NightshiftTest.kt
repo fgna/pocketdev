@@ -10,7 +10,15 @@ import androidx.test.core.app.ActivityScenario
 import com.sun.net.httpserver.HttpServer
 import de.fgna.pocketdev.data.ProjectConfigRepository
 import de.fgna.pocketdev.data.SshProfileRepository
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import de.fgna.pocketdev.nightshift.NightshiftPackage
+import de.fgna.pocketdev.nightshift.NightshiftScreen
 import de.fgna.pocketdev.nightshift.NightshiftScreenState
+import de.fgna.pocketdev.nightshift.NightshiftSetup
+import de.fgna.pocketdev.nightshift.NightshiftState
+import de.fgna.pocketdev.nightshift.NightshiftViewModel
 import de.fgna.pocketdev.nightshift.NightshiftWatch
 import de.fgna.pocketdev.nightshift.NightshiftWatchService
 import de.fgna.pocketdev.nightshift.Agent
@@ -86,10 +94,6 @@ class NightshiftTest {
         var results: JSONObject? = JSONObject().put("weeks", JSONArray()).put("models", JSONArray())
         /** Null for versions that cannot start by themselves before capacity expires. */
         var spare: JSONObject? = JSONObject().put("on", false).put("note", "")
-        /** Versions before the model choice say nothing about models. */
-        var old: () -> Boolean = { false }
-        /** Versions with the model choice, but without one for each effort. */
-        fun withoutEfforts() { models.getJSONObject("claude").remove("models") }
         private val models = JSONObject().put("claude", JSONObject().put("model", "").put("review_model", "").put("models", JSONObject()))
         var roles = JSONObject().put("implementer", "auto").put("reviewer", "auto")
         /** Holds back answers about the board, but not to actions. */
@@ -115,9 +119,9 @@ class NightshiftTest {
         @Synchronized fun state(): JSONObject {
             val windows = JSONArray().put(JSONObject().put("name", "5 h").put("used", 40.0).put("resets", 1_800_000_000)).put(JSONObject().put("name", "week").put("used", 71.0).put("resets", JSONObject.NULL))
             fun agent(windows: JSONArray) = JSONObject().put("windows", windows).put("usd", 0).put("max_usd", JSONObject.NULL)
-            return JSONObject().put("cards", JSONArray(cards)).put("repos", JSONArray(repositories.readLines())).put("errors", JSONArray())
+            return JSONObject().put("version", NightshiftPackage.of(app).version).put("cards", JSONArray(cards)).put("repos", JSONArray(repositories.readLines())).put("errors", JSONArray())
                 .put("quota", JSONObject().put("claude", agent(windows).put("at", readAt ?: JSONObject.NULL)).put("codex", agent(if (codexUsed == 0.0) JSONArray() else JSONArray().put(JSONObject().put("name", "week").put("used", codexUsed).put("resets", monday)))))
-                .put("roles", roles).put("models", if (old()) null else models).put("nightly", nightly).put("spare", if (old()) null else spare).put("results", if (old()) null else results).put("day", JSONObject().put("merged", 2).put("stopped", 1))
+                .put("roles", roles).put("models", models).put("nightly", nightly).put("spare", spare).put("results", results).put("day", JSONObject().put("merged", 2).put("stopped", 1))
                 .put("run", JSONObject().put("active", active).put("status", if (active) "me/app issue #1: testing" else ""))
         }
 
@@ -357,7 +361,7 @@ class NightshiftTest {
                 val looks = service.onStartJob(org.robolectric.shadow.api.Shadow.newInstanceOf(android.app.job.JobParameters::class.java))
                 if (looks) await("a look") { Shadows.shadowOf(service).isJobFinished }
             }
-            val nightshift = de.fgna.pocketdev.nightshift.NightshiftViewModel(app)
+            val nightshift = NightshiftViewModel(app)
             fun refresh() {
                 await("an earlier answer") { !nightshift.state.value.loading }
                 nightshift.refresh()
@@ -422,7 +426,7 @@ class NightshiftTest {
         FakeBoard().use { board ->
             install(sshd, "echo '${board.url}'")
             SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
-            val nightshift = de.fgna.pocketdev.nightshift.NightshiftViewModel(app)
+            val nightshift = NightshiftViewModel(app)
             fun await(condition: (de.fgna.pocketdev.nightshift.NightshiftState) -> Boolean) {
                 val end = System.nanoTime() + 90_000_000_000
                 while (!condition(nightshift.state.value)) {
@@ -450,7 +454,7 @@ class NightshiftTest {
             SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
             for (olderFirst in listOf(true, false)) {
                 board.roles = JSONObject().put("implementer", "auto").put("reviewer", "auto")
-                val nightshift = de.fgna.pocketdev.nightshift.NightshiftViewModel(app)
+                val nightshift = NightshiftViewModel(app)
                 fun await(what: String, condition: () -> Boolean) {
                     val end = System.nanoTime() + 90_000_000_000
                     while (!condition()) {
@@ -486,66 +490,94 @@ class NightshiftTest {
         }
     }
 
-    @Test fun anOldVersionIsUpdatedFromTheSettings(): Unit = LocalSshd().use { sshd ->
-        FakeBoard().use { board ->
-            val installed = File(sshd.home, "it's nightshift")
-            fun shell(script: String) {
-                val process = ProcessBuilder("bash", "-c", "set -e\nexport GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.org GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.org\n$script")
-                    .directory(sshd.home).redirectErrorStream(true).start()
-                val output = process.inputStream.bufferedReader().readText()
-                check(process.waitFor() == 0) { output }
+    /** #289: the real files and the real installer; systemd, GitHub and the agents are made up. */
+    @Test fun nightshiftIsInstalledAndUpdatedFromTheApp(): Unit = LocalSshd().use { sshd ->
+        fun tool(name: String, script: String) = File(sshd.home, "tools/$name").apply { parentFile!!.mkdirs(); writeText("#!/bin/bash\n$script\n"); setExecutable(true, false) }
+        val at = "$"
+        tool("systemctl", """
+            case "@2" in restart) [ ! -e "@HOME/pid" ] || kill "@(cat "@HOME/pid")"; rm -f "@HOME/pid"; [ ! -e "@HOME/.config/nightshift/config.toml" ] || {
+              # Nightshift ends the process group of this command, so the board has to have left it.
+              setsid bash -c 'echo @@ > "@HOME/pid"; exec "@HOME/.local/bin/nightshift" board' >"@HOME/board.log" 2>&1 </dev/null &
+              until [ -s "@HOME/pid" ]; do sleep 0.02; done; } ;; esac
+        """.trimIndent().replace("@", at))
+        tool("gh", """case "@*" in auth*) exit 1 ;; *contents*) echo '[{"name":"gradlew"},{"name":"app"}]' ;; *) echo '[]' ;; esac""".replace("@", at))
+        tool("loginctl", "echo no")
+        // The login shell finds the tools too.
+        for (profile in listOf(".profile", ".bashrc", ".zshenv")) File(sshd.home, profile).writeText("export PATH=\"${at}HOME/tools:${at}PATH\"\n")
+        val port = java.net.ServerSocket(0).use { it.localPort }
+        SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+        app.getSharedPreferences("pocketdev-nightshift", Context.MODE_PRIVATE).edit().putBoolean("enabled", true).commit()
+        val nightshift = NightshiftViewModel(app)
+        fun await(what: String, condition: (NightshiftState) -> Boolean) {
+            val end = System.nanoTime() + 90_000_000_000
+            while (!condition(nightshift.state.value)) {
+                assertTrue("$what timed out: ${nightshift.state.value}", System.nanoTime() < end)
+                Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(20, java.util.concurrent.TimeUnit.MILLISECONDS)
+                Thread.sleep(5)
             }
-            shell("""
-                git init -q --bare -b main origin.git; git clone -q origin.git "it's nightshift" 2>/dev/null; cd "it's nightshift"; git checkout -q -b main
-                mkdir scripts; echo 'echo old setup' > scripts/setup.sh; echo .venv > .gitignore; git add .; git commit -q -m old; git push -q -u origin main
-                mkdir -p .venv/bin ../.local/bin; printf '#!/bin/sh\necho "${board.url}"\n' > .venv/bin/nightshift; chmod +x .venv/bin/nightshift
-                ln -s "@PWD/.venv/bin/nightshift" ../.local/bin/nightshift
-                git clone -q ../origin.git ../other; cd ../other; printf 'touch .venv/new\necho "a problem of the configuration" >&2\nexit 1\n' > scripts/setup.sh; git commit -qam new; git push -q
-            """.trimIndent().replace("@", "$"))
-            board.old = { !File(installed, ".venv/new").exists() }
-            SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
-            app.getSharedPreferences("pocketdev-nightshift", Context.MODE_PRIVATE).edit().putBoolean("enabled", true).commit()
-            ActivityScenario.launch(InteractiveMainActivity::class.java).use {
-                fun waitFor(text: String) = compose.waitUntilAtLeastOneExists(hasText(text, substring = true), 90_000)
-                fun click(matcher: SemanticsMatcher) {
-                    val button = matcher and hasClickAction() and isEnabled()
-                    compose.waitUntilAtLeastOneExists(button, 90_000)
-                    compose.onAllNodes(button).onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
-                }
-                click(hasText("Nightshift")); click(hasText("Repositories (1)"))
-                waitFor("cannot remove a repository yet")
-                click(hasContentDescription("Back")); click(hasText("More")); click(hasText("Nightshift") and hasText("On"))
+        }
+        try {
+            nightshift.refresh()
+            await("the look") { !it.loading }
+            assertEquals(NightshiftSetup.MISSING to null, nightshift.state.value.let { it.setup to it.error })
+            nightshift.install()
+            await("the installation") { !it.acting }
+            assertEquals(null, nightshift.state.value.error)
+            assertEquals("a repository is needed first", NightshiftSetup.EMPTY, nightshift.state.value.setup)
+            assertTrue("${nightshift.state.value.hints}", nightshift.state.value.hints.any { "gh auth login" in it })
 
-                // Nothing is changed while something is in the way.
-                File(installed, "scripts/setup.sh").appendText("# mine\n")
-                click(hasText("Update Nightshift"))
-                waitFor("it's nightshift has local changes.")
-                shell("cd \"it's nightshift\"; git checkout -q .; git checkout -q -b mine")
-                click(hasText("Update Nightshift"))
-                waitFor("is on the branch mine instead of main.")
-                shell("cd \"it's nightshift\"; git checkout -q main; mkdir -p ../.local/share/nightshift")
-                val lock = File(sshd.home, ".local/share/nightshift/lock").apply { writeText("") }
-                val run = ProcessBuilder("flock", lock.path, "cat").start()
-                try {
-                    compose.waitUntil(90_000) { ProcessBuilder("flock", "-n", lock.path, "true").start().waitFor() != 0 }
-                    click(hasText("Update Nightshift"))
-                    waitFor("a run is active.")
-                } finally {
-                    run.outputStream.close()
-                    run.waitFor()
-                }
-                assertTrue(board.old())
+            File(sshd.home, ".config/nightshift").mkdirs()
+            File(sshd.home, ".config/nightshift/config.toml").writeText("board_port = $port\n[repos.\"example/other\"]\ntest = \"true\"\n")
+            nightshift.addRepository("example/weather-app")
+            await("the repository") { !it.acting }
+            assertEquals(File(sshd.home, "board.log").takeIf { it.exists() }?.readText(), null, nightshift.state.value.error)
+            assertEquals(listOf("example/other", "example/weather-app"), nightshift.state.value.board!!.repositories)
+            assertFalse("the version of the app", nightshift.state.value.outdated)
 
-                // The setup complains about the configuration, but the new version is there.
-                click(hasText("Update Nightshift"))
-                waitFor("Name a model to let Claude review its own work")
-                waitFor("Nightshift is up to date.")
-                compose.onNode(hasText("Update Nightshift")).assertDoesNotExist()
+            // Whatever else is there is replaced, but not during a run.
+            val command = File(sshd.home, ".local/bin/nightshift")
+            val program = Regex("lib/nightshift/([0-9a-f]{12})/").find(command.readText())!!.groupValues[1]
+            val folder = File(sshd.home, ".local/lib/nightshift")
+            assertTrue(File(folder, program).renameTo(File(folder, "0".repeat(12))))
+            command.writeText(command.readText().replace(program, "0".repeat(12)))
+            ProcessBuilder(File(sshd.home, "tools/systemctl").path, "--user", "restart").apply { environment()["HOME"] = sshd.home.path }.start().waitFor()
+            await("the other version") { state -> if (!state.loading && !state.outdated) nightshift.refresh(); state.outdated }
+            val lock = File(sshd.home, ".local/share/nightshift/lock")
+            val run = ProcessBuilder("flock", lock.path, "cat").start()
+            try {
+                await("the lock") { ProcessBuilder("flock", "-n", lock.path, "true").start().waitFor() != 0 }
+                nightshift.install()
+                await("the refusal") { !it.acting }
+                assertEquals("Nothing was changed, because a run is active.", nightshift.state.value.error)
+            } finally {
+                run.outputStream.close()
+                run.waitFor()
             }
+            nightshift.install()
+            await("the update") { !it.acting && !it.loading }
+            assertEquals(null to false, nightshift.state.value.let { it.error to it.outdated })
+        } finally {
+            File(sshd.home, "pid").takeIf { it.exists() }?.let { ProcessBuilder("kill", it.readText().trim()).start().waitFor() }
         }
     }
 
-    private fun picture(scenario: ActivityScenario<InteractiveMainActivity>, name: String) = System.getenv("POCKETDEV_SCREENSHOTS")?.let { folder ->
+    @Test fun theNextStepOfAnInstallationIsOffered() {
+        val model = NightshiftViewModel(app)
+        var state by androidx.compose.runtime.mutableStateOf(NightshiftState(enabled = true, setup = NightshiftSetup.MISSING, version = "new"))
+        ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { it.setContent { de.fgna.pocketdev.ui.PocketDevTheme { androidx.compose.runtime.CompositionLocalProvider(de.fgna.pocketdev.ui.LocalNightshiftShown provides true) { NightshiftScreen(model, state, listOf("example/weather-app")) {} } } } }
+            fun button(text: String) = compose.onNode(hasText(text) and hasClickAction())
+            button("Install Nightshift").assert(SemanticsMatcher.expectValue(SuggestedKey, true))
+            screenshot(scenario, "nightshift-install")
+            state = state.copy(setup = NightshiftSetup.EMPTY)
+            button("Choose repositories").performClick()
+            compose.onNodeWithContentDescription("Add example/weather-app").assertExists()
+        }
+    }
+
+    private fun picture(scenario: ActivityScenario<InteractiveMainActivity>, name: String) = screenshot(scenario, name)
+
+    private fun screenshot(scenario: ActivityScenario<out android.app.Activity>, name: String) = System.getenv("POCKETDEV_SCREENSHOTS")?.let { folder ->
         compose.waitForIdle()
         scenario.onActivity { activity ->
             val view = activity.window.decorView
@@ -581,15 +613,6 @@ class NightshiftTest {
                 startStandsOut(true)
                 compose.onNode(hasText("Starts Sun 21:40", substring = true)).assertDoesNotExist()
                 assertEquals(listOf("/api/spare" to true, "/api/spare" to false), board.requests.map { (path, body) -> path to body.getBoolean("on") })
-
-                // An older version has no switch, but can be updated.
-                board.spare = null
-                click(hasText("Refresh") or hasContentDescription("Refresh"))
-                compose.waitUntil(90_000) { compose.onAllNodes(switch).fetchSemanticsNodes().isEmpty() }
-                startStandsOut(true)
-                click(hasText("More")); click(hasText("Nightshift") and hasText("On"))
-                waitFor(hasText("cannot start by itself before capacity expires yet", substring = true))
-                waitFor(hasText("Update Nightshift"))
             }
         }
     }
@@ -603,14 +626,11 @@ class NightshiftTest {
             val state = fake.state()
             state.getJSONArray("cards").getJSONObject(0).put("model", "opus").put("used", 4.24)
             val board = NightshiftBoard.parse(state, "")
-            assertEquals(listOf("Week 52" to "5 of 8 merged · 0.6 corrections · about 3.2 % of the week", "Week 51" to "5 of 8 merged · 0.6 corrections"), board.weeks?.map { it.title to it.inWords })
+            assertEquals(listOf("Week 52" to "5 of 8 merged · 0.6 corrections · about 3.2 % of the week", "Week 51" to "5 of 8 merged · 0.6 corrections"), board.weeks.map { it.title to it.inWords })
             assertEquals(listOf("Claude, default model", "opus, effort: high"), board.byModel?.map { it.title })
             assertTrue(board.byModel!!.last().inWords.contains("1.0 corrections"))
             assertEquals("opus" to 4.24, board.items.first().run { model to used })
             assertEquals("" to null, board.items.last().run { model to used })
-            assertEquals(null, board.lacks)
-            fake.results = null
-            assertEquals("tell what an item costs", NightshiftBoard.parse(fake.state(), "").lacks)
         }
     }
 
@@ -685,39 +705,17 @@ class NightshiftTest {
         }
     }
 
-    @Test fun aVersionThatDoesNotTellWhatIsReadyKeepsWorking() {
+    /** Until it is updated, for example during a run, an older version is still shown. */
+    @Test fun aVersionFromBeforeTheMoveIsShownAndReplaced() {
         FakeBoard().use { fake ->
+            val state = fake.state()
+            for (name in listOf("version", "models", "spare", "results")) state.remove(name)
             fake.cards[0].remove("gap")
-            val old = NightshiftBoard.parse(fake.state(), "")
-            assertEquals(null, old.candidates)
-            assertEquals("tell which issues are ready", old.lacks)
-            fake.cards[0].put("gap", "")
-            val board = NightshiftBoard.parse(fake.state(), "")
-            assertEquals(listOf(1), board.candidates?.map { it.number })
-            assertEquals(null, board.lacks)
-        }
-    }
-
-    @Test fun aVersionWithoutModelsForEachEffortKeepsWorking(): Unit = LocalSshd().use { sshd ->
-        FakeBoard().use { board ->
-            install(sshd, "echo '${board.url}'")
-            board.withoutEfforts()
-            SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
-            app.getSharedPreferences("pocketdev-nightshift", Context.MODE_PRIVATE).edit().putBoolean("enabled", true).commit()
-            ActivityScenario.launch(InteractiveMainActivity::class.java).use {
-                fun waitFor(text: String) = compose.waitUntilAtLeastOneExists(hasText(text, substring = true), 90_000)
-                fun click(matcher: SemanticsMatcher) {
-                    val button = matcher and hasClickAction() and isEnabled()
-                    compose.waitUntilAtLeastOneExists(button, 90_000)
-                    compose.onAllNodes(button).onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
-                }
-                click(hasText("More")); click(hasText("Nightshift") and hasText("On"))
-                waitFor("cannot choose a model for each effort yet"); waitFor("Update Nightshift")
-                compose.onNode(hasText("effort: high")).assertDoesNotExist()
-                click(hasText("Default ▾")); click(hasText("Opus"))
-                waitFor("Opus ▾")
-                assertEquals("""{"agent":"claude","model":"opus","review_model":""}""", board.requests.single().second.toString())
-            }
+            val old = NightshiftBoard.parse(state, "")
+            assertEquals(3, old.items.size)
+            assertEquals(emptyList<Any>(), old.candidates)
+            assertTrue(NightshiftState(board = old, version = "new").outdated)
+            assertFalse(NightshiftState(board = NightshiftBoard.parse(fake.state(), ""), version = NightshiftPackage.of(app).version).outdated)
         }
     }
 

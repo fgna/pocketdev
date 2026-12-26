@@ -33,7 +33,7 @@ PocketDev connects directly to your existing development environment over SSH. Y
 
 - **Checks before merge:** test the exact candidate that would result from a merge. PocketDev offers a GitHub pull request merge only when the required checks pass and repository protections allow it. [Pre-merge checks](docs/checks-before-merge.md)
 - **Owner checks:** work through outstanding acceptance criteria from your project's acceptance issues. [Owner checks](docs/owner-checks.md)
-- **Nightshift:** view and control external coding agents working through queued issues on your server. This optional integration is disabled by default; Nightshift is still in development and is not publicly available. [Nightshift](docs/nightshift.md)
+- **Nightshift:** let external coding agents work through queued issues on your server, and follow and control them from the phone. It is optional, disabled by default and still experimental; PocketDev installs it on the server when you ask for it. [Nightshift](docs/nightshift.md)
 
 ## From issue to verified delivery
 

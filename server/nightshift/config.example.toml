@@ -1,0 +1,47 @@
+# Copy to ~/.config/nightshift/config.toml. Everything outside [repos] is optional; defaults are shown.
+
+label = "nightshift"
+# Who may do what: "claude", "codex", "local", "openrouter". One name fixes the role. With several, Nightshift picks the
+# subscription with the most spare capacity and uses the local model or OpenRouter only if none is free.
+# The board can override this. The reviewer is always a different agent than the implementer.
+implementer = ["claude", "codex"]
+reviewer = ["codex", "claude"]
+reserve = 10               # percent of every subscription window that is left for your own work
+corrections = 2            # per item, for tests and review together
+agent_minutes = 45         # per agent call
+test_minutes = 30          # per setup, test command or check
+merge_wait_minutes = 10    # wait for GitHub checks before giving up
+max_hours = 7              # no new item starts after this
+board_host = "127.0.0.1"   # the host's LAN or VPN address makes the board reachable from the phone
+board_port = 8790
+
+[claude]
+model = ""                 # empty: the CLI's default
+review_model = ""          # e.g. model = "opus" and review_model = "sonnet": Claude may then review its own work
+                           # with the other model if no other subscription is free; also for [codex]
+args = []
+# models = { instant = "haiku", medium = "sonnet", high = "opus" }   # which model writes, by the label "effort: …"
+
+[codex]
+model = ""
+args = []
+
+[local]                    # a local model through opencode, defined in ~/.config/opencode/opencode.json
+model = ""                 # e.g. "ollama/qwen3.6:35b-a3b"; empty: not available
+
+[openrouter]               # runs through opencode; log in once with: opencode auth login
+model = ""                 # an OpenRouter model name, e.g. "vendor/model"; empty: not available
+max_usd = 5                # per run; no new item starts above it, so a running one can go slightly over
+
+[repos."owner/web-app"]
+setup = "npm ci"           # runs in the fresh worktree before the agent and before every test
+test = "npm test && npm run build"   # .pocketdev/checks.json in the repository replaces both, see the README
+
+[repos."owner/android-app"]
+test = "./gradlew testDebugUnitTest assembleDebug"
+protected = ["app/schemas"]     # left for you to merge, in addition to the built-in list
+authors = ["owner"]             # only these logins; default: owner, members and collaborators
+pass_env = []                   # extra environment variables for agents and tests
+agent_write = ["~/.gradle"]     # extra folders the agent may write to
+agent_domains = ["services.gradle.org", "repo.maven.apache.org"]  # network for Claude's commands
+merge = true                    # false: stop when ready and leave the merge to you

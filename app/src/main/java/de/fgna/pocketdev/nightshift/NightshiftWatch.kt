@@ -50,7 +50,7 @@ internal object NightshiftWatch {
         preferences(context).edit { putBoolean(KEY_ACTIVE, board.active); remove(KEY_MISSES) }
         if (!wanted(context)) return stop(context)
         if (before && !board.active && !onScreen) notify(context, board)
-        if (board.active || board.nightly.isNotEmpty() || board.spare?.on == true) start(context) else stop(context)
+        if (board.active || board.nightly.isNotEmpty() || board.spare.on) start(context) else stop(context)
     }
 
     @Synchronized fun missed(context: Context) {

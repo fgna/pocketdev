@@ -37,7 +37,8 @@ import androidx.compose.ui.unit.dp
 import de.fgna.pocketdev.nightshift.AgentModels
 import de.fgna.pocketdev.nightshift.Choice
 import de.fgna.pocketdev.nightshift.NightshiftState
-import de.fgna.pocketdev.nightshift.UpdateNightshift
+import de.fgna.pocketdev.nightshift.InstallNightshift
+import de.fgna.pocketdev.nightshift.NightshiftSetup
 import de.fgna.pocketdev.ssh.LocalPortForwardState
 import de.fgna.pocketdev.ui.MORE_PAGE
 import de.fgna.pocketdev.ui.PocketDevHairlineSurface
@@ -259,7 +260,7 @@ internal fun NightshiftPage(
     onServer: (String) -> Unit,
     onRefresh: () -> Unit,
     onModels: (AgentModels) -> Unit,
-    onUpdate: () -> Unit,
+    onInstall: () -> Unit,
     onNavigate: (String) -> Unit,
     onBack: () -> Unit,
 ) {
@@ -291,7 +292,11 @@ internal fun NightshiftPage(
                 }
             }
         }
-        if (nightshift.enabled && state.servers.isNotEmpty()) NightshiftModels(nightshift, onModels, onUpdate)
+        if (nightshift.enabled && state.servers.isNotEmpty()) {
+            nightshift.hints.forEach { Text(it) }
+            InstallNightshift(nightshift, onInstall)
+            if (nightshift.setup != NightshiftSetup.MISSING) NightshiftModels(nightshift, onModels)
+        }
     }
 }
 
@@ -299,19 +304,15 @@ internal fun NightshiftPage(
 private val CLAUDE_MODELS = listOf("opus" to "Opus", "sonnet" to "Sonnet", "haiku" to "Haiku")
 
 @Composable
-private fun NightshiftModels(nightshift: NightshiftState, onModels: (AgentModels) -> Unit, onUpdate: () -> Unit) {
+private fun NightshiftModels(nightshift: NightshiftState, onModels: (AgentModels) -> Unit) {
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
-    val models = nightshift.board?.models
     Text("Models", style = MaterialTheme.typography.titleMedium)
     nightshift.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     nightshift.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = quiet) }
     when {
-        nightshift.board == null -> if (nightshift.error == null) Text("Asking the server…", color = quiet)
-        models == null -> UpdateNightshift("The installed version cannot ${nightshift.board.lacks} yet.", nightshift, onUpdate)
-        else -> {
-            nightshift.board.lacks?.let { UpdateNightshift("The installed version cannot $it yet.", nightshift, onUpdate) }
-            models.forEach { ModelsOf(it, !nightshift.acting, onModels) }
-        }
+        nightshift.setup == NightshiftSetup.EMPTY -> Text("Choose the repositories on the Nightshift page first.", color = quiet)
+        nightshift.board == null && nightshift.setup == null -> if (nightshift.error == null) Text("Asking the server…", color = quiet)
+        else -> nightshift.board?.models?.forEach { ModelsOf(it, !nightshift.acting, onModels) }
     }
 }
 
@@ -322,12 +323,12 @@ private fun ModelsOf(chosen: AgentModels, enabled: Boolean, onModels: (AgentMode
     val other = null to "Other…"
     fun label(model: String) = names.toMap()[model] ?: model.ifEmpty { "Default" }
     fun withEffort(effort: String, model: String) =
-        chosen.copy(byEffort = if (model.isEmpty()) chosen.byEffort.orEmpty() - effort else chosen.byEffort.orEmpty() + (effort to model))
+        chosen.copy(byEffort = if (model.isEmpty()) chosen.byEffort - effort else chosen.byEffort + (effort to model))
     // What the name is for, what it is now, and what to save with a new one.
     var typing by remember(chosen) { mutableStateOf<Triple<String, String, (String) -> AgentModels>?>(null) }
     // Whoever writes must not review, so the one is not offered for the other.
     val writers = names.filter { it.first != chosen.review }
-    val reviewers = names.filter { it.first != chosen.model && it.first !in chosen.byEffort.orEmpty().values }
+    val reviewers = names.filter { it.first != chosen.model && it.first !in chosen.byEffort.values }
 
     @Composable
     fun line(title: String, value: String, options: List<Pair<String?, String>>, current: String, field: String, change: (String) -> AgentModels) =
@@ -350,7 +351,7 @@ private fun ModelsOf(chosen: AgentModels, enabled: Boolean, onModels: (AgentMode
                 "Reviews its own work with", if (chosen.review.isEmpty()) "Never" else label(chosen.review),
                 listOf("" to "Never") + reviewers, chosen.review, "Model for its own reviews",
             ) { chosen.copy(review = it) }
-            chosen.byEffort?.let { byEffort ->
+            chosen.byEffort.let { byEffort ->
                 Text(
                     "The effort label of an issue can choose who writes. If a correction does not help, the next higher model takes over.",
                     modifier = Modifier.padding(top = 8.dp, end = 10.dp), style = MaterialTheme.typography.bodySmall, color = quiet,

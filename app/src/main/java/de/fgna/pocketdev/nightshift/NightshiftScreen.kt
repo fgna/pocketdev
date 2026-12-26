@@ -104,8 +104,8 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, p
     var choosing by rememberSaveable { mutableStateOf(false) }
     var queueing by rememberSaveable { mutableStateOf(false) }
     var answering by rememberSaveable { mutableStateOf<String?>(null) }
-    if (choosing && state.board != null) {
-        NightshiftRepositories(state.board.repositories, projects, state, vm::addRepository, vm::removeRepository, vm::update) { choosing = false }
+    if (choosing && (state.board != null || state.setup == NightshiftSetup.EMPTY)) {
+        NightshiftRepositories(state.board?.repositories.orEmpty(), projects, state, vm::addRepository, vm::removeRepository) { choosing = false }
         return
     }
     val candidates = state.board?.candidates
@@ -147,6 +147,13 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, p
                     if (needsModel) TextButton(onClick = { onNavigate(SettingsPage.NIGHTSHIFT.title) }) { Text("Choose models") }
                     if (state.error != null && board != null) Quiet("The values below are older.")
                     state.message?.let { Quiet(it) }
+                    state.hints.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                    InstallNightshift(state, vm::install)
+                    if (state.setup == NightshiftSetup.EMPTY) {
+                        Text("Nightshift is installed", style = MaterialTheme.typography.titleMedium)
+                        Quiet("Choose what it may work on. It finds the test command of Android, Node and Python projects itself.")
+                        SuggestedButton(true, enabled = !state.acting, onClick = { choosing = true }) { Text("Choose repositories") }
+                    }
                     board?.problems?.forEach { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                     if (waiting.isNotEmpty()) Section(Column.STOPPED.label)
                 }
@@ -158,7 +165,7 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, p
                 item(key = "run") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Section("Run")
-                        RunCard(board, state.acting, mayStandOut = next == null && !needsModel, vm, onNavigate, onQueue = { queueing = true }) { choosing = true }
+                        RunCard(board, state.acting, mayStandOut = next == null && !needsModel && !state.outdated, vm, onNavigate, onQueue = { queueing = true }) { choosing = true }
                         Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                             lists.forEach { entry -> FilterChip(entry == selected, { column = entry }, { Text("${entry.label} ${shown.count { it.column == entry }}") }) }
                         }
@@ -212,11 +219,11 @@ private fun RunCard(board: NightshiftBoard, acting: Boolean, mayStandOut: Boolea
             Text(if (board.active) "A run is active" else if (board.nightly.isEmpty()) "No run is active" else "Next run at ${board.nightly}", style = MaterialTheme.typography.titleMedium)
             if (board.active) Text(board.status.ifBlank { "Starting…" }, style = MaterialTheme.typography.bodyMedium)
             else Quiet(if (queued == 0) "Nothing is queued" else "$queued queued")
-            board.spare?.note?.takeIf { it.isNotEmpty() }?.let { Quiet(it) }
+            board.spare.note.takeIf { it.isNotEmpty() }?.let { Quiet(it) }
         }
         // Queued work without a planned start waits for the owner.
         SuggestedButton(
-            mayStandOut && shortage == null && !board.active && board.nightly.isEmpty() && board.spare?.on != true && queued > 0,
+            mayStandOut && shortage == null && !board.active && board.nightly.isEmpty() && !board.spare.on && queued > 0,
             enabled = !acting, onClick = { vm.start(!board.active) },
         ) { Text(if (board.active) "Stop run" else "Start now") }
     }
@@ -243,24 +250,24 @@ private fun RunCard(board: NightshiftBoard, acting: Boolean, mayStandOut: Boolea
         Text("In the last run, the login of ${loggedOut.label} on the server was missing or expired.$login", style = MaterialTheme.typography.bodyMedium)
         QuietButton(onClick = { onNavigate("Terminal") }) { Text("Open terminal") }
     } else if (shortage == null) board.notAvailable?.let { Quiet("Last run: $it") }
-    board.candidates?.takeIf { it.isNotEmpty() }?.let { found -> Line("Queue issues: ${found.count { it.gap.isNullOrEmpty() }} ready", onClick = onQueue) }
+    board.candidates.takeIf { it.isNotEmpty() }?.let { found -> Line("Queue issues: ${found.count { it.gap.isNullOrEmpty() }} ready", onClick = onQueue) }
     Line(board.rolesInWords, showAgents, onClick = { showAgents = !showAgents })
     if (showAgents) Roles(board, acting, vm::choose)
     if (board.agents.isNotEmpty()) {
         Line(board.limitsInWords, showLimits, onClick = { showLimits = !showLimits })
         if (showLimits) Limits(board)
     }
-    board.weeks?.firstOrNull()?.let { latest ->
+    board.weeks.firstOrNull()?.let { latest ->
         Line("Results: ${latest.merged} of ${latest.items} merged in ${latest.title.replaceFirstChar(Char::lowercase)}", showResults, onClick = { showResults = !showResults })
         if (showResults) {
             board.weeks.take(4).forEach { ResultRow(it) }
-            if (!board.byModel.isNullOrEmpty()) PocketDevSectionLabel("Models")
-            board.byModel?.forEach { ResultRow(it) }
+            if (board.byModel.isNotEmpty()) PocketDevSectionLabel("Models")
+            board.byModel.forEach { ResultRow(it) }
             Quiet("Corrections and the share of the week are for one item. The share is approximate: what you use at the same time counts too.")
         }
     }
     Line(if (board.nightly.isEmpty()) "Start every night…" else "Every night at ${board.nightly}", enabled = !acting, onClick = { choosingTime = true })
-    board.spare?.let { spare ->
+    board.spare.let { spare ->
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         Row(
             modifier = Modifier.fillMaxWidth().toggleable(spare.on, enabled = !acting, role = Role.Switch, onValueChange = vm::setSpare).heightIn(min = 48.dp).padding(vertical = 6.dp),

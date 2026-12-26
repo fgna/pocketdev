@@ -14,7 +14,7 @@ internal class NightshiftConnection(context: Context) {
     private val executor = SshjCommandExecutor()
 
     /** Null means the first server. */
-    suspend fun run(serverId: String?, script: String): String {
+    suspend fun run(serverId: String?, script: String, input: String? = null): String {
         val (profile, secret) = withContext(Dispatchers.IO) {
             val stored = servers.load().servers
             val profile = checkNotNull(stored.firstOrNull { it.id == serverId } ?: stored.firstOrNull()) { "Add a server first." }
@@ -25,7 +25,7 @@ internal class NightshiftConnection(context: Context) {
         val errors = StringBuilder()
         var exitCode: Int? = null
         // Without a command ID: following a run must not look like a running command of the user.
-        executor.execute(profile, secret, script, interactiveSudo = false).collect { event ->
+        executor.execute(profile, secret, script, stdinText = input, interactiveSudo = false).collect { event ->
             when (event) {
                 is CommandEvent.Output -> (if (event.stream == OutputStreamKind.STDOUT) output else errors).append(event.text)
                 is CommandEvent.Completed -> exitCode = event.exitCode
