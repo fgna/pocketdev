@@ -29,7 +29,7 @@ SPARE_SECONDS = 600  # between two looks for spare capacity
 SPARE_PAUSE = 3600  # between two runs that start by themselves, so a lasting problem is not tried all the time
 READY = ("manual", "protected")  # reasons to stop with a tested and approved commit
 
-FOR_OWNER = re.compile(r"\s*(\[[^\]]*acceptance[^\]]*\]|acceptance:|goal:)", re.I)
+FOR_OWNER = re.compile(r"\s*(\[[^\]]*acceptance[^\]]*\]|(p\d\s+)?(acceptance|goal|outcome):)", re.I)
 CRITERIA = re.compile(r"^\s*[-*] \[[ x]\] \S|^[#*\s]*(acceptance criteria|definition of done|akzeptanzkriterien)\b", re.I | re.M)
 
 

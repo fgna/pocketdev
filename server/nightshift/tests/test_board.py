@@ -133,6 +133,9 @@ def test_http_needs_the_key_and_validates_input(world):
     ("Add a theme", "- [ ] It is dark.", "bug", "lacks an effort label"),
     ("Add a theme", None, "bug", "lacks acceptance criteria and an effort label"),
     ("Acceptance: is it right?", "- [ ] Yes", "effort: instant", "for you, not for an agent"),
+    ("P0 outcome: verified delivery", "- [ ] Yes", "effort: high", "for you, not for an agent"),
+    ("Outcome: Configurable parts", "- [ ] Yes", "effort: high", "for you, not for an agent"),
+    ("Show the outcome: merged or not", "- [ ] Yes", "effort: medium", ""),
     ("[MVP Acceptance] Try it", "- [ ] Yes", "effort: instant", "for you, not for an agent"),
 ])
 def test_the_board_tells_what_an_issue_lacks(world, title, body, effort, gap):
