@@ -40,6 +40,10 @@ def clean(text: str) -> str:
     return text.replace("<", "&lt;")
 
 
+def effort_of(*entries: dict) -> str:
+    return next((e for e in reversed(EFFORTS) if any(has_label(s, f"effort: {e}") for s in entries)), "")
+
+
 def protected(paths: list[str], extra: list[str]) -> list[str]:
     def hit(path: str, pattern: str) -> bool:
         pattern = pattern.rstrip("/")
@@ -65,7 +69,7 @@ class Item:
     git: git_mod.Git
     logs: Path
     echo: object = print
-    pick: object = None  # authors of the branch -> (implementer, reviewer)
+    pick: object = None  # authors of the branch, effort -> (implementer, reviewer)
     learn: object = None
     wrote: object = None  # called with implementer and branch before an agent writes
     authors: object = None  # branch -> providers that wrote on it before
@@ -105,7 +109,7 @@ class Item:
         base, head = self.git.fetch(base_name, branch)
         authors = {name for name in PROVIDERS if branch.startswith(name + "/")}
         authors |= self.authors(branch) if head else set()
-        pair = self.pick(authors)
+        pair = self.pick(authors, None if head else self.effort)  # what is on a branch needs less
         if not pair:
             raise Stop("scope", "Every configured agent has already worked on this, so none can review it.")
         self.writer, self.reviewer = pair
@@ -179,7 +183,7 @@ class Item:
                     raise Stop("scope", f"PR #{pull['number']} already covers this issue. Label that PR instead.")
         for source in sources:
             self.require_trust(source)
-        self.effort = next((e for e in reversed(EFFORTS) if any(has_label(s, f"effort: {e}") for s in sources)), "")
+        self.effort = effort_of(*sources)
         branch = f"nightshift/issue-{self.number}"
         if self.pull:
             if ((self.pull["head"].get("repo") or {}).get("full_name") or "").lower() != self.slug.lower():

@@ -98,6 +98,7 @@ Claude, Codex, a local model and one OpenRouter model can implement or review. C
 
 - The subscription with the most spare capacity implements, because that uses far more than a review. Spare means what is left compared to the time until the limit resets, so capacity that would expire is used first.
 - `reserve` (10 %) of each 5-hour and weekly window stays free for your own work. An item that has already started may use it.
+- An item starts only if what earlier ones took also fits: the median of the last merged items with the same agent and `effort:` label. If the next one does not fit, another queued one that does goes first. With 75 % left, any item may start. `nightshift quota` shows what an item takes.
 - If a limit is hit, other allowed agents take over. If there are none, the run waits for the reset, provided it comes before `max_hours` is over. Otherwise the items stay queued.
 
 Codex reports its limits on request. Claude reports them with each answer, so what the board shows for Claude is from its last call.

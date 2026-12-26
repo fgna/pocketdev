@@ -2,7 +2,7 @@
 
 Nightshift is the optional part of PocketDev that runs on the user's server. The rules of the [repository](../../AGENTS.md) apply, and these in addition:
 
-- **Stay small.** The Python code in `src/` stays below 2,650 lines. A new stage, setting or recovery path must replace something, or be backed by several recorded stops with the same cause in `nightshift report`. Raise the limit only if the owner asks for a feature, and say so.
+- **Stay small.** The Python code in `src/` stays below 2,700 lines. A new stage, setting or recovery path must replace something, or be backed by several recorded stops with the same cause in `nightshift report`. Raise the limit only if the owner asks for a feature, and say so.
 - **No new features before the success test in the [README](README.md) is decided**, unless the owner asks for one.
 - When an item cannot continue, stop with one clear reason. Do not add automatic recovery for it.
 - GitHub holds the state. Do not add a database or a queue file.
