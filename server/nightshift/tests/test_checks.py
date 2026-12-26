@@ -209,3 +209,14 @@ def test_try_tests_runs_every_check_on_main(ruled):
     cfg = config.parse(world.settings + '[repos."o/r"]\n' + world.repo)
     assert cli.try_tests(cfg, world.gh, world.data, echo=world.out.append) == 1
     assert len(commands(world)) == 2 and "`false` ended with exit code 1" in world.out[-1]
+
+
+def test_setup_failure_on_retry_is_not_a_known_browser_failure(ruled, tmp_path):
+    flag = tmp_path / "once"
+    browser = f"touch {flag}; false"
+    setup = f"if test -e {flag}; then rm {flag}; echo setup-broken; exit 1; fi"
+    world = ruled(browser, setup=setup)
+    row = world.run(claude=[{"shell": "echo new > web/page"}, {"answer": "No change"}], codex=[APPROVE])
+    assert not world.gh.merged and row["code"] == "tests"
+    assert "setup-broken" in world.calls[1]["prompt"]
+    assert commands(world) == [UNIT["command"], browser]

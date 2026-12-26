@@ -1,6 +1,8 @@
 """#14: corrections and second reviews that do not read everything again."""
 import json
 
+import pytest
+
 from conftest import APPROVE, reject
 
 from nightshift import cli
@@ -102,3 +104,18 @@ def test_tokens_are_counted_for_each_kind_of_work(world):
     out = []
     cli.report(world.data, echo=out.append)
     assert "  about 9,000 tokens for each of 1 items: 44 % implementation, 22 % corrections, 33 % reviews" in out
+
+
+@pytest.mark.parametrize("first, expected", [
+    ({"session": "0199-ab"}, None),
+    ({"session": "0199-ab", "tokens": "0"}, 5500),
+    ({"tokens": "4,000"}, 5500),
+])
+def test_codex_correction_needs_a_baseline_only_on_resume(world, first, expected):
+    world.settings += 'implementer = "codex"\nreviewer = "claude"\n'
+    world.gh.add(7)
+    row = world.run(codex=[{"shell": "echo x > new", **first}, {"shell": "echo y > new", "tokens": "5,500"}],
+                    claude=[reject("a"), APPROVE])
+    assert row["outcome"] == "merged"
+    assert ("resume" in writes(world, "codex")[1]["argv"]) == ("session" in first)
+    assert row["tokens"]["corrections"] == expected

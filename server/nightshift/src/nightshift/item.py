@@ -241,7 +241,7 @@ class Item:
             if self.summary is None:
                 self.summary, counted = agent.run(prompt, self.git.tree, write=True, log=self.log(name)), 0
             self.count_tokens("corrections" if self.corrections else "implementation", agent, counted)
-            self.session = (name, self.model, agent.session, agent.tokens or 0 if name == "codex" else 0)
+            self.session = (name, self.model, agent.session, agent.tokens if name == "codex" else 0)
             self.blocked = f"{WARNING}{name} could not run any command, so it tested nothing itself." * agent.blocked
         except AgentError as exc:
             raise Stop("agent", str(exc)) from None
@@ -272,9 +272,9 @@ class Item:
             self.echo(f"  starting again, the earlier session cannot be continued: {exc}")
             return None
 
-    def count_tokens(self, kind: str, agent: Agent, counted: int = 0) -> None:
+    def count_tokens(self, kind: str, agent: Agent, counted: int | None = 0) -> None:
         before = self.tokens.get(kind, 0)
-        self.tokens[kind] = None if None in (before, agent.tokens) else before + max(0, agent.tokens - counted)
+        self.tokens[kind] = None if None in (before, agent.tokens, counted) else before + max(0, agent.tokens - counted)
 
     def keep(self, base: str) -> None:
         """Save what an interrupted agent has done so far, for the next attempt."""
@@ -388,8 +388,7 @@ class Item:
         return self.fails_on_base(check) and not self.new(commit, check)
 
     def test(self, commit: str) -> str:
-        """Return the first problem this change has to solve, or an empty string. With the repository's own rules, a
-        check blocks only if it fails twice here and not on the base branch, as long as at least one has passed."""
+        """Return the first problem this change must solve. Ignore baseline failures only if another check passed."""
         self.notes = [note for note in (self.rules_problem, self.blocked) if note]
         todo = checks = self.passed = self.wanted(commit)
         if own := self.own_scripts(commit):
@@ -410,7 +409,9 @@ class Item:
             if not (problems := self.failing(commit, [check])):
                 self.notes.append(f"{name}: failed once and passed when repeated.")
                 continue
-            problem = problems.popitem()[1]
+            retry, problem = problems.popitem()
+            if not retry:  # Setup failed before the check could run again.
+                return problem
             if self.known(commit, check):
                 known[check] = problem
                 continue
