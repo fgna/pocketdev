@@ -1,8 +1,10 @@
 # PocketDev
 
-Control your development server from your Android phone: pull, test, build, install the app, answer a prompt, stop a command.
+**A Git-native, mobile-first workflow tool for AI-assisted software development.**
 
-PocketDev connects directly over SSH to a machine you already have. Nothing has to be installed there for it. It is a control panel for the short steps between other things, not an IDE: source code and tools stay on the server.
+Develop anywhere. Orchestrate AI. Stay in control.
+
+From your Android phone you see which projects need something, work with the coding agents on your development server, run tests and builds, merge what is proven and install the app. PocketDev connects directly over SSH to a machine you already have. Nothing has to be installed there for it, and source code and tools stay on the server. It runs no AI itself and works without one.
 
 <p align="center">
   <img src="docs/assets/pocketdev.webp" alt="PocketDev: the overview of all projects, the workspace of one project and the terminal" width="840">
@@ -30,6 +32,16 @@ PocketDev connects directly over SSH to a machine you already have. Nothing has 
 - **Checks before merge** merges a pull request only with proof for exactly its commits. [More](docs/checks-before-merge.md)
 - **Owner checks** goes through the open points of your acceptance issues. [More](docs/owner-checks.md)
 - **Nightshift** shows and controls coding agents that work through your issues on the server. It is off by default and not public yet. [More](docs/nightshift.md)
+
+## From issue to verified delivery
+
+1. **Issue.** Describe the task as an issue on GitHub or Forgejo.
+2. **Branch and agent.** Start a coding agent such as Codex or Claude Code in the [terminal](docs/command-input.md), or [in tmux](docs/codex-remote-tmux.md) for long jobs. It works on the server, on a branch and with your own subscription.
+3. **Review and test.** Read the pull request on GitHub or Forgejo. [Checks before merge](docs/checks-before-merge.md) runs the tests on exactly its commits.
+4. **Merge.** You decide. For pull requests on GitHub, PocketDev merges only with this proof.
+5. **App.** The [overview](docs/overview.md) shows that the phone is behind, and [Get APK](docs/get-apk.md) builds, verifies and installs the new version. Other projects use their own commands.
+
+Planned, not available yet: seeing [what is left of your AI subscriptions](https://github.com/fgna/pocketdev/issues/258), and [working through many issues with them](https://github.com/fgna/pocketdev/issues/277) from the phone.
 
 ## Getting started
 

@@ -2,13 +2,13 @@
 
 ## Product purpose
 
-PocketDev is a mobile-first Android control surface for an existing development server. It should make common remote development and debugging workflows practical from a phone without becoming a miniature desktop IDE.
+PocketDev is a Git-native, mobile-first workflow tool for AI-assisted software development. From an Android phone it controls Git-based delivery, external coding agents and verification on an existing development server. Keep the way from an issue over branch, agent, review, tests and merge to the installed app practical from a phone, without becoming a desktop IDE or embedding a coding agent.
 
 The app connects directly over SSH, manages saved remote projects, runs commands with streaming output, retrieves and installs APKs, transfers files, and prepares reviewable GitHub issue diagnostics after failures.
 
 ## Current product state
 
-PocketDev 1.x has completed its original end-to-end milestone. Development is now maintenance- and friction-driven, with concrete work tracked through GitHub issues.
+PocketDev 1.x has completed its original end-to-end milestone. The next product milestone is phone-first verified delivery (issue #198). Concrete work remains tracked through GitHub issues; distinguish shipped capabilities from roadmap work.
 
 Current accepted capabilities include:
 

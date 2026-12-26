@@ -1,6 +1,6 @@
 # PocketDev documentation
 
-The [README](../README.md) gives the overview.
+The [README](../README.md) gives the overview and shows the way [from an issue to verified delivery](../README.md#from-issue-to-verified-delivery). The guides below explain the single steps.
 
 ## Using PocketDev
 
@@ -14,7 +14,7 @@ The [README](../README.md) gives the overview.
 | [Servers](servers.md) | Several SSH servers |
 | [Shell and output](shell-and-output.md) | Login shell, fish, `PATH` and how much output is kept |
 | [Reaching your server while away](remote-access.md) | VPN and server address |
-| [GitHub and Forgejo](git-hosting.md) | Set up a self-hosted Forgejo |
+| [GitHub and Forgejo](git-hosting.md) | SSH keys for GitHub, and a self-hosted Forgejo |
 | [Git key](git-key-agent.md) | Unlock the Git SSH key on the server |
 | [SSH tunnel](ssh-browser-auth.md) | Sign in to command line tools with the browser |
 
