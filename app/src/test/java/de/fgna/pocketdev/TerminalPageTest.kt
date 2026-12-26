@@ -87,7 +87,7 @@ class TerminalPageTest {
         }
     }
 
-    @Test fun copyWithUnknownStatusTakesTheWholeTerminal() = LocalSshd(options = "ForceCommand /bin/sh -i").use { sshd ->
+    @Test fun copyWithUnknownStatusTakesTheWholeTerminal(): Unit = LocalSshd(options = "ForceCommand /bin/sh -i").use { sshd ->
         FakeAndroidKeyStore.install()
         val app = RuntimeEnvironment.getApplication()
         SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
