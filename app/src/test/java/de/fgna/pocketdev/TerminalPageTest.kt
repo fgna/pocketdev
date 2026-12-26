@@ -112,14 +112,18 @@ class TerminalPageTest {
         val clipboard = app.getSystemService(android.content.ClipboardManager::class.java)
         try {
             compose.waitUntil(60_000) { terminal.state.value.display != null }
-            terminal.sendLine("PS1='COPY-PROMPT> '; printf 'unknown-output\\n'")
+            // Set the prompt separately so the startup resize cannot clip the command under test.
+            terminal.sendLine("PS1='COPY-PROMPT> '")
+            compose.waitUntil(60_000) { terminal.state.value.copyableOutput.endsWith("COPY-PROMPT> ") }
+            compose.waitForIdle()
+            terminal.sendLine("printf 'unknown-output\\n'")
             compose.waitUntil(60_000) {
                 terminal.state.value.copyableOutput.let { it.contains("\nunknown-output\n") && it.endsWith("COPY-PROMPT> ") }
             }
             compose.onNodeWithContentDescription("Terminal status: Unknown").assertExists()
             compose.onNode(hasSetTextAction()).performTextInput("keep this")
             val output = terminal.state.value.copyableOutput
-            assertTrue(output.contains("printf 'unknown-output\\n'"))
+            assertTrue(output, output.contains("printf 'unknown-output\\n'"))
             assertTrue(output.contains("\nunknown-output\n"))
             compose.onNodeWithText("Copy").performClick()
             compose.waitUntil(5_000) { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == output }

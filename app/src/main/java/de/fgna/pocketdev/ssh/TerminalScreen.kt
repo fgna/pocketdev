@@ -47,6 +47,8 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
     private var promptStart: Position? = null
     private var outputStart: Position? = null
     private var outputEnd: Position? = null
+    // A shell may redraw its prompt from column zero after a resize, overwriting an unterminated line.
+    private var completedTail: HistoryLine? = null
     private var awaitingOutputAfterClear = false
     private var row = 0
     private var col = 0
@@ -100,6 +102,7 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
         promptStart = null
         outputStart = position()
         outputEnd = null
+        completedTail = null
         awaitingOutputAfterClear = false
     }
 
@@ -107,7 +110,9 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
     @Synchronized fun commandFinished() {
         if (outputStart != null) {
             resumeOutputAfterClear()
-            outputEnd = position()
+            val end = position()
+            outputEnd = end
+            completedTail = if (end.column == 0) null else (savedMain ?: cells)[(end.line - screenTop).toInt()].historyLine()
         }
     }
 
@@ -128,7 +133,7 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
         }
         if (awaitingOutputAfterClear) return ""
         val start = outputStart ?: return ""
-        return textBetween(start, outputEnd ?: position())
+        return textBetween(start, outputEnd ?: position(), completedTail)
     }
 
     @Synchronized internal fun markPrompt() {
@@ -137,12 +142,13 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
 
     @Synchronized internal fun echoedCommand() = promptStart?.let { textBetween(it, position()) }
 
-    private fun textBetween(start: Position, end: Position): String {
+    private fun textBetween(start: Position, end: Position, tail: HistoryLine? = null): String {
         val firstLine = screenTop - scrollback.size
         val lines = scrollback.toList() + (savedMain ?: cells).map { it.historyLine() }
         return buildString {
-            lines.forEachIndexed { index, line ->
+            lines.forEachIndexed { index, current ->
                 val number = firstLine + index
+                val line = if (number == end.line && tail != null) tail else current
                 if (number >= start.line && number <= end.line) {
                     val from = if (number == start.line) start.column.coerceAtMost(line.glyphs.size) else 0
                     val until = if (number == end.line) end.column.coerceAtMost(line.glyphs.size) else line.glyphs.size
@@ -383,10 +389,12 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
                 awaitingOutputAfterClear = true
             }
         } else if (start.line >= screenTop) {
+            completedTail = null
             outputStart = null
             outputEnd = null
             awaitingOutputAfterClear = false
         } else if (end.line >= screenTop) {
+            completedTail = null
             outputEnd = Position(screenTop, 0)
         }
     }

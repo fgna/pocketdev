@@ -4,6 +4,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TerminalScreenTest {
+    @Test fun promptRedrawAfterResizeCannotOverwriteOutputWithoutAFinalNewline() {
+        val screen = TerminalScreen(40, 8)
+        screen.commandStarted()
+        screen.consume("  second  \r\n\r\nlast ")
+        screen.commandFinished()
+        screen.consume("runner$ ")
+        screen.resize(32, 6)
+        screen.consume("\rrunner$ \u001b[K")
+        assertEquals("  second  \n\nlast ", screen.copyableOutput(ShellActivity.READY))
+        screen.commandStarted()
+        screen.consume("next")
+        assertEquals("next", screen.copyableOutput(ShellActivity.RUNNING))
+    }
+
     @Test fun erasedWrappedRowsKeepNewOutputLinesSeparate() {
         for (erase in listOf("\u001b[J", "\u001b[2J", "\u001b[K", "\u001b[2K", "\u001b[20X")) {
             val screen = TerminalScreen(20, 5)
