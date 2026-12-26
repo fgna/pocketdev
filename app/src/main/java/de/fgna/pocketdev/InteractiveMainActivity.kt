@@ -380,6 +380,7 @@ private fun PocketDevInteractiveApp(
                     val session = state.sessions[tab.id] ?: return@mapNotNull null
                     workInWords(session.command, session.artifact, session.workflow)?.let { tab.projectId to it }
                 }.toMap(),
+                failures = state.tabSelection.tabs.mapNotNull { tab -> failureInWords(state.sessions[tab.id]?.workflow)?.let { tab.projectId to it } }.toMap(),
                 onNavigate = ::navigate,
                 onOpen = { id -> leaveFor { vm.selectProject(id) } },
                 onGetApk = { id, app -> leaveFor { vm.getApkFor(id, app) } },

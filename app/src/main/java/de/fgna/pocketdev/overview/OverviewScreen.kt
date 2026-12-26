@@ -67,10 +67,11 @@ fun OverviewScreen(
     onBranch: (projectId: String, OwnBranch) -> Unit,
     vm: OverviewViewModel = viewModel(),
     onPrepare: (String, String) -> Unit = { _, _ -> },
+    failures: Map<String, String> = emptyMap(),
 ) {
     val state by vm.state.collectAsState()
     LaunchedEffect(Unit) { vm.refresh() }
-    OverviewContent(state, onNavigate, onOpen, onGetApk, onUpdateServer, onChecks, onBranch, vm::sortBy, vm::refresh, work, onPrepare)
+    OverviewContent(state, onNavigate, onOpen, onGetApk, onUpdateServer, onChecks, onBranch, vm::sortBy, vm::refresh, work, onPrepare, failures)
 }
 
 @Composable
@@ -87,6 +88,8 @@ internal fun OverviewContent(
     /** What runs in a project, by its id. */
     work: Map<String, String> = emptyMap(),
     onPrepare: (String, String) -> Unit = { _, _ -> },
+    /** What failed last in a project, by its id. */
+    failures: Map<String, String> = emptyMap(),
 ) {
     val summary = OverviewSummary.of(state.projects)
     val (working, current) = summary.current.partition { it.projectId in work }
@@ -125,7 +128,7 @@ internal fun OverviewContent(
                     }
                 }
                 fun rows(projects: List<ProjectOverview>) = items(projects, key = { it.projectId }) {
-                    ProjectRow(it, work[it.projectId], state.sort, onOpen, onGetApk, onUpdateServer, onChecks, onBranch, onPrepare)
+                    ProjectRow(it, work[it.projectId], failures[it.projectId], state.sort, onOpen, onGetApk, onUpdateServer, onChecks, onBranch, onPrepare)
                 }
                 rows(summary.new)
                 rows(summary.unclear)
@@ -177,7 +180,7 @@ private fun Fold(title: String, detail: String?, expanded: Boolean, modifier: Mo
 /** One line for each project. Tapping it opens the project; everything else that is known about it is under the arrow. */
 @Composable
 private fun ProjectRow(
-    project: ProjectOverview, work: String?, sort: OverviewSort,
+    project: ProjectOverview, work: String?, failure: String?, sort: OverviewSort,
     onOpen: (String) -> Unit, onGetApk: (projectId: String, app: ApkApp?) -> Unit, onUpdateServer: (String) -> Unit, onChecks: (String) -> Unit,
     onBranch: (String, OwnBranch) -> Unit,
     onPrepare: (String, String) -> Unit,
@@ -188,7 +191,7 @@ private fun ProjectRow(
     val current = project.overall == OverviewStatus.CURRENT
     Column {
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Row(modifier = Modifier.heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(modifier = Modifier.heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(modifier = Modifier.weight(1f).clickable(onClickLabel = "Open project") { onOpen(project.projectId) }.heightIn(min = 64.dp).padding(vertical = 8.dp), verticalArrangement = Arrangement.Center) {
                 Text(project.name, style = MaterialTheme.typography.titleMedium)
                 val text = when {
@@ -201,6 +204,8 @@ private fun ProjectRow(
                     CircularProgressIndicator(modifier = Modifier.size(14.dp), color = quiet, strokeWidth = 2.dp)
                     Text(work, style = MaterialTheme.typography.bodyMedium)
                 } else text?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = if (problem) MaterialTheme.colorScheme.error else quiet) }
+                // As long as something is left to do. A blocked project already says why.
+                if (work == null && !current && !problem) failure?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
                 // Otherwise the order would have no visible reason.
                 when (sort) {
                     OverviewSort.PULL_REQUESTS -> "Pull requests ${project.pullRequests ?: "?"}"
@@ -247,6 +252,10 @@ internal fun ResolveBranch(project: ProjectOverview, onPrepare: (String, String)
                 Text("Review the command in a new terminal before sending it.")
                 QuietButton(onClick = { prepare(help.claude) }) { Text("Ask Claude") }
                 QuietButton(onClick = { prepare(help.codex) }) { Text("Ask Codex") }
+                help.setAsideCommand?.let { command ->
+                    QuietButton(onClick = { prepare(command) }) { Text("Set edits aside and pull") }
+                    Text("All local edits go into the Git stash, new files too. “git stash pop” brings them back.")
+                }
                 help.switchCommand?.let { command ->
                     QuietButton(onClick = { prepare(command) }) { Text("Switch to ${help.main}") }
                     Text("Your branch and its commits stay in place.")

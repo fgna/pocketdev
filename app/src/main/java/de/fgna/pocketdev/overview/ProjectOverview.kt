@@ -12,11 +12,13 @@ enum class StepState { CURRENT, PENDING, BLOCKED, UNKNOWN, NOT_APPLICABLE }
 data class Step(val state: StepState, val text: String, val by: OtherInstaller? = null, val help: BranchHelp? = null)
 
 /** Drafts only. Never put a filename, diagnostic or arbitrary ref from the checkout into a shell command. */
-data class BranchHelp(val main: String, val canSwitch: Boolean) {
+data class BranchHelp(val main: String, val canSwitch: Boolean, val canSetAside: Boolean = false) {
     private val safeMain = main.takeIf { it.matches(Regex("[A-Za-z0-9_][A-Za-z0-9_./-]*")) }
     val switchCommand = safeMain?.takeIf { canSwitch }?.let { "git switch --no-guess -- '$it'" }
+    /** The edits stay in the stash. */
+    val setAsideCommand = "git stash push --include-untracked && git pull --ff-only".takeIf { canSetAside }
     private val target = safeMain?.let { "origin/$it" } ?: "the remote default branch"
-    private val task = "Inspect git status and the current branch first. Resolve the divergence or unfinished merge or rebase " +
+    private val task = "Inspect git status and the current branch first. Resolve the divergence, unfinished merge or rebase, or local edits that block new commits " +
         "with $target on the working branch. Keep our changes and upstream changes. Never discard local edits. " +
         "Run the project tests. Do not push or merge into the default branch. Stop and ask if unsure."
     val claude = "claude '$task'"
@@ -86,9 +88,10 @@ data class ProjectSteps(val sync: Step, val build: Step, val install: Step, val 
         /** Compares the checkout, its APK and the installed app with upstream main. What cannot be proven stays unknown. */
         fun of(probe: ProjectProbe, android: Boolean, apkPath: String, evidence: ApkEvidence, installed: InstalledApp, server: ServerPart? = null): ProjectSteps {
             val none = Step(StepState.NOT_APPLICABLE, "No Android app found")
-            val sync = sync(probe).let { step ->
+            val sync = sync(probe, android).let { step ->
                 if (step.state != StepState.BLOCKED) step else step.copy(help = BranchHelp(
                     probe.main, !probe.unfinished && !probe.dirty && probe.branch.isNotEmpty() && probe.branch != probe.main,
+                    canSetAside = !probe.unfinished && probe.ahead == 0 && inTheWay(probe, android).isNotEmpty(),
                 ))
             }
             val branch = branch(probe)
@@ -114,7 +117,10 @@ data class ProjectSteps(val sync: Step, val build: Step, val install: Step, val 
             return next?.let { OwnBranch(probe.branch, it) }
         }
 
-        private fun sync(probe: ProjectProbe): Step = when (probe.state) {
+        /** Without an app, only a plain pull is offered. It also refuses files that already have the new contents. */
+        private fun inTheWay(probe: ProjectProbe, android: Boolean) = if (android || probe.blockedFiles.isNotEmpty()) probe.blockedFiles else probe.sameFiles
+
+        private fun sync(probe: ProjectProbe, android: Boolean): Step = when (probe.state) {
             ProjectProbe.State.MISSING -> Step(StepState.UNKNOWN, "The project folder does not exist on the server")
             ProjectProbe.State.NO_GIT -> Step(StepState.UNKNOWN, "Not a Git checkout")
             ProjectProbe.State.NO_REMOTE -> Step(StepState.UNKNOWN, "The checkout has no remote named origin")
@@ -142,6 +148,9 @@ data class ProjectSteps(val sync: Step, val build: Step, val install: Step, val 
                         )
                         probe.behind > 0 && probe.ahead > 0 ->
                             Step(StepState.BLOCKED, "Diverged from $main: ${commits(probe.behind)} missing, ${probe.ahead} own$place$edits")
+                        probe.behind > 0 && inTheWay(probe, android).isNotEmpty() -> inTheWay(probe, android).let { files ->
+                            Step(StepState.BLOCKED, "Local edits in ${files.take(2).joinToString()}${if (files.size > 2) " and more" else ""} are in the way of ${if (probe.behind == 1) "1 new commit" else "${probe.behind} new commits"}")
+                        }
                         probe.behind > 0 -> Step(StepState.PENDING, "${commits(probe.behind)} of $main missing$place$edits")
                         else -> Step(StepState.CURRENT, "Contains $main ${short(probe.upstream)}" +
                             (if (probe.ahead > 0) " · ${commits(probe.ahead)} ahead" else "") + place + edits)
