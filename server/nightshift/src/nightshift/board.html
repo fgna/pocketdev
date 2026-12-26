@@ -87,7 +87,7 @@ input[type=time] { flex: 0 1 220px; min-width: 0; }
 <div id="message" role="status"></div>
 <script>
 "use strict";
-const COLUMNS = [["open", "Open", "No open items."], ["queued", "Queued", "Nothing is queued. Queue items from Open."],
+const COLUMNS = [["open", "Open", "Nothing open for an agent."], ["queued", "Queued", "Nothing is queued. Queue items from Open."],
   ["running", "Running", "Nothing is running."], ["stopped", "Needs you", "Nothing needs you."],
   ["merged", "Merged", "Nothing merged yet."]];
 const $ = (selector) => document.querySelector(selector);
@@ -277,7 +277,8 @@ function drawCard(card) {
 }
 function draw() {
   const repo = $("#repo").value, words = $("#search").value.toLowerCase();
-  const shown = state.cards.filter((c) => (!repo || c.repo === repo)
+  // An issue for the owner is nothing to queue.
+  const shown = state.cards.filter((c) => (!repo || c.repo === repo) && !/^for you/.test(c.gap)
     && [c.title, c.number, ...c.labels].join(" ").toLowerCase().includes(words));
   $("nav").replaceChildren(...COLUMNS.map(([key, name]) => {
     const b = make("button", "", `${name} ${shown.filter((c) => c.column === key).length}`);

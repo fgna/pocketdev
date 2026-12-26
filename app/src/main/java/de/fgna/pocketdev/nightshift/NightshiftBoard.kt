@@ -9,7 +9,7 @@ enum class Column(val key: String, val label: String, val empty: String) {
     STOPPED("stopped", "Needs you", "Nothing needs you."),
     RUNNING("running", "Running", "Nothing is running."),
     QUEUED("queued", "Queued", "Nothing is queued. Queue items from Open."),
-    OPEN("open", "Open", "No open items."),
+    OPEN("open", "Open", "Nothing open for an agent."),
     MERGED("merged", "Merged", "Nothing merged yet."),
 }
 
@@ -35,7 +35,10 @@ data class BoardItem(
     val used: Double? = null,
     /** What an open issue lacks before an agent should try it. Empty if it is ready, null if that is not known. */
     val gap: String? = null,
-)
+) {
+    /** For the owner, such as an acceptance issue. The words come from the board. */
+    val forOwner: Boolean get() = gap == "for you, not for an agent"
+}
 
 /** What the items of a week or of a model came to. [corrections] and [used], in percent of the week, are for each item. */
 data class Results(val title: String, val items: Int, val merged: Int, val corrections: Double, val used: Double?) {
@@ -107,6 +110,9 @@ data class NightshiftBoard(
 ) {
     /** Open issues that can be queued, each with what it lacks. */
     val candidates: List<BoardItem> = items.filter { it.column == Column.OPEN && it.canQueue && it.gap != null }
+
+    /** What the lists show: everything but open issues that are for the owner. */
+    val listed: List<BoardItem> = items.filter { it.column != Column.OPEN || !it.forOwner }
 
     fun count(column: Column) = items.count { it.column == column }
 
