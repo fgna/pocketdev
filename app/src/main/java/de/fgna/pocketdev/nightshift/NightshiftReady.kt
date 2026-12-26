@@ -78,7 +78,7 @@ internal fun NightshiftReady(candidates: List<BoardItem>, state: NightshiftState
                     Text("›", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.clearAndSetSemantics { })
                 }
             }
-            Quiet("Tap an issue to complete it on GitHub. In the list Open it can be queued anyway.")
+            Quiet("Tap an issue to see it on GitHub." + if (others.all { it.forOwner }) "" else " What only lacks something can be queued anyway in the list Open.")
         }
     }
 }

@@ -133,7 +133,7 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, p
         PocketDevTabs(NIGHTSHIFT_PAGE, onNavigate)
         if (state.acting || state.loading && state.board == null) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         val board = state.board
-        val shown = board?.items.orEmpty().filter { repository == null || it.repository == repository }
+        val shown = board?.listed.orEmpty().filter { repository == null || it.repository == repository }
         val waiting = shown.filter { it.column == Column.STOPPED }
         val lists = Column.entries.filter { it != Column.STOPPED && (it != Column.RUNNING || shown.any { item -> item.column == it }) }
         val selected = column?.takeIf { it in lists } ?: lists.firstOrNull { it != Column.MERGED && shown.any { item -> item.column == it } } ?: Column.OPEN
