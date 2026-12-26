@@ -33,6 +33,8 @@ data class BoardItem(
     val model: String = "",
     /** About how many percent of the weekly limit it took. */
     val used: Double? = null,
+    /** What an open issue lacks before an agent should try it. Empty if it is ready, null if that is not known. */
+    val gap: String? = null,
 )
 
 /** What the items of a week or of a model came to. [corrections] and [used], in percent of the week, are for each item. */
@@ -101,6 +103,7 @@ data class NightshiftBoard(
     /** The newest week comes first. Both are null if this version of Nightshift does not tell. */
     val weeks: List<Results>? = null,
     val byModel: List<Results>? = null,
+    private val tellsGaps: Boolean = false,
 ) {
     /** What PocketDev offers and this version cannot do yet, or null if it can do everything. */
     val lacks: String? = when {
@@ -108,8 +111,12 @@ data class NightshiftBoard(
         models.any { it.byEffort == null } -> "choose a model for each effort"
         spare == null -> "start by itself before capacity expires"
         weeks == null -> "tell what an item costs"
+        !tellsGaps && items.any { it.column == Column.OPEN && it.kind == "Issue" } -> "tell which issues are ready"
         else -> null
     }
+
+    /** Open issues that can be queued. Null if this version of Nightshift does not tell which of them are ready. */
+    val candidates: List<BoardItem>? = items.filter { it.column == Column.OPEN && it.canQueue && it.gap != null }.takeIf { tellsGaps }
 
     fun count(column: Column) = items.count { it.column == column }
 
@@ -190,6 +197,7 @@ data class NightshiftBoard(
                     val model = it.optString("model").ifEmpty { Agent(it.optString("agent"), emptyList(), 0.0, null).label + ", default model" }
                     results(it, model + it.optString("effort").let { effort -> if (effort.isEmpty()) "" else ", effort: $effort" })
                 },
+                tellsGaps = json.getJSONArray("cards").objects().any { it.has("gap") },
                 spare = json.optJSONObject("spare")?.let { SpareStart(it.optBoolean("on"), it.optString("note")) },
             )
         }
@@ -208,6 +216,7 @@ data class NightshiftBoard(
                 canQueue = card.optBoolean("can_queue"), ready = card.optBoolean("ready"), question = card.optBoolean("question"),
                 next = card.optBoolean("next"), minutes = card.number("minutes")?.let(Math::round)?.toInt(),
                 model = card.optString("model"), used = card.number("used"),
+                gap = if (card.isNull("gap")) null else card.optString("gap"),
             )
         }
 

@@ -15,6 +15,7 @@ What needs you comes first on the page, then the run, then the lists of issues a
 | **Models** | Under **More → Nightshift**, choose the models of Claude and Codex. With a second model, an agent may review its own work if no other subscription is free. The labels `effort: instant`, `effort: medium` and `effort: high` of an issue can each have their own model for writing. |
 | **Repositories** | Choose from the GitHub projects in PocketDev what Nightshift works on. Nightshift finds the test command of Android, Node and Python projects itself. Removing a repository leaves its issues, branches and folders alone. |
 | **Needs you** | Answer a question, give a hint and try again, or merge what is tested and approved. Merging asks for confirmation. |
+| **Queue issues** | Choose several open issues and queue them at once. An issue is ready if it has acceptance criteria and an `effort:` label. The others are listed with what they lack; tap one to complete it on GitHub. |
 | **Queued, Open** | Queue an item. The menu of a queued one moves it up or removes it. |
 
 If the installed Nightshift is too old for models or for removing a repository, PocketDev offers **Update Nightshift** there. It pulls the folder from which Nightshift was installed and runs its `scripts/setup.sh` again. Nothing is changed if that folder has local changes or another branch, or while a run is active.
