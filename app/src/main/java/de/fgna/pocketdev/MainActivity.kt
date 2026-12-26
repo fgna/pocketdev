@@ -174,7 +174,7 @@ fun PocketDevApp(
                     )
                     SettingsPage.SERVERS -> ServersPage(
                         state = state, onSelect = vm::selectServer, onEdit = vm::openEditor,
-                        onCheck = { withLanPermission { vm.testSsh(it) } }, onRemove = vm::removeServer,
+                        onCheck = { withLanPermission { vm.testSsh(it) } }, onRemove = vm::removeServer, onCreateKey = { withLanPermission { vm.createKey(it) } },
                         onNavigate = onNavigate, onBack = onSettingsBack,
                     )
                     SettingsPage.GIT -> GitHostingPage(

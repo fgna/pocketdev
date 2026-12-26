@@ -46,11 +46,13 @@ internal fun ServersPage(
     onCheck: (String) -> Unit,
     /** Returns why the server has to stay, or null. */
     onRemove: (String) -> String?,
+    onCreateKey: (String) -> Unit,
     onNavigate: (String) -> Unit,
     onBack: () -> Unit,
 ) {
     var removing by remember { mutableStateOf<SshProfile?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
+    var creating by remember { mutableStateOf<SshProfile?>(null) }
     PocketDevPage(SettingsPage.SERVERS.title, onBack, onNavigate) {
         SuggestedButton(state.servers.isEmpty(), modifier = Modifier.fillMaxWidth(), onClick = { onEdit(null) }) { Text("Add server") }
         Text("Servers are the machines PocketDev reaches over SSH. Projects, terminals and files belong to one of them.", style = MaterialTheme.typography.bodySmall)
@@ -68,17 +70,35 @@ internal fun ServersPage(
                     if (connection.sshStatus.state == CheckState.OK) SshVersions.of(server)?.let {
                         Text("${it.software}\n${it.algorithms}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                    val newKey = state.newKeys[server.id]
+                    val busy = newKey?.state == CheckState.CHECKING
+                    newKey?.let { ServiceStatusRow("New key", it) }
                     if (state.servers.size > 1) FilterChip(
                         state.selectedServerId == server.id, { onSelect(server.id) }, { Text("Use for new projects and without a project") },
                     )
                     Row {
                         CheckButton(connection.sshStatus) { onCheck(server.id) }
-                        QuietButton(onClick = { onEdit(server.id) }) { Text("Edit") }
-                        QuietButton(onClick = { problem = null; removing = server }) { Text("Remove") }
+                        QuietButton(onClick = { onEdit(server.id) }, enabled = !busy) { Text("Edit") }
+                        QuietButton(onClick = { problem = null; removing = server }, enabled = !busy) { Text("Remove") }
                     }
+                    QuietButton(onClick = { creating = server }, enabled = !busy) { Text("Create new key") }
                 }
             }
         }
+    }
+    creating?.let { server ->
+        AlertDialog(
+            onDismissRequest = { creating = null },
+            title = { Text("Create a new key?") },
+            text = {
+                Text(
+                    "${server.account}\n\nPocketDev creates an SSH key on this phone and adds its public part to ~/.ssh/authorized_keys of this account. " +
+                        "The private part never leaves the phone.\n\nPocketDev only uses it if signing in with it works. Your password and other keys keep working on the server.",
+                )
+            },
+            confirmButton = { TextButton(onClick = { creating = null; onCreateKey(server.id) }) { Text("Create key") } },
+            dismissButton = { TextButton(onClick = { creating = null }) { Text("Cancel") } },
+        )
     }
     removing?.let { server ->
         AlertDialog(
