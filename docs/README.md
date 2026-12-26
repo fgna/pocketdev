@@ -1,6 +1,6 @@
 # PocketDev documentation
 
-The [README](../README.md) gives the overview.
+PocketDev coordinates Git-native, mobile-first workflows for AI-assisted software development. The [README](../README.md) introduces the issue-to-verified-delivery workflow; the guides below explain the individual steps. External coding agents run outside PocketDev.
 
 ## Using PocketDev
 
