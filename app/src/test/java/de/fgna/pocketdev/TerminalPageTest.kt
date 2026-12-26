@@ -40,9 +40,16 @@ class TerminalPageTest {
         compose.setContent { PocketDevTheme { PtyTerminalScreen(vm) {} } }
         val terminal = vm.state.value.selected!!.controller
         val clipboard = app.getSystemService(android.content.ClipboardManager::class.java)
-        fun waitFor(condition: () -> Boolean) = compose.waitUntil(60_000) { condition() }
+        // SSH posts to Android's main looper separately from Compose's frame clock.
+        fun waitFor(condition: () -> Boolean) = compose.waitUntil(60_000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            condition()
+        }
         fun copy(expected: String) {
+            compose.waitForIdle()
+            assertEquals("Live output before Copy", expected, terminal.state.value.copyableOutput)
             compose.onNodeWithText("Copy").assertIsEnabled().performClick()
+            compose.waitForIdle()
             waitFor { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == expected }
             assertEquals(expected, clipboard.primaryClip!!.getItemAt(0).text.toString())
         }
