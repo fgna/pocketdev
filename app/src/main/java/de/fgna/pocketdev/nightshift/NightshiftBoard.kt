@@ -122,6 +122,8 @@ data class NightshiftBoard(
     /** PocketDev brings its own version along and only knows that one. Empty for older ones. */
     val version: String = "",
     val ownerSteps: List<OwnerSteps> = emptyList(),
+    /** Idle with an empty queue and fresh, usable subscription capacity, as decided by the server. */
+    val capacity: Boolean = false,
 ) {
     /** Open issues that can be queued, each with what it lacks. */
     val candidates: List<BoardItem> = items.filter { it.column == Column.OPEN && it.canQueue && it.gap != null }
@@ -215,6 +217,7 @@ data class NightshiftBoard(
                 byRepository = json.optJSONObject("results")?.optJSONArray("repos")?.objects()?.map { results(it, it.optString("repo").substringAfter('/')) }.orEmpty(),
                 version = json.optString("version"),
                 ownerSteps = json.optJSONArray("steps").objects().map { OwnerSteps(it.getString("repo"), it.getInt("number"), it.getInt("count")) },
+                capacity = json.optBoolean("capacity"),
                 spare = json.optJSONObject("spare")?.let { SpareStart(it.optBoolean("on"), it.optString("note"), (it.optDouble("at", 0.0) * 1000).toLong(), it.optString("prompt")) } ?: SpareStart(false, ""),
             )
         }

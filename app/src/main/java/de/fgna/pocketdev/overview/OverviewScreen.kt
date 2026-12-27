@@ -46,15 +46,22 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import de.fgna.pocketdev.R
+import de.fgna.pocketdev.nightshift.NightshiftState
+import de.fgna.pocketdev.nightshift.Column as NightshiftColumn
 import de.fgna.pocketdev.project.ApkApp
 import de.fgna.pocketdev.ui.HEADER_HEIGHT
 import de.fgna.pocketdev.ui.PocketDevTabs
 import de.fgna.pocketdev.ui.QuietButton
 import de.fgna.pocketdev.ui.SuggestedButton
+import kotlinx.coroutines.delay
 
 @Composable
 fun OverviewScreen(
@@ -69,10 +76,23 @@ fun OverviewScreen(
     vm: OverviewViewModel = viewModel(),
     onPrepare: (String, String) -> Unit = { _, _ -> },
     failures: Map<String, String> = emptyMap(),
+    nightshift: NightshiftState = NightshiftState(),
+    onNightshift: (queue: Boolean) -> Unit = {},
+    onNightshiftRefresh: () -> Unit = {},
 ) {
     val state by vm.state.collectAsState()
     LaunchedEffect(Unit) { vm.refresh() }
-    OverviewContent(state, onNavigate, onOpen, onGetApk, onUpdateServer, onChecks, onBranch, vm::sortBy, vm::refresh, work, onPrepare, failures, onOpenApk)
+    val owner = LocalLifecycleOwner.current
+    LaunchedEffect(owner, nightshift.enabled, nightshift.serverId) {
+        if (nightshift.enabled) owner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                onNightshiftRefresh()
+                delay(15_000)
+            }
+        }
+    }
+    OverviewContent(state, onNavigate, onOpen, onGetApk, onUpdateServer, onChecks, onBranch, vm::sortBy,
+        { vm.refresh(); if (nightshift.enabled) onNightshiftRefresh() }, work, onPrepare, failures, onOpenApk, nightshift, onNightshift)
 }
 
 @Composable
@@ -92,6 +112,8 @@ internal fun OverviewContent(
     /** What failed last in a project, by its id. */
     failures: Map<String, String> = emptyMap(),
     onOpenApk: (projectId: String, path: String) -> Unit = { _, _ -> },
+    nightshift: NightshiftState = NightshiftState(),
+    onNightshift: (queue: Boolean) -> Unit = {},
 ) {
     val summary = OverviewSummary.of(state.projects)
     val (working, current) = summary.current.partition { it.projectId in work }
@@ -127,6 +149,22 @@ internal fun OverviewContent(
                             )
                             QuietButton(onClick = onRefresh, enabled = !state.refreshing) { Text("Refresh") }
                         }
+                    }
+                }
+                val board = nightshift.board
+                if (nightshift.enabled && nightshift.setup == null && nightshift.error == null && board != null && board.repositories.isNotEmpty() &&
+                    (board.active || board.capacity && !nightshift.loading && !nightshift.acting)) item(key = "nightshift") {
+                    if (board.active) {
+                        Column(modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Open Nightshift") { onNightshift(false) }
+                            .heightIn(min = 64.dp).padding(vertical = 8.dp), verticalArrangement = Arrangement.Center) {
+                            Text("Nightshift: run active", style = MaterialTheme.typography.titleMedium)
+                            Text(board.status.ifBlank { "Starting…" }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            board.items.firstOrNull { it.column == NightshiftColumn.RUNNING }?.let {
+                                Text("${it.repository} #${it.number}: ${it.title}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    } else SuggestedButton(true, modifier = Modifier.fillMaxWidth(), onClick = { onNightshift(true) }) {
+                        Text("Nightshift: capacity available — queue issues")
                     }
                 }
                 fun rows(projects: List<ProjectOverview>) = items(projects, key = { it.projectId }) {

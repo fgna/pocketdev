@@ -383,6 +383,12 @@ private fun PocketDevInteractiveApp(
                 showOverview = false
             }
             OverviewScreen(
+                nightshift = nightshiftState,
+                onNightshiftRefresh = { nightshift.refresh() },
+                onNightshift = { queue ->
+                    nightshift.requestQueue(queue)
+                    navigate(NIGHTSHIFT_PAGE)
+                },
                 onPrepare = ::prepareBranch,
                 work = state.tabSelection.tabs.mapNotNull { tab ->
                     val session = state.sessions[tab.id] ?: return@mapNotNull null
