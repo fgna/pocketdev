@@ -67,6 +67,11 @@ class Agent:
                     "--color", "never", "--output-last-message", str(answer), *model]
             if write and roots:
                 argv += ["-c", f"sandbox_workspace_write.writable_roots={json.dumps(roots)}"]
+            # The filter allows local connections, which Gradle needs, and these hosts. Without it, all would be open.
+            if write and self.repo.agent_domains and "network_proxy" in proc.run(["codex", "features", "list"]).out:
+                hosts = ", ".join(f'{json.dumps(host)} = "allow"' for host in self.repo.agent_domains)
+                argv += ["-c", "sandbox_workspace_write.network_access=true",
+                         "-c", f"features.network_proxy={{enabled = true, domains = {{{hosts}}}}}"]
             return [*argv, *self.settings.args, *(["resume", resume] if resume else []), "-"]
         if self.name in OPENCODE:
             name = self.settings.model

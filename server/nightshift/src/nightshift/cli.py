@@ -277,8 +277,8 @@ def report(data: Path, since: str = "", echo=print) -> None:
             stopped.add(key)
         if line["at"] >= since and (line["outcome"] != "queued" or key not in last):
             last[key] = line
-    pending = [key for key, row in last.items() if row["outcome"] in ("queued", "started")]
-    last = {key: row for key, row in last.items() if row["outcome"] not in ("withdrawn", "queued", "started")}
+    pending = [key for key, row in last.items() if row["outcome"] in ("queued", "started", "unavailable")]
+    last = {key: row for key, row in last.items() if key not in pending and row["outcome"] != "withdrawn"}
     if pending:
         echo("Not finished, so not counted: " + ", ".join(f"{slug}#{number}" for slug, number in pending))
     if not last:
