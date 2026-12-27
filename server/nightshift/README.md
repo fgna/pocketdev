@@ -63,7 +63,7 @@ Nightshift skips closed issues in the queue. It also looks before each correctio
 
 ## The next item during the tests
 
-While the tests of an item run, an agent already implements the next one that fits. It takes the first one of another repository, because there the changes cannot conflict, and otherwise the next one of the same repository. It skips an issue that names the current item, because it probably builds on it. This one is tested only when the current item is done. It first takes in what was merged meanwhile, so it is tested and reviewed once. If both are from the same repository and change the same lines, the agent has to solve the conflict, which costs one more call. So write `Depends on #12` into an issue that builds on another one.
+While the tests of an item run, an agent already implements the next one in the queue that fits. It skips an issue that names the current item, because it probably builds on it. This one is tested only when the current item is done. It first takes in what was merged meanwhile, so it is tested and reviewed once. If both are from the same repository and change the same lines, the agent has to solve the conflict, which costs one more call. So alternate between repositories in the queue, or write `Depends on #12` into an issue that builds on another one.
 
 Tests and an agent at the same time need more memory. If Linux ends the tests for lack of it, they are repeated after the agent has finished, and this run works on one item at a time from then on.
 

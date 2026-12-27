@@ -124,6 +124,7 @@ data class NightshiftBoard(
     val version: String = "",
     val ownerSteps: List<OwnerSteps> = emptyList(),
     val queueRevision: String = "",
+    /** Empty for older versions, which cannot stop after the current PR either. */
     val runId: String = "",
     val stopAfterPr: Boolean = false,
 ) {
