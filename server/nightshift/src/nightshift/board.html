@@ -43,13 +43,15 @@ section[hidden] { display: none; }
 .meta { color: var(--soft); font-size: 13px; overflow-wrap: anywhere; }
 .title { display: block; margin: 2px 0 6px; color: inherit; font-weight: 600; text-decoration: none;
   overflow-wrap: anywhere; }
-.note { color: var(--note); font-size: 14px; margin: 6px 0; overflow-wrap: anywhere; }
+.note { color: var(--note); font-size: 14px; margin: 6px 0; overflow-wrap: anywhere; white-space: pre-line; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 8px; }
+.reorder { display: flex; gap: 0; }
+.reorder button { width: 44px; padding: 0; border: 0; background: none; color: var(--soft); }
 .actions a { color: var(--accent); padding: 10px 0; }
 .primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
 textarea { width: 100%; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line);
   border-radius: 10px; padding: 10px 12px; margin-top: 4px; }
-#run { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 16px 0; }
+#run { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 16px 0; }
 #run p { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
 #run button { flex: none; }
 input[type=time] { flex: 0 1 220px; min-width: 0; }
@@ -75,7 +77,7 @@ input[type=time] { flex: 0 1 220px; min-width: 0; }
   </div>
   <nav role="tablist" aria-label="Columns"></nav>
 </header>
-<div id="run"><p></p><button></button></div>
+<div id="run"><p></p><button></button><button id="stop-after"></button></div>
 <details id="agents"><summary></summary>
   <label>Implements <select id="implementer"></select></label>
   <label>Reviews <select id="reviewer"></select></label>
@@ -120,7 +122,7 @@ async function call(path, body) {
   if (!answer.ok) throw new Error(data.error);
   return data;
 }
-const NAMES = {claude: "Claude", codex: "Codex", local: "Local model", openrouter: "OpenRouter"};
+const NAMES = {claude: "Claude", codex: "Codex", local: "OpenCode (local)", openrouter: "OpenRouter"};
 function drawAgents() {
   const parts = [], rows = [];
   for (const [name, quota] of Object.entries(state.quota)) {
@@ -156,13 +158,23 @@ function drawAgents() {
   $("#spare").checked = state.spare.on;
 }
 function drawRun() {
-  const {active, status} = state.run, button = $("#run button");
+  const {active, status, id, stop_after_pr} = state.run, button = $("#run button"), after = $("#stop-after");
   const night = state.nightly ? `Next run tonight at ${state.nightly}` : "No run is active";
-  $("#run p").textContent = active ? status || "Running" : [night, state.spare.note.replace("{at}",
+  $("#run p").textContent = active ? [stop_after_pr && "Stopping after current PR", status || "Running"].filter(Boolean).join(". ") : [night, status && `Last run: ${status}`, state.spare.note.replace("{at}",
     new Date(state.spare.at * 1000).toLocaleString([], {weekday: "short", hour: "2-digit", minute: "2-digit"}))].filter(Boolean).join(". ");
   button.textContent = active ? "Stop" : "Start now";
   button.className = active ? "" : "primary";
   button.disabled = false;
+  after.hidden = !active;
+  after.disabled = false;
+  after.textContent = stop_after_pr ? "Cancel stop after this PR" : "Stop after this PR";
+  after.onclick = async () => {
+    after.disabled = true;
+    try {
+      await call("/api/run", {id, stop_after_pr: !stop_after_pr});
+      await load(false);
+    } catch (error) { say(error.message); after.disabled = false; }
+  };
   button.onclick = async () => {
     button.disabled = true;
     try {
@@ -216,13 +228,23 @@ async function queue(card, queued, button, more = {}) {
   button.disabled = true;
   try {
     await call("/api/queue", {repo: card.repo, number: card.number, queued, ...more});
-    card.column = queued ? "queued" : "open";
-    card.can_queue = !queued;
-    card.note = "";
-    card.ready = card.question = false;
-    card.next = queued && Boolean(more.next);
     say(queued ? `#${card.number} is queued for the next run.` : `#${card.number} is no longer queued.`);
-    draw();
+    await load(true);
+  } catch (error) { say(error.message); button.disabled = false; }
+}
+async function move(card, direction, button) {
+  button.disabled = true;
+  try {
+    await call("/api/move", {repo: card.repo, number: card.number, direction, revision: state.queue_revision});
+    await load(true);
+  } catch (error) { say(error.message); await load(true); }
+}
+async function dismiss(card, button) {
+  button.disabled = true;
+  try {
+    await call("/api/dismiss", {repo: card.repo, number: card.number});
+    say(`#${card.number} is dismissed.`);
+    load(true);
   } catch (error) { say(error.message); button.disabled = false; }
 }
 async function merge(card, button) {
@@ -236,7 +258,6 @@ async function merge(card, button) {
 function drawCard(card) {
   const node = make("article", "card");
   const facts = [card.repo.split("/")[1], `${card.kind} #${card.number}`, ...card.labels];
-  if (card.next) facts.push("next");
   if (card.minutes != null) facts.push(`${Math.round(card.minutes)} min`);
   if (card.model) facts.push(card.model);
   if (card.used != null) facts.push(`${card.used} % of the week`);
@@ -265,8 +286,19 @@ function drawCard(card) {
       if (card.question && !answer.value.trim()) { say("Please write an answer first."); return; }
       queue(card, true, b, {answer: answer.value});
     });
+    button("Dismiss", false, (b) => dismiss(card, b));
   }
-  if (card.column === "queued" && !card.next) button("Do next", false, (b) => queue(card, true, b, {next: true}));
+  if (card.column === "queued") {
+    const arrows = make("div", "reorder"), size = state.cards.filter((c) => c.column === "queued").length;
+    for (const [direction, text] of [[-1, "↑"], [1, "↓"]]) {
+      const b = make("button", "", text);
+      b.setAttribute("aria-label", `Move #${card.number} ${direction < 0 ? "up" : "down"}`);
+      b.disabled = card.queue_position == null || (direction < 0 ? card.queue_position === 0 : card.queue_position === size - 1);
+      b.onclick = () => move(card, direction, b);
+      arrows.append(b);
+    }
+    actions.append(arrows);
+  }
   if (card.column === "queued") button("Remove", false, (b) => queue(card, false, b));
   if (card.pull_url) {
     const link = make("a", "", "Pull request");

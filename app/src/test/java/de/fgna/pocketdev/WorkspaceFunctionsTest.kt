@@ -10,6 +10,7 @@ import de.fgna.pocketdev.diagnostics.DiagnosticDraftBuilder
 import de.fgna.pocketdev.project.ActionDefinition
 import de.fgna.pocketdev.project.ActionProfileTemplates
 import de.fgna.pocketdev.project.GitProvider
+import de.fgna.pocketdev.project.GodotApp
 import de.fgna.pocketdev.project.ProjectCommandBuilder
 import de.fgna.pocketdev.project.ProjectConfig
 import de.fgna.pocketdev.ssh.LocalSshd
@@ -161,6 +162,85 @@ class WorkspaceFunctionsTest {
         assertEquals(test, ProjectConfigRepository(this.app).load().projects.single().testCommand)
     }
 
+    @Test fun aWrapperThatIsNotExecutableRunsAndIsFixedWithOneTap() = LocalSshd().use { sshd ->
+        val origin = publish(sshd, "me/app")
+        git(origin, "config", "receive.denyCurrentBranch", "ignore")
+        File(sshd.home, ".gitconfig").appendText("[user]\n\tname = t\n\temail = t@example.org\n")
+        git(sshd.home, "clone", "-q", origin.path, "app")
+        val project = File(sshd.home, "app")
+        val wrapper = folder(sshd, "app/my android").resolve("gradlew").apply { writeText("#!/bin/sh\necho \"ran ${'$'}*\"\n") }
+        project.resolve("notes").writeText("one")
+        git(project, "add", "-A")
+        git(project, "commit", "-q", "-m", "wrapper")
+        git(project, "push", "-q", "origin", "main")
+        val test = "(cd android && ./gradlew test)"
+        val vm = connect(sshd, ProjectConfig("app", project.path, test, "(cd android && ./gradlew assembleDebug)"))
+        fun files(branch: String) = git(origin, "show", "--format=", "--name-only", branch)
+        val fallback = "(cd './my android' && sh ./gradlew test)"
+
+        assertTrue(vm.prepareProjectAction("test"))
+        vm.run()
+        assertEquals(fallback, vm.state.value.command.command)
+        assertEquals("ran test", vm.state.value.command.stdout.trim())
+        assertEquals("my android/gradlew", vm.state.value.blockedWrapper)
+        assertEquals("", git(project, "status", "--porcelain"))
+
+        // A typed command is not changed, but the fix is offered as well.
+        val typed = "(cd 'my android' && ./gradlew lint)"
+        vm.run(typed)
+        assertEquals(126, vm.state.value.command.exitCode)
+        vm.await("the offer") { it.blockedWrapper == "my android/gradlew" }
+
+        // Other commits must not be pushed along.
+        fun fix() {
+            vm.fixWrapper()
+            vm.await("the fix") { !it.command.running && it.command.command == typed }
+        }
+        project.resolve("notes").writeText("two")
+        git(project, "commit", "-q", "-a", "-m", "mine")
+        fix()
+        assertEquals(1, vm.state.value.command.exitCode)
+        assertTrue(vm.state.value.command.combinedOutput, "not pushed yet" in vm.state.value.command.combinedOutput)
+        assertEquals("my android/gradlew", vm.state.value.blockedWrapper)
+        assertFalse(wrapper.canExecuteByMode())
+        git(project, "push", "-q", "origin", "main")
+
+        // A push that is refused leaves no commit behind.
+        val hook = origin.resolve(".git/hooks/pre-receive").apply { parentFile!!.mkdirs(); writeText("#!/bin/sh\nexit 1\n"); setExecutable(true, false) }
+        val head = git(project, "rev-parse", "HEAD")
+        project.resolve("notes").writeText("local edit")
+        fix()
+        assertNotEquals(0, vm.state.value.command.exitCode)
+        assertEquals(head, git(project, "rev-parse", "HEAD"))
+        assertEquals("", git(project, "diff", "--cached", "--name-only"))
+        assertTrue(wrapper.canExecuteByMode())
+        assertTrue(hook.delete())
+
+        fix()
+        assertEquals(vm.state.value.command.combinedOutput, 0, vm.state.value.command.exitCode)
+        assertNull(vm.state.value.blockedWrapper)
+        assertEquals("my android/gradlew", files("main"))
+        assertTrue(git(origin, "ls-tree", "main", "my android/gradlew").startsWith("100755"))
+        assertEquals("local edit", project.resolve("notes").readText())
+        assertTrue(vm.prepareProjectAction("test"))
+        vm.run()
+        assertEquals("(cd './my android' && ./gradlew test)", vm.state.value.command.command)
+        assertNull(vm.state.value.blockedWrapper)
+
+        // Lost only on the server: nothing has to be committed.
+        assertTrue(wrapper.setExecutable(false, false))
+        vm.run(typed)
+        vm.await("the offer") { it.blockedWrapper != null }
+        val fixed = git(project, "rev-parse", "HEAD")
+        fix()
+        assertEquals(vm.state.value.command.combinedOutput, 0, vm.state.value.command.exitCode)
+        assertTrue(wrapper.canExecuteByMode())
+        assertEquals(fixed, git(project, "rev-parse", "HEAD"))
+    }
+
+    /** Root can read everything, but nobody can start a file without this permission. */
+    private fun File.canExecuteByMode() = java.nio.file.attribute.PosixFilePermission.OWNER_EXECUTE in java.nio.file.Files.getPosixFilePermissions(toPath())
+
     @Test fun projectsWithoutGradleLoseTheAndroidButtons() = LocalSshd().use { sshd ->
         val origin = publish(sshd, "me/tool")
         git(sshd.home, "clone", "-q", origin.path, "tool")
@@ -202,6 +282,34 @@ class WorkspaceFunctionsTest {
         assertTrue(apk.delete())
         assertEquals(StageStatus.FAILED, vm.fetch().first())
         assertTrue(vm.state.value.gradleMissing)
+    }
+
+    @Test fun aGodotGameGetsItsAppWithItsOwnScripts() = LocalSshd().use { sshd ->
+        val project = folder(sshd, "game/scripts").parentFile!!
+        File(project, "scripts/test.sh").writeText("echo tested\n")
+        // Not executable, and the APK is not in the usual folder.
+        File(project, "scripts/android.sh").writeText("mkdir -p build; echo game > build/game.apk\n")
+        val vm = connect(sshd, ProjectConfig("game", project.path, "", "", actionProfileId = ActionProfileTemplates.generic.id,
+            customActions = listOf(ActionDefinition("photos", "Photos", "ls"))))
+        val found = GodotApp("scripts/android.sh", "scripts/test.sh", "build/game.apk")
+        assertEquals(vm.state.value.project!!.id, vm.setUpGodot(found))
+        assertFalse("nothing runs by itself", File(project, "build").exists())
+        val saved = ProjectConfigRepository(app).load().projects.single()
+        assertEquals(ActionProfileTemplates.android.id, saved.actionProfileId)
+        assertEquals("build/game.apk", saved.apkPath)
+        assertEquals(listOf("git-status", "test", "build", "photos"), ProjectCommandBuilder.availableActions(saved).map { it.id })
+        assertEquals(vm.state.value.workflow.toString(), List(4) { StageStatus.PASSED }, vm.fetch())
+        assertEquals("game\n", File(vm.state.value.artifact.localPath!!).readText())
+        // From now on it has its own Build command, which is never replaced.
+        assertNull(vm.setUpGodot(found.copy(buildScript = "other.sh")))
+        assertEquals(saved, ProjectConfigRepository(app).load().projects.single())
+    }
+
+    @Test fun aGodotGameWithoutTestsAndInTheUsualFolder() {
+        val project = GodotApp("my scripts/build it.sh", "", "build/outputs/apk/release/game.apk").configure(ProjectConfig("game", "/game", "", ""))
+        assertEquals("", project.apkPath)
+        assertEquals("bash './my scripts/build it.sh'", ProjectCommandBuilder.command(project, "build"))
+        assertEquals(listOf("git-status", "build"), ProjectCommandBuilder.availableActions(project).map { it.id })
     }
 
     @Test fun testAndBuildReceiveTheAndroidSdk() = LocalSshd().use { sshd ->
@@ -526,7 +634,7 @@ class WorkspaceFunctionsTest {
         import("me/taken")
         assertTrue(vm.state.value.quickImportError!!.contains("different checkout"))
         import("me/absent")
-        assertTrue(vm.state.value.quickImportError!!.contains("clone failed"))
+        assertTrue(vm.state.value.quickImportError!!.contains("Git clone failed: "))
         assertEquals(2, vm.state.value.projects.size)
     }
 

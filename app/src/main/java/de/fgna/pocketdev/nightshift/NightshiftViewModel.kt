@@ -34,7 +34,7 @@ data class NightshiftState(
     val version: String = "",
     val message: String? = null,
     val error: String? = null,
-    /** Tells with a notification when a run has ended. */
+    val openQueue: Boolean = false,
     val notify: Boolean = true,
     /** A task for a chat outside Nightshift, until the owner has read it. */
     val task: String? = null,
@@ -61,6 +61,8 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _state = MutableStateFlow(NightshiftState(prefs.getBoolean(KEY_ENABLED, false), prefs.getString(KEY_SERVER, null), notify = prefs.getBoolean(KEY_NOTIFY, true)))
     val state = _state.asStateFlow()
+
+    fun requestQueue(open: Boolean) = _state.update { it.copy(openQueue = open) }
 
     fun setEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_ENABLED, enabled).apply()
@@ -119,6 +121,11 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
 
     fun start(start: Boolean) = act("/api/run", JSONObject().put("start", start), if (start) STARTING else "Stopping. Unfinished work is saved first.", waitMs = 2_500)
 
+    fun stopAfterPr(wanted: Boolean) = act(
+        "/api/run", JSONObject().put("id", _state.value.board?.runId.orEmpty()).put("stop_after_pr", wanted),
+        if (wanted) "The run will stop after the current PR." else "The run will continue with the queue.",
+    )
+
     fun setNightly(at: String) = act("/api/nightly", JSONObject().put("at", at), if (at.isEmpty()) "The nightly start is off." else "A run starts every night at $at.")
 
     fun setSpare(on: Boolean) =
@@ -139,9 +146,14 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
         "Saved.",
     )
 
-    fun queue(item: BoardItem, queued: Boolean, first: Boolean = false, answer: String = "") = act(
-        "/api/queue", item.json().put("queued", queued).put("next", first).put("answer", answer),
+    fun queue(item: BoardItem, queued: Boolean, answer: String = "") = act(
+        "/api/queue", item.json().put("queued", queued).put("answer", answer),
         if (queued) "#${item.number} is queued." else "#${item.number} is no longer queued.",
+    )
+
+    fun move(item: BoardItem, direction: Int) = act(
+        "/api/move", item.json().put("direction", direction).put("revision", _state.value.board?.queueRevision.orEmpty()),
+        "#${item.number} moved ${if (direction < 0) "up" else "down"}.",
     )
 
     /** One after the other. What cannot be queued is named, and the others stay queued. */
@@ -149,7 +161,7 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
         val asked = generation
         act(if (items.size == 1) "1 issue is queued." else "${items.size} issues are queued.") {
             val failed = items.mapNotNull { item ->
-                val result = attempt { NightshiftScripts.parse(run(NightshiftScripts.post("/api/queue", item.json().put("queued", true).put("next", false).put("answer", "")))) }
+                val result = attempt { NightshiftScripts.parse(run(NightshiftScripts.post("/api/queue", item.json().put("queued", true).put("answer", "")))) }
                 result.exceptionOrNull()?.let { "${item.repository.substringAfter('/')} #${item.number}: ${it.message}" }
             }
             if (failed.isNotEmpty()) {
@@ -158,6 +170,8 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
     }
+
+    fun dismiss(item: BoardItem) = act("/api/dismiss", item.json(), "#${item.number} is dismissed.")
 
     fun merge(item: BoardItem) = act("/api/merge", item.json(), "#${item.number} is merged.")
 

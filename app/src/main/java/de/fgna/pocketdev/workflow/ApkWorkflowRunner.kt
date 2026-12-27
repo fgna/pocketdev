@@ -79,6 +79,10 @@ class ApkWorkflowRunner(
     var gradleMissing = false
         private set
 
+    /** The Gradle wrapper of a command here, if it is not executable. */
+    var blockedWrapper: String? = null
+        private set
+
     /** Ends normally in every state except when the user has to choose an APK first. */
     suspend fun run() {
         try {
@@ -129,7 +133,7 @@ class ApkWorkflowRunner(
                 gradleMissing = GradleWrapper.isMissing(search)
                 throw StageEnd(StageStatus.FAILED, problem, "")
             }
-            return GradleWrapper.locate(command, search)
+            return GradleWrapper.locate(command, search).also { blockedWrapper = blockedWrapper ?: GradleWrapper.blocked(it, search) }
         }
         val buildCommand = if (!buildApk || usesExisting) null
             else build?.located() ?: throw StageEnd(StageStatus.FAILED, "No Build command is configured for this project", "")
@@ -165,7 +169,8 @@ class ApkWorkflowRunner(
     private suspend fun execute(command: String, note: String, shown: String = command): Pair<StageEvidence?, RemoteResult> {
         begin(stage, note)
         val before = inputs
-        val result = host.execute(command, AndroidSdk.prepare(command), shown).orEnd()
+        val result = host.execute(command, AndroidSdk.prepare(command), shown)
+            .also { ran -> GradleWrapper.denied(command, ran.exitCode, ran.output + ran.errors)?.let { blockedWrapper = it } }.orEnd()
         inputs = fingerprint()
         if (before.sources != inputs.sources) {
             throw StageEnd(StageStatus.FAILED, "Sources changed while this ran, so the result does not count. Try again.", result.output)

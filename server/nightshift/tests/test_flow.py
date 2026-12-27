@@ -255,13 +255,14 @@ def test_github_objections_block_the_merge(world):
     assert "requested changes" in world.run(codex=[APPROVE])["reason"]
 
 
-def test_report_counts_every_selected_item(world):
+def test_report_does_not_count_an_item_that_waits_for_capacity(world):
     world.gh.add(7)
     world.gh.add(8)
     world.run(claude=[{"shell": "echo x > new"}, {"fail": "usage limit"}], codex=[APPROVE])
     lines = []
     cli.report(world.data, echo=lines.append)
-    assert lines[0].startswith("1 of 2 items merged (50 %)")
+    assert lines[0] == "Not finished, so not counted: o/r#8"
+    assert lines[1].startswith("1 of 1 items merged (100 %)")
 
 
 def test_worktrees_are_removed(world):
@@ -297,10 +298,10 @@ def test_claude_review_ignores_non_object_messages_and_parts():
 def test_unexpected_error_stops_only_one_item(world, monkeypatch):
     deliver = cli.Item.deliver
 
-    def fail_first(item):
+    def fail_first(item, begun=None):
         if item.entry["number"] == 7:
             raise ValueError("private diagnostic")
-        return deliver(item)
+        return deliver(item, begun)
 
     monkeypatch.setattr(cli.Item, "deliver", fail_first)
     world.gh.add(7)

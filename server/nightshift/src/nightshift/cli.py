@@ -4,19 +4,24 @@ from __future__ import annotations
 import argparse
 import fcntl
 import os
+import re
 import shutil
 import signal
 import sys
 import tempfile
+import threading
 import time
 import traceback
+import uuid
 from collections import Counter
+from concurrent.futures import Future, ThreadPoolExecutor, wait as wait_for
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 
-from nightshift import board as board_mod, config as config_mod, proc
-from nightshift.agents import Unavailable, sandbox_problem
+from nightshift import board as board_mod, config as config_mod, control, proc, queue as queue_mod
+from nightshift.agents import Agent, AgentError, Unavailable, sandbox_problem
 from nightshift.config import OPENCODE
 from nightshift.control import watch_clock
 from nightshift.git import Git, GitError
@@ -27,23 +32,67 @@ from nightshift.repos import add, remove
 from nightshift.records import record, records, results
 
 
-def process(cfg, gh, data: Path, quota: Quota, slug: str, entry: dict, echo=print) -> str:
-    number, start, before = entry["number"], time.monotonic(), quota.state()
+def prepare(cfg, gh, data: Path, quota: Quota, slug: str, entry: dict, echo=print) -> Item:
+    number = entry["number"]
     echo(f"{slug} {'PR' if entry.get('pull_request') else 'issue'} #{number}: {entry['title']}")
     record(data, slug, entry, "started")
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     (data / "logs").mkdir(parents=True, exist_ok=True)
     logs = Path(tempfile.mkdtemp(prefix=f"{stamp}-{slug.replace('/', '-')}-{number}-", dir=data / "logs"))
     git = Git(data / "repos" / f"{slug.replace('/', '--')}.git", gh.url(slug))
-    item = Item(slug, entry, cfg, cfg.repos[slug], gh, git, logs, echo, pick=quota.pick, learn=quota.learn,
+    return Item(slug, entry, cfg, cfg.repos[slug], gh, git, logs, echo, pick=quota.pick, learn=quota.learn,
                 wrote=lambda name, branch: record(data, slug, entry, "started", writer=name, branch=branch),
                 authors=lambda branch: {r["writer"] for r in records(data)
                                         if r["repo"] == slug and r.get("branch") == branch})
-    outcome, code, reason, details = "merged", "", "", ""
+
+
+class Ahead:
+    """The next item, which an agent begins while the tests of the current one run. Never more than one."""
+
+    def __init__(self):
+        self.pool, self.stopping = ThreadPoolExecutor(1), threading.Event()
+        self.item: Item | None = None
+        self.begun: Future | None = None
+        self.allowed = True
+
+    def start(self, item: Item) -> None:
+        def begin() -> None:
+            proc.here.stop = stopping
+            item.begin()
+
+        stopping = self.stopping = threading.Event()
+        self.item, self.begun = item, self.pool.submit(begin)
+
+    def alone(self) -> None:
+        """The server is short of memory: let the agent finish, and start nothing more in this run."""
+        self.allowed = False
+        if self.begun:
+            wait_for([self.begun])
+
+    def take(self) -> tuple[Item, Future]:
+        found, self.item, self.begun = (self.item, self.begun), None, None
+        return found
+
+    def stop(self) -> None:
+        """End the agent. It saves what it has done so far."""
+        self.stopping.set()
+        if self.item:
+            item, begun = self.take()
+            wait_for([begun])
+            item.git.remove()
+
+
+def process(cfg, gh, data: Path, quota: Quota, item: Item, begun: Future | None = None, echo=print) -> str:
+    """`begun` is the work of an agent that has started on this item already."""
+    slug, entry, logs = item.slug, item.entry, item.logs
+    number, start, before = entry["number"], time.monotonic(), quota.state()
+    outcome, code, reason, details, why = "merged", "", "", "", ""
     try:
-        item.deliver()
+        item.deliver(begun and begun.result)
     except Stop as stop:
-        outcome, code, reason, details = "stopped", stop.code, stop.reason, stop.details
+        outcome, code, reason, details, why = "stopped", stop.code, stop.reason, stop.details, stop.why
+        if code == "withdrawn":
+            outcome = code
     except (GitHubError, GitError) as exc:
         outcome, code, reason = "error", "github", str(exc)  # stays queued for the next run
     except Unavailable as exc:
@@ -56,7 +105,7 @@ def process(cfg, gh, data: Path, quota: Quota, slug: str, entry: dict, echo=prin
     notes = "".join(f"\n- {clean(note)}" for note in item.notes)
     used, short = quota.taken(before, WEEK), quota.taken(before, SHORT)  # whatever else was used meanwhile counts too
     steps = item.owner_steps()
-    record(data, slug, entry, outcome, code=code, reason=reason, pull=pull, head=item.head, steps=steps,
+    record(data, slug, entry, outcome, code=code, reason=reason, why=why, pull=pull, head=item.head, steps=steps,
            notes=item.notes, model=item.model, effort=item.effort, used=used, short=short, implementer=item.writer, reviewer=item.reviewer,
            corrections=item.corrections, tokens=item.tokens, minutes=round((time.monotonic() - start) / 60, 1))
     echo(f"  {outcome}{': ' + reason if reason else ''}")
@@ -66,6 +115,8 @@ def process(cfg, gh, data: Path, quota: Quota, slug: str, entry: dict, echo=prin
             gh.comment(slug, pull, f"**Nightshift merged this.** {item.checks}\n{left}{notes}\n\n{MARKER}")
             close_merged(gh, cfg.label, slug, number, item.branch)
             leave_steps(gh, slug, pull, steps)
+        elif outcome == "withdrawn" and pull and pull != number:
+            gh.comment(slug, pull, f"**Nightshift stopped:** {reason} This PR stays as it is.\n\n{MARKER}")
         elif outcome == "stopped":
             text = f"**Nightshift stopped:** {reason.replace('@', '@' + chr(0x200b))}\n"
             if details:
@@ -84,20 +135,14 @@ def process(cfg, gh, data: Path, quota: Quota, slug: str, entry: dict, echo=prin
 
 
 def queue(cfg, gh, only: str = "", echo=print) -> list[tuple[str, dict]]:
-    """Everything queued: what the owner moved up first, then in the order of the configuration."""
-    found = []
-    for slug in cfg.repos:
-        if not only or slug == only:
-            try:
-                found += [(slug, entry) for entry in gh.queue(slug, cfg.label)]
-            except GitHubError as exc:
-                echo(f"{slug}: {exc}")
-    return sorted(found, key=lambda pair: not has_label(pair[1], f"{cfg.label}-next"))
+    """The persisted global order, filtered only after all repositories have been read."""
+    _, _, found = queue_mod.pending(cfg, gh, lambda slug, exc: echo(f"{slug}: {exc}"))
+    return [(slug, entry) for slug, entry in found if not only or slug == only]
 
 
-def wait(until: float) -> None:
-    while (left := until - time.time()) > 0:
-        time.sleep(min(left, 60))  # short steps, because the host may have been asleep
+def wait(until: float, stopped=lambda: False) -> None:
+    while (left := until - time.time()) > 0 and not stopped():
+        time.sleep(min(left, 1))
 
 
 @contextmanager
@@ -105,7 +150,7 @@ def locked(data: Path):
     """Only one process may work with the clones. Yields False if another one does."""
     data.mkdir(parents=True, exist_ok=True)
     data.chmod(0o700)
-    with (data / "lock").open("w") as lock:
+    with (data / "lock").open("a") as lock:
         for attempt in range(10):  # the board holds the lock for an instant when it looks for a run
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -115,6 +160,9 @@ def locked(data: Path):
         else:
             yield False
             return
+        lock.truncate(0)
+        lock.write(datetime.now(timezone.utc).isoformat(timespec="seconds"))  # for the board: older records are not of this run
+        lock.flush()
         yield True
 
 
@@ -124,22 +172,54 @@ def run(cfg, gh, data: Path, only: str = "", echo=print, spare: bool = False) ->
             echo("Another run is active.")
             return 1
 
+        with control.run_state(data) as state:
+            state.clear()
+            state.update(id=uuid.uuid4().hex, stop_after_pr=False, ending=False)
+        (data / "status").write_text("")
+
         def say(text: str) -> None:
             (data / "status").write_text(text.strip())  # for the board
             echo(text)
 
-        return work(cfg, gh, data, only, say, spare)
+        ahead = Ahead()
+        completed = False
+        try:
+            result = work(cfg, gh, data, only, say, spare, ahead)
+            completed = True
+            return result
+        except KeyboardInterrupt:
+            (data / "status").write_text("Run ended: Stopped, or the server shut down.")
+            raise
+        finally:
+            with control.run_state(data) as state:
+                state["ending"] = True
+                planned = completed and result == 0 and state["stop_after_pr"]
+            ahead.stop()
+            if planned:
+                control.set_spare(data, control.spare(data)["on"], control.PAUSE)
+                say("Run ended: Stopped after current PR.")
 
 
-def work(cfg, gh, data: Path, only: str, echo, spare: bool = False) -> int:
+def work(cfg, gh, data: Path, only: str, echo, spare: bool, ahead: Ahead) -> int:
     """Take the next item until nothing is left. Items queued during the run are included. With `spare`, every item
     needs capacity that would expire otherwise, and the run ends instead of waiting for more."""
+    if "local" in config_mod.stored(data / "roles.json", {}).values() and not cfg.local.model:
+        echo("OpenCode is no longer configured. Restore local.model or choose another agent on the board.")
+        return 1
     deadline, quota = time.time() + cfg.max_hours * 3600, Quota(cfg, data, spare)
     quota.new_run()
     if problem := sandbox_problem(cfg):
         echo(f"{WARNING}{problem}")
     known: dict[tuple, dict] = {}  # recorded before any result is known, so the report cannot cherry-pick
     finished: dict[tuple, str] = {}
+    retry: tuple[str, int] | None = None  # an interrupted item may still use a free fallback after a stop request
+
+    def ended() -> bool:
+        with control.run_state(data) as state:
+            if not state["stop_after_pr"]:
+                return False
+            state["ending"] = True  # cancellation cannot overtake the committed boundary
+        return True
 
     def waiting(slug: str, entry: dict) -> bool:
         outcome = finished.get((slug, entry["number"]))
@@ -150,12 +230,36 @@ def work(cfg, gh, data: Path, only: str, echo, spare: bool = False) -> int:
                 return False
         return outcome != "error" and entry["state"] == "open" and has_label(entry, cfg.label)
 
-    while True:
+    def queued() -> list[tuple[str, dict]]:
         items = [(slug, entry) for slug, entry in queue(cfg, gh, only, echo) if waiting(slug, entry)]
         for slug, entry in items:
             if (slug, entry["number"]) not in known:
                 record(data, slug, entry, "queued")
                 known[slug, entry["number"]] = entry
+        return items
+
+    def fits(entry: dict) -> bool:
+        return bool(entry.get("pull_request")) or quota.fits(effort_of(entry))
+
+    def begin_next(current: Item) -> None:
+        """Begin the first fitting queued item when the current tests start.
+        Whatever names the current item probably builds on it and waits."""
+        if ahead.item or not ahead.allowed or time.time() >= deadline or control.stopping(data):
+            return
+        quota.refresh(60)
+        for slug, entry in queued():
+            named = f"#{entry['number']} {entry.get('body')}"
+            if (slug != current.slug or not re.search(rf"#{current.number}\b", named)) and fits(entry):
+                with control.run_state(data) as state:
+                    if not state["stop_after_pr"]:
+                        ahead.start(prepare(cfg, gh, data, quota, slug, entry,
+                                            lambda text: echo(f"  meanwhile #{entry['number']}: {text.strip()}")))
+                return
+
+    while True:
+        if not retry and ended():
+            return 0
+        items = queued()
         if not items:
             for key in known.keys() - finished.keys():
                 record(data, key[0], known[key], "withdrawn")
@@ -166,21 +270,41 @@ def work(cfg, gh, data: Path, only: str, echo, spare: bool = False) -> int:
             echo(f"Time limit reached; {left}")
             return 0
         quota.refresh(60)
-        fitting = (i for i in items if i[1].get("pull_request") or quota.fits(effort_of(i[1])))
-        slug, entry = next(fitting, items[0])
-        if (slug, entry) != items[0]:
+        if ahead.item and (ahead.item.slug, ahead.item.number) not in [(s, e["number"]) for s, e in items]:
+            ahead.stop()  # closed or taken back meanwhile
+        if ahead.item:
+            slug, entry = ahead.item.slug, ahead.item.entry
+        else:
+            slug, entry = next((i for i in items if fits(i[1])), items[0])
+        if not ahead.item and (slug, entry) != items[0]:
             echo(f"{items[0][0]}#{items[0][1]['number']} needs more than is left now, so another item goes first.")
         try:
-            finished[slug, entry["number"]] = process(cfg, gh, data, quota, slug, entry, echo)
+            with control.run_state(data) as state:
+                if state["stop_after_pr"]:
+                    found = next((i for i in items if (i[0], i[1]["number"]) == retry), None)
+                    if not found:
+                        retry = None
+                        continue
+                    slug, entry = found
+                taking = ahead.item and (ahead.item.slug, ahead.item.number) == (slug, entry["number"])
+                item, begun = ahead.take() if taking else (prepare(cfg, gh, data, quota, slug, entry, echo), None)
+                retry = None
+            if begun:
+                echo(f"{slug} #{entry['number']}: {entry['title']}")
+            item.echo, item.testing, item.alone = echo, partial(begin_next, item), ahead.alone
+            finished[slug, entry["number"]] = process(cfg, gh, data, quota, item, begun, echo)
         except Unavailable as exc:  # the same item again, with other agents or once the limit has reset
             echo(f"  {exc}")
             if exc.provider:
                 quota.block(exc.provider, exc.until)
+                retry = (slug, entry["number"])
+            elif ended():
+                return 0
             elif exc.until < deadline:
                 echo(f"  waiting until {datetime.fromtimestamp(exc.until).astimezone():%H:%M %Z}")
-                wait(exc.until + 60)
+                wait(exc.until + 60, partial(control.stopping, data))
             else:
-                echo(f"Run ended, {left}")
+                echo(f"Run ended: {exc} {left}")
                 return 1
 
 
@@ -192,7 +316,10 @@ def report(data: Path, since: str = "", echo=print) -> None:
             stopped.add(key)
         if line["at"] >= since and (line["outcome"] != "queued" or key not in last):
             last[key] = line
-    last = {key: row for key, row in last.items() if row["outcome"] != "withdrawn"}
+    pending = [key for key, row in last.items() if row["outcome"] in ("queued", "started", "unavailable")]
+    last = {key: row for key, row in last.items() if key not in pending and row["outcome"] != "withdrawn"}
+    if pending:
+        echo("Not finished, so not counted: " + ", ".join(f"{slug}#{number}" for slug, number in pending))
     if not last:
         return echo("No items recorded.")
     merged = {key for key, row in last.items() if row["outcome"] == "merged"}
@@ -220,6 +347,26 @@ def report(data: Path, since: str = "", echo=print) -> None:
             echo(f"  {slug}#{number}: {row.get('reason') or 'not reached yet'}")
         elif row.get("notes"):
             echo(f"  {slug}#{number}: merged. " + " ".join(row["notes"]))
+
+
+def check_local(cfg) -> int:
+    """Prove that the selected model can use a tool without exposing a project."""
+    if not cfg.local.llama_url:
+        raise config_mod.ConfigError("Set local.llama_url and local.model first.")
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        marker = os.urandom(12).hex()
+        (root / "probe.txt").write_text(marker)
+        agent = Agent("local", cfg.local, config_mod.RepoConfig(test=""), proc.child_env(root), 120)
+        try:
+            answer = agent.run("Read probe.txt with the read tool. Reply with only its contents.",
+                               root, write=False, log=root / "result.log")
+        except (AgentError, Unavailable):
+            raise config_mod.ConfigError("Check opencode on PATH, llama-server, the port and model alias.") from None
+        if marker not in answer:
+            raise config_mod.ConfigError("OpenCode did not read probe.txt. Check the model's tool support and chat template.")
+    print("ok  OpenCode read a temporary file through llama.cpp")
+    return 0
 
 
 def check(cfg, gh, echo=print) -> int:
@@ -306,6 +453,7 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("--repo", default="", metavar="OWNER/NAME")
         if name == "run":
             command.add_argument("--spare", action="store_true", help="only with capacity that would expire otherwise")
+    commands.add_parser("check-local", help="test OpenCode and llama.cpp with a temporary file")
     commands.add_parser("quota", help="what is left of each subscription")
     commands.add_parser("report", help="merge rate and reasons").add_argument(
         "--since", default="", metavar="YYYY-MM-DD")
@@ -342,6 +490,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "quota":
             show_quota(cfg, data)
             return 0
+        if args.command == "check-local":
+            return check_local(cfg)
         if args.command == "check":
             return check(cfg, gh)
         if args.repo and args.repo not in cfg.repos:

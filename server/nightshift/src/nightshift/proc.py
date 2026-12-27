@@ -6,6 +6,7 @@ import re
 import signal
 import subprocess
 import tempfile
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,6 +26,9 @@ SECRETS = [re.compile(p) for p in (
     r"\bAKIA[0-9A-Z]{16}\b",
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
 )]
+
+
+here = threading.local()  # `stop`: an event that ends what this thread runs, like the signal does in the main thread
 
 
 @dataclass
@@ -55,7 +59,7 @@ def run(argv: list[str], *, cwd: Path | None = None, env: dict | None = None,
             return Result(127, "", f"cannot start {argv[0]}: {exc.strerror}")
         timed_out = False
         try:
-            process.wait(timeout)
+            _wait(process, timeout)
         except subprocess.TimeoutExpired:
             timed_out = True
             _signal(process.pid, signal.SIGTERM)
@@ -70,6 +74,21 @@ def run(argv: list[str], *, cwd: Path | None = None, env: dict | None = None,
         return Result(process.returncode, *texts, timed_out)
 
 
+def _wait(process: subprocess.Popen, timeout: float) -> None:
+    end = time.monotonic() + timeout
+    while stop := getattr(here, "stop", None):
+        if stop.is_set():
+            here.stop = None  # saving the work must still be possible
+            raise KeyboardInterrupt
+        try:
+            process.wait(min(0.5, timeout))
+            return
+        except subprocess.TimeoutExpired:
+            if time.monotonic() >= end:
+                raise
+    process.wait(timeout)
+
+
 def _signal(group: int, sig: int) -> None:
     try:
         os.killpg(group, sig)
@@ -77,14 +96,23 @@ def _signal(group: int, sig: int) -> None:
         pass
 
 
+def killed_for_memory() -> int:
+    """How many processes of this run Linux has ended for lack of memory. 0 if the system does not tell."""
+    try:
+        group = re.search(r"^0::(.+)$", Path("/proc/self/cgroup").read_text(), re.M)[1]
+        return int(re.search(r"^oom_kill (\d+)$", Path(f"/sys/fs/cgroup{group}/memory.events").read_text(), re.M)[1])
+    except (OSError, TypeError):
+        return 0
+
+
 def child_env(empty_dir: Path, extra: tuple[str, ...] = ()) -> dict[str, str]:
-    """Environment for agents and repository commands: no GitHub login, no SSH agent."""
+    """Environment for agents and repository commands: no GitHub login, no SSH agent, Git settings of their own."""
     env = {k: v for k, v in os.environ.items()
            if k not in FORBIDDEN and (k in ALLOWED or k in extra or k.startswith(("LC_", "XDG_")))}
     sdk = Path.home() / "Android/Sdk"  # a fresh worktree has no local.properties
     if "ANDROID_HOME" not in env and "ANDROID_SDK_ROOT" not in env and sdk.is_dir():
         env["ANDROID_HOME"] = str(sdk)
-    env.update(GH_CONFIG_DIR=str(empty_dir), GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0",
+    env.update(GH_CONFIG_DIR=str(empty_dir), GIT_CONFIG_GLOBAL=str(empty_dir / "gitconfig"), GIT_TERMINAL_PROMPT="0",
                GIT_AUTHOR_NAME="nightshift", GIT_AUTHOR_EMAIL="nightshift@localhost",
                GIT_COMMITTER_NAME="nightshift", GIT_COMMITTER_EMAIL="nightshift@localhost")
     return env
@@ -95,6 +123,8 @@ def has_secret(text: str) -> bool:
 
 
 def redact(text: str) -> str:
+    """For logs and GitHub: no secrets, and no path that names the account on this machine."""
+    text = text.replace(f"{Path.home()}/", "~/")
     for pattern in SECRETS:
         text = pattern.sub("[REDACTED]", text)
     return text

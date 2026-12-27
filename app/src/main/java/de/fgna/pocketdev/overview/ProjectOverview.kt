@@ -3,6 +3,7 @@ package de.fgna.pocketdev.overview
 import de.fgna.pocketdev.project.ApkApp
 import de.fgna.pocketdev.project.ApkApps
 import de.fgna.pocketdev.project.ApkArtifactPath
+import de.fgna.pocketdev.project.GodotApp
 import de.fgna.pocketdev.workflow.ApkEvidence
 import de.fgna.pocketdev.workflow.Revision
 
@@ -49,7 +50,7 @@ enum class OverviewStatus(val label: String) {
 }
 
 /** One of several apps of a project. [used] means that it was downloaded to this phone, so its state matters. */
-data class AppSteps(val app: ApkApp, val used: Boolean, val build: Step, val install: Step)
+data class AppSteps(val app: ApkApp, val used: Boolean, val build: Step, val install: Step, val localApk: String? = null)
 
 /** The branch of a checkout that main has left behind, and the one thing to do with it. */
 data class OwnBranch(val name: String, val next: Suggestion)
@@ -236,10 +237,14 @@ data class ProjectOverview(
     val checkedAtMs: Long? = null,
     /** Why the latest check failed. The values above are then older. */
     val error: String? = null,
-    /** The first check since the app started is not finished yet. */
+    /** The first check since the app started, or the one after a command, is not finished yet. */
     val checking: Boolean = false,
     /** Only filled if there are several. Then [steps] belong to the chosen one. */
     val apps: List<AppSteps> = emptyList(),
+    /** A local download whose verified bytes match the APK in the latest probe. */
+    val localApk: String? = null,
+    /** A Godot game whose app Get APK could build. Whether it already does is up to its settings. */
+    val godot: GodotApp? = null,
 ) {
     /** Older values are shown, but never counted as the current state. */
     val status: OverviewStatus get() = if (error != null || steps == null) OverviewStatus.UNKNOWN else steps.status
@@ -247,7 +252,7 @@ data class ProjectOverview(
     /** The most urgent state of all apps in use. */
     val overall: OverviewStatus get() = apps.filter { it.used }.map { of(it).status }.ifEmpty { listOf(status) }.min()
 
-    fun of(app: AppSteps): ProjectOverview = copy(steps = steps?.copy(build = app.build, install = app.install), apps = emptyList())
+    fun of(app: AppSteps): ProjectOverview = copy(steps = steps?.copy(build = app.build, install = app.install), apps = emptyList(), localApk = app.localApk)
 
     /** The project as seen by the app with this APK, which may have been chosen after the last check. */
     fun showing(apkPath: String): ProjectOverview {

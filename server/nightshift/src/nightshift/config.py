@@ -31,7 +31,7 @@ class RepoConfig:
     authors: list[str] = field(default_factory=list)  # empty: owner, members and collaborators
     pass_env: list[str] = field(default_factory=list)
     agent_write: list[str] = field(default_factory=list)  # e.g. ~/.gradle
-    agent_domains: list[str] = field(default_factory=list)  # Claude sandbox only
+    agent_domains: list[str] = field(default_factory=list)  # hosts that its commands may reach
     merge: bool = True
 
 
@@ -47,6 +47,11 @@ class ProviderConfig:
         fitting = [self.models[e] for e in EFFORTS[EFFORTS.index(effort):] if e in self.models] if effort else []
         fitting = list(dict.fromkeys(fitting))
         return fitting[min(stronger, len(fitting) - 1)] if fitting else self.model
+
+
+@dataclass
+class LocalConfig(ProviderConfig):
+    llama_url: str = ""  # OpenAI-compatible llama-server on the development host
 
 
 @dataclass
@@ -70,7 +75,7 @@ class Config:
     board_port: int = 8790
     claude: ProviderConfig = field(default_factory=ProviderConfig)
     codex: ProviderConfig = field(default_factory=ProviderConfig)
-    local: ProviderConfig = field(default_factory=ProviderConfig)
+    local: LocalConfig = field(default_factory=LocalConfig)
     openrouter: PaidConfig = field(default_factory=PaidConfig)
 
     def can_review(self, reviewer: str, worked: set[str]) -> bool:
@@ -142,7 +147,8 @@ def parse(text: str) -> Config:
             raise ConfigError(f"repos.{slug}.pass_env must not include {', '.join(sorted(bad))}")
     for name in PROVIDERS:
         if name in data:
-            data[name] = _build(PaidConfig if name in PAID else ProviderConfig, data[name], name)
+            cls = {"local": LocalConfig, "openrouter": PaidConfig}.get(name, ProviderConfig)
+            data[name] = _build(cls, data[name], name)
     for role in ("implementer", "reviewer"):
         if isinstance(data.get(role), str):
             data[role] = [data[role]]
@@ -164,6 +170,13 @@ def check_models(config: Config) -> Config:
             raise ConfigError(f"{name}.review_model must differ from every model in {name}.models")
         if settings.review_model and settings.model in ("", settings.review_model):
             raise ConfigError(f"{name}.review_model needs a different {name}.model")
+    local = config.local
+    if local.llama_url:
+        match = re.fullmatch(r"http://127[.]0[.]0[.]1:([1-9][0-9]{0,4})/v1", local.llama_url)
+        if not match or int(match[1]) > 65535:
+            raise ConfigError("local.llama_url must be http://127.0.0.1:PORT/v1 on the development server")
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}", local.model) or local.args or local.models or local.review_model:
+            raise ConfigError("For llama.cpp use one local.model matching the server alias, without extra arguments or models")
     if not any(config.can_review(r, {w}) for w in config.implementer for r in config.reviewer):
         raise ConfigError("the reviewer must be able to differ from the implementer")
     return config

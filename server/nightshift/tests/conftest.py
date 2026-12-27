@@ -8,9 +8,10 @@ from pathlib import Path
 import pytest
 
 from nightshift import cli, config
+from nightshift.github import GitHub, GitHubError
 
 AGENT = '''#!{python}
-import json, os, pathlib, subprocess, sys
+import fcntl, json, os, pathlib, subprocess, sys
 name = pathlib.Path(sys.argv[0]).name
 state = pathlib.Path({state!r})
 if sys.argv[1:] == ["app-server"]:
@@ -20,13 +21,19 @@ if sys.argv[1:] == ["app-server"]:
             print(json.dumps({{"id": 2, "result": {{"rateLimits": json.loads(limits.read_text())}}}} if limits.exists()
                              else {{"id": 2, "error": {{}}}}), flush=True)
     sys.exit()
+if sys.argv[1:] == ["features", "list"]:
+    print("" if (state / "old-codex").exists() else "network_proxy  experimental  false")
+    sys.exit()
 prompt = sys.stdin.read()
+guard = open(state / "guard", "w")
+fcntl.flock(guard, fcntl.LOCK_EX)  # two agents may work at the same time
 calls = json.loads((state / "calls.json").read_text())
 calls.append({{"name": name, "argv": sys.argv[1:], "prompt": prompt, "env": dict(os.environ)}})
 (state / "calls.json").write_text(json.dumps(calls))
 script = json.loads((state / (name + ".json")).read_text())
 step = script.pop(0)
 (state / (name + ".json")).write_text(json.dumps(script))
+guard.close()
 if "shell" in step:
     subprocess.run(["bash", "-c", step["shell"]], check=True)
 if "fail" in step:
@@ -64,10 +71,10 @@ def sh(command, cwd):
     return subprocess.run(["bash", "-c", command], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
 
-class FakeGitHub:
+class FakeGitHub(GitHub):
     def __init__(self, remote):
         self.remote, self.items, self.prs, self.said, self.extra_reviews = remote, {}, {}, [], []
-        self.merge_state, self.merged = "clean", []
+        self.merge_state, self.merged, self.changes = "clean", [], 0
 
     def add(self, number, title="Task", body="", pull=None, login="owner", association="OWNER"):
         self.items[number] = {"number": number, "title": title, "body": body, "state": "open", "updated_at": f"2026-12-01T00:00:{number:02d}Z",
@@ -78,6 +85,36 @@ class FakeGitHub:
             self.prs[number] = {"number": number, "body": body, "state": "open", "draft": False,
                                 "base": {"ref": "main"}, "user": {"login": login}, "author_association": association,
                                 "head": {"ref": pull, "repo": {"full_name": "o/r"}}}
+
+    def api(self, method, path, body=None):
+        """Git data endpoints use the real bare remote, including atomic fast-forward checks."""
+        kind, _, tail = path.split("/", 3)[3].removeprefix("git/").partition("/")
+        def git(*args, stdin=None):
+            result = subprocess.run(["git", *args], cwd=self.remote, input=stdin, text=True, capture_output=True)
+            if result.returncode:
+                raise GitHubError("HTTP 422: " + result.stderr)
+            return result.stdout.strip()
+        if method == "GET" and kind == "matching-refs":
+            return [{"ref": ref, "object": {"sha": git("rev-parse", ref)}}
+                    for ref in git("for-each-ref", "--format=%(refname)", "refs/" + tail).splitlines()]
+        if kind == "trees":
+            return {"sha": git("rev-parse", tail)}  # as on GitHub: of a ref this is the commit, not its tree
+        if kind == "commits":
+            if method == "GET" and "/git/" not in path:
+                return {"commit": {"tree": {"sha": git("rev-parse", tail + "^{tree}")}}}
+            if method == "GET":
+                return {"message": git("show", "-s", "--format=%B", tail), "tree": {"sha": git("rev-parse", tail + "^{tree}")}}
+            return {"sha": git("commit-tree", body["tree"], *[a for p in body["parents"] for a in ("-p", p)],
+                               stdin=body["message"])}
+        if kind == "refs":
+            ref = "refs/" + tail if method == "PATCH" else body["ref"]
+            old = git("rev-parse", ref) if method == "PATCH" else "0" * 40
+            if method == "PATCH":
+                assert body["force"] is False
+                git("merge-base", "--is-ancestor", old, body["sha"])
+            git("update-ref", ref, body["sha"], old)
+            return {}
+        raise AssertionError((method, path, body))
 
     def url(self, slug): return str(self.remote)
     def repo(self, slug): return {"default_branch": "main", "permissions": {"push": True}}
@@ -99,7 +136,13 @@ class FakeGitHub:
             self.items[n]["labels"] = []
         self.items[n].update(title=title, body=body)
 
-    def add_label(self, slug, n, label): self.items[n]["labels"].append({"name": label})
+    def touch(self, n):
+        self.changes += 1
+        self.items[n]["updated_at"] = f"2026-12-02T00:00:00.{self.changes:06d}Z"
+
+    def add_label(self, slug, n, label):
+        self.items[n]["labels"] = self.items[n]["labels"] + [{"name": label}]
+        self.touch(n)
 
     def open_items(self, slug): return [i for i in self.items.values() if i["state"] == "open"]
 
@@ -107,11 +150,12 @@ class FakeGitHub:
         return [i for n, i in self.items.items() if i["state"] == "closed" and label in self.labels(n)]
 
     def queue(self, slug, label):
-        found = [i for n, i in self.items.items() if i["state"] == "open" and label in self.labels(n)]
-        return sorted(found, key=lambda i: ("pull_request" not in i, i["number"]))
+        found = [i for i in self.open_items(slug) if label in self.labels(i["number"])]
+        return sorted(found, key=lambda i: (f"{label}-next" not in self.labels(i["number"]), "pull_request" not in i, i["number"]))
 
     def remove_label(self, slug, n, label):
         self.items[n]["labels"] = [x for x in self.items[n]["labels"] if x["name"] != label]
+        self.touch(n)
 
     def pull(self, slug, n):
         pr = self.prs[n]

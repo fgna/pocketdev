@@ -102,6 +102,23 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
     private fun position() = if (savedMain == null) Position(screenTop + row, if (wrapPending) columns else col)
         else Position(screenTop + mainRow, mainCol)
 
+    /**
+     * Called before [echoedCommand]. If the size changes just when Enter is typed, Bash draws the prompt and the command
+     * once more below the first ones, and the output would start on top of the copy or behind it. The copy is removed.
+     */
+    @Synchronized internal fun removeRedrawnCommand() {
+        val start = promptStart ?: return
+        if (savedMain != null || start.column != 0 || start.line < screenTop) return
+        val first = (start.line - screenTop).toInt()
+        fun text(from: Int, to: Int) = (from until to).joinToString("") { cells[it].historyLine().text }
+        if (first >= row || text(row, row + 1).isBlank()) return
+        val copy = (first + 1..row).firstOrNull { text(first, it) == text(it, row + 1) } ?: return
+        for (line in copy..row) cells[line] = blankRow()
+        row = copy
+        col = 0
+        wrapPending = false
+    }
+
     /** Called at the shell's pre-command marker, after the echoed command line. */
     @Synchronized fun commandStarted() {
         promptStart = null

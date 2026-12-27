@@ -28,6 +28,8 @@ import kotlinx.coroutines.launch
 internal object NightshiftWatch {
     const val JOB = 1301
     const val NOTIFICATION = 1302
+    const val CAPACITY = 1303
+    const val EXTRA_QUEUE = "nightshift-queue"
     const val EXTRA_OPEN = "nightshift"
     private const val CHANNEL = "pocketdev_nightshift"
     /** The shortest interval that Android allows. */
@@ -50,6 +52,15 @@ internal object NightshiftWatch {
         preferences(context).edit { putBoolean(KEY_ACTIVE, board.active); remove(KEY_MISSES) }
         if (!wanted(context)) return stop(context)
         if (before && !board.active && !onScreen) notify(context, board)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (!board.needsWork || onScreen) manager.cancel(CAPACITY)
+        else if (manager.areNotificationsEnabled()) {
+            val key = "capacity-" + board.spare.prompt
+            if (preferences(context).getLong(key, 0) != board.spare.atMs) {
+                notify(context, board, capacity = true)
+                preferences(context).edit { putLong(key, board.spare.atMs) }
+            }
+        }
         if (board.active || board.nightly.isNotEmpty() || board.spare.on) start(context) else stop(context)
     }
 
@@ -61,11 +72,16 @@ internal object NightshiftWatch {
 
     /** Another server, or not wanted any more. */
     @Synchronized fun forget(context: Context) {
-        preferences(context).edit { remove(KEY_ACTIVE); remove(KEY_MISSES) }
+        preferences(context).edit { remove(KEY_ACTIVE); remove(KEY_MISSES); remove("capacity-codex"); remove("capacity-claude") }
+        dismiss(context)
         stop(context)
     }
 
-    fun dismiss(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION)
+    fun dismiss(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.cancel(NOTIFICATION)
+        manager.cancel(CAPACITY)
+    }
 
     private fun start(context: Context) {
         val scheduler = context.getSystemService(JobScheduler::class.java)
@@ -79,17 +95,22 @@ internal object NightshiftWatch {
 
     private fun stop(context: Context) = context.getSystemService(JobScheduler::class.java).cancel(JOB)
 
-    private fun notify(context: Context, board: NightshiftBoard) {
+    private fun notify(context: Context, board: NightshiftBoard, capacity: Boolean = false) {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Nightshift", NotificationManager.IMPORTANCE_DEFAULT))
         val open = Intent(context, InteractiveMainActivity::class.java).putExtra(EXTRA_OPEN, true)
             .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        val text = board.endInWords
+        val id = if (capacity) CAPACITY else NOTIFICATION
+        if (capacity) open.putExtra(EXTRA_QUEUE, true)
+        val text = if (capacity) board.spare.note.replace("{at}", android.text.format.DateUtils.formatDateTime(
+            context, board.spare.atMs, android.text.format.DateUtils.FORMAT_SHOW_WEEKDAY or android.text.format.DateUtils.FORMAT_SHOW_TIME,
+        )) else board.endInWords
         manager.notify(
-            NOTIFICATION,
+            id,
             Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle("Nightshift has finished").setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
-                .setContentIntent(PendingIntent.getActivity(context, NOTIFICATION, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+                .setContentTitle(if (capacity) board.queueAction else "Nightshift has finished").setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
+                .setContentIntent(PendingIntent.getActivity(context, id, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+                .apply { if (capacity) setTimeoutAfter((board.spare.atMs - System.currentTimeMillis()).coerceAtLeast(1L)) }
                 .setAutoCancel(true).build(),
         )
     }
@@ -100,7 +121,7 @@ internal val NightshiftBoard.endInWords: String
     get() {
         val waiting = count(Column.STOPPED)
         return listOfNotNull(
-            loggedOut?.let { "${it.label} has to log in again on the server" } ?: notAvailable?.trimEnd('.'),
+            loggedOut?.let { "${it.label} has to log in again on the server" } ?: whyEnded?.trimEnd('.'),
             when (waiting) { 0 -> null; 1 -> "1 item needs you"; else -> "$waiting items need you" },
             "Last 24 h: $mergedToday merged, $stoppedToday stopped",
         ).joinToString(" · ")

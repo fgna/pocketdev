@@ -10,6 +10,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import de.fgna.pocketdev.artifact.InstallFailures
+import de.fgna.pocketdev.artifact.SshArtifactRetriever
 import de.fgna.pocketdev.data.ActionProfileRepository
 import de.fgna.pocketdev.data.ApkEvidenceStore
 import de.fgna.pocketdev.data.ServerUpdateStore
@@ -17,6 +18,7 @@ import de.fgna.pocketdev.data.ProjectConfigRepository
 import de.fgna.pocketdev.data.RepositorySettingsStore
 import de.fgna.pocketdev.data.SshProfileRepository
 import de.fgna.pocketdev.project.ApkApps
+import de.fgna.pocketdev.project.ApkArtifactPath
 import de.fgna.pocketdev.project.ForgejoApi
 import de.fgna.pocketdev.project.GitProvider
 import de.fgna.pocketdev.project.GradleWrapper
@@ -39,6 +41,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.File
 
 data class OverviewState(
     val projects: List<ProjectOverview> = emptyList(),
@@ -130,9 +133,9 @@ class OverviewViewModel(application: Application) : AndroidViewModel(application
             try {
                 val entries = withContext(Dispatchers.IO) { entries() }
                 val known = _state.value.projects.associateBy { it.projectId }
-                // Older values are visible at once, but do not count before they are confirmed.
+                // Older values are visible at once, but do not count before they are confirmed. An older error would look like the result of this check.
                 val rows = withContext(Dispatchers.IO) {
-                    entries.map { entry -> known[entry.project.id]?.takeIf { check(entry) != null } ?: row(entry, "Not checked yet").copy(checking = true) }
+                    entries.map { entry -> known[entry.project.id]?.takeIf { it.error == null && check(entry) != null } ?: row(entry, "Not checked yet").copy(checking = true) }
                 }
                 _state.update { it.copy(projects = rows.sorted(it.sort, it.descending)) }
                 entries.groupBy { it.server }.map { (server, group) -> launch { refresh(server, group) } }.joinAll()
@@ -146,13 +149,17 @@ class OverviewViewModel(application: Application) : AndroidViewModel(application
     /** Checks one project again, for example after a command that may have changed it. */
     fun refresh(projectId: String) {
         if (!waiting.add(projectId)) return
+        markChecking(projectId)
         viewModelScope.launch { checking.withLock {
             waiting -= projectId
             val entry = withContext(Dispatchers.IO) { entries().firstOrNull { it.project.id == projectId } } ?: return@withLock
-            _state.update { it.copy(projects = it.projects.map { row -> if (row.projectId == projectId) row.copy(checking = true) else row }) }
+            markChecking(projectId) // an older check may have ended while this one waited
             refresh(entry.server, listOf(entry))
         } }
     }
+
+    private fun markChecking(projectId: String) =
+        _state.update { it.copy(projects = it.projects.map { row -> if (row.projectId == projectId) row.copy(checking = true) else row }) }
 
     /** Compares the last check with the app that is installed now, without asking the server. */
     fun rereadInstalled(projectId: String) {
@@ -180,7 +187,6 @@ class OverviewViewModel(application: Application) : AndroidViewModel(application
     }
 
     private suspend fun refresh(server: SshProfile?, entries: List<Entry>) = coroutineScope {
-        var output = ""
         var failure: String? = when {
             server == null -> "The project has no server"
             server.hostKeySha256.isBlank() -> "Check the server under Servers first"
@@ -189,24 +195,41 @@ class OverviewViewModel(application: Application) : AndroidViewModel(application
         val secret = server?.let { withContext(Dispatchers.IO) { servers.loadSecret(it.id) } }
         if (failure == null && secret.isNullOrBlank()) failure = "No sign-in data for this server"
         val waiting = entries.associateByTo(mutableMapOf()) { it.project.id }
-        if (failure == null) {
-            val script = withContext(Dispatchers.IO) { ProjectProbeScript.build(entries.map {
-                val repository = it.project.githubRepository.takeIf { name -> it.project.provider == GitProvider.GitHub && RepositoryEndpoint.validName(name) }
-                ProjectProbeScript.Request(it.project.id, it.project.remotePath, it.android, it.project.apkPath, repository, it.project.appFolder, commits(server!!, it.project))
-            }) }
-            executor.execute(server!!, secret!!, GitSshAgent.wrap(script), interactiveSudo = false).collect { event ->
-                when (event) {
-                    is CommandEvent.Output -> if (event.stream == OutputStreamKind.STDOUT) {
-                        output += event.text
-                        // Every finished project is shown at once.
-                        ProjectProbeScript.reports(output).forEach { (id, report) -> waiting.remove(id)?.let { launch { show(it, report, null) } } }
-                    }
-                    is CommandEvent.ConnectionFailed -> failure = event.message
-                    else -> Unit
-                }
-            }
+        var retried = false
+        while (failure == null && waiting.isNotEmpty()) {
+            val before = waiting.size
+            val lost = report(server!!, secret!!, waiting.values.toList()) { id, report -> waiting.remove(id)?.let { launch { show(it, report, null) } } } ?: break
+            // A phone often loses a connection while it changes the network or the app. The rest is asked for once more.
+            if (!lost.connected || retried && waiting.size == before) failure = lost.message
+            retried = true
         }
         waiting.values.forEach { show(it, null, failure) }
+    }
+
+    /** Why a check ended early. [connected] means that the connection had worked before. */
+    private class Lost(val message: String, val connected: Boolean)
+
+    /** Reports every finished project at once. Null if the check came to its end. */
+    private suspend fun report(server: SshProfile, secret: String, entries: List<Entry>, onReport: (String, String) -> Unit): Lost? {
+        val script = withContext(Dispatchers.IO) { ProjectProbeScript.build(entries.map {
+            val repository = it.project.githubRepository.takeIf { name -> it.project.provider == GitProvider.GitHub && RepositoryEndpoint.validName(name) }
+            ProjectProbeScript.Request(it.project.id, it.project.remotePath, it.android, it.project.apkPath, repository, it.project.appFolder, commits(server, it.project))
+        }) }
+        var output = ""
+        var connected = false
+        var lost: Lost? = null
+        executor.execute(server, secret, GitSshAgent.wrap(script), interactiveSudo = false).collect { event ->
+            when (event) {
+                is CommandEvent.Connected -> connected = true
+                is CommandEvent.Output -> if (event.stream == OutputStreamKind.STDOUT) {
+                    output += event.text
+                    ProjectProbeScript.reports(output).forEach { (id, report) -> onReport(id, report) }
+                }
+                is CommandEvent.ConnectionFailed -> lost = Lost(event.message, connected)
+                else -> Unit
+            }
+        }
+        return lost
     }
 
     /** The versions that the server has to compare with main. */
@@ -252,6 +275,12 @@ class OverviewViewModel(application: Application) : AndroidViewModel(application
         val probe = check?.let { ProjectProbeScript.probe(it.report) }
         val hasApp = probe?.let(entry::hasApp) ?: entry.android
         val known = entry.server?.let { server -> evidence.load(server, project) }
+        val localApks = localApks(probe?.apks?.values.orEmpty().toSet())
+        fun localApk(path: String): String? {
+            val selected = runCatching { ApkArtifactPath.select(path, probe?.apks?.keys.orEmpty().toList()) }.getOrNull() ?: return null
+            val hash = probe?.apks?.get(selected) ?: return null
+            return localApks[hash]
+        }
         val apps = if (!hasApp || probe == null || known == null) emptyList() else
             ApkApps.of(probe.apks.keys, project.apkPath, project.name).takeIf { it.size > 1 }.orEmpty()
         val steps = probe?.let {
@@ -262,12 +291,25 @@ class OverviewViewModel(application: Application) : AndroidViewModel(application
         val web = entry.endpoint?.let { runCatching { it.web(project.githubRepository) }.getOrNull() }
         return ProjectOverview(
             projectId = project.id, name = project.name, server = entry.server?.label ?: "No server", android = hasApp,
-            steps = steps, apps = if (apps.isEmpty()) emptyList() else ProjectSteps.apps(probe!!, apps, known!!) { InstalledPackage.read(getApplication(), it) },
+            steps = steps, apps = if (apps.isEmpty()) emptyList() else ProjectSteps.apps(probe!!, apps, known!!) { InstalledPackage.read(getApplication(), it) }
+                .map { it.copy(localApk = it.app.path?.let(::localApk)) },
+            localApk = localApk(project.apkPath),
             mainAtMs = probe?.upstreamAtMs,
             pullRequests = check?.pullRequests, issues = check?.issues,
             pullRequestsUrl = web?.let { "$it/pulls" }, issuesUrl = web?.let { "$it/issues" },
-            checkedAtMs = check?.atMs, error = problem,
+            checkedAtMs = check?.atMs, error = problem, godot = probe?.godot,
         )
+    }
+
+    /** The probe and build evidence decide freshness; a download is usable only with matching verified bytes. */
+    private fun localApks(hashes: Set<String>): Map<String, String> {
+        if (hashes.isEmpty()) return emptyMap()
+        return File(getApplication<Application>().cacheDir, "artifacts").walkTopDown()
+            .filter { it.isFile && it.extension == "apk" }
+            .mapNotNull { file -> runCatching {
+                val hash = File(file.path + SshArtifactRetriever.VERIFIED_SUFFIX).readText().trim()
+                if (hash in hashes && SshArtifactRetriever.localSha256(file) == hash) hash to file.path else null
+            }.getOrNull() }.toMap()
     }
 
     private fun check(entry: Entry): Check? = runCatching {

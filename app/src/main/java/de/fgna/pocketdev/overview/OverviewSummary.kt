@@ -3,7 +3,7 @@ package de.fgna.pocketdev.overview
 import de.fgna.pocketdev.project.ApkApp
 
 /** A project in one line: what is new, and the action next to it. [app] is set if this is about one of several apps. */
-data class OverviewLine(val reason: String, val action: Suggestion, val app: ApkApp? = null)
+data class OverviewLine(val reason: String, val action: Suggestion, val app: ApkApp? = null, val localApk: String? = null)
 
 /** Its most urgent app decides for a project with several ones. */
 val ProjectOverview.line: OverviewLine
@@ -20,24 +20,16 @@ val ProjectOverview.line: OverviewLine
         }
         // Only the stages after Sync belong to one app.
         val about = urgent?.app?.takeIf { own.error == null && steps != null && steps.sync.state == StepState.CURRENT && own.status != OverviewStatus.SERVER }
-        return OverviewLine(if (about == null) reason else "${about.name}: $reason", own.suggestion(), urgent?.app)
+        return OverviewLine(if (about == null) reason else "${about.name}: $reason", own.suggestion(), urgent?.app, own.localApk)
     }
 
-/** The projects in the order in which they matter; each group keeps the chosen order. */
-data class OverviewSummary(val new: List<ProjectOverview>, val unclear: List<ProjectOverview>, val current: List<ProjectOverview>, val headline: String) {
+/** The projects in the order in which they matter; each group keeps the chosen order. The headline is null if the rows say it all. */
+data class OverviewSummary(val new: List<ProjectOverview>, val unclear: List<ProjectOverview>, val current: List<ProjectOverview>, val headline: String?) {
     companion object {
         fun of(projects: List<ProjectOverview>): OverviewSummary {
             val (current, others) = projects.partition { it.overall == OverviewStatus.CURRENT }
             val (unclear, new) = others.partition { it.overall == OverviewStatus.UNKNOWN }
-            fun count(number: Int, one: String, many: String) = if (number == 1) "1 project $one" else "$number projects $many"
-            val headline = when {
-                projects.isEmpty() -> "No projects yet"
-                new.any { it.overall == OverviewStatus.BLOCKED } -> count(new.size, "needs attention", "need attention")
-                new.isNotEmpty() -> count(new.size, "has something new", "have something new")
-                unclear.any { it.checking && it.steps == null } -> "Checking…"
-                unclear.isNotEmpty() -> count(unclear.size, "is unclear", "are unclear")
-                else -> "Everything is up to date"
-            }
+            val headline = if (projects.isEmpty()) "No projects yet" else "Everything is up to date".takeIf { others.isEmpty() }
             return OverviewSummary(new, unclear, current, headline)
         }
     }

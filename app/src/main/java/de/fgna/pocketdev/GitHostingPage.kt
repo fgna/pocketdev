@@ -6,6 +6,7 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -216,60 +217,71 @@ internal fun GitHubServers(
     onUnlock: (SshProfile) -> Unit,
     onAddServer: () -> Unit,
 ) {
-    val context = LocalContext.current
-    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
-    var creating by remember { mutableStateOf<String?>(null) }
-    Text("Your servers sign in to GitHub, not the phone. Each one has its own SSH key.", style = MaterialTheme.typography.bodySmall, color = quiet)
+    Text("Your servers sign in to GitHub, not the phone. Each one has its own SSH key.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     if (state.servers.isEmpty()) {
         SuggestedButton(true, onClick = onAddServer) { Text("Add server") }
         return
     }
-    state.servers.forEach { server ->
-        val gitHub = access[server.id] ?: GitHubAccess()
-        val unlocked = state.connection(server.id).gitKeyStatus == GitKeyStatus.READY
-        LaunchedEffect(server) { if (server.hostKeySha256.isNotBlank()) onCheck(server) }
-        // The key was unlocked from here or from a project.
-        LaunchedEffect(server.id, unlocked) { if (unlocked && gitHub.step == GitHubStep.LOCKED) onCheck(server) }
-        PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(server.label, style = MaterialTheme.typography.titleMedium)
-                Text(
-                    when (gitHub.step) {
-                        GitHubStep.UNKNOWN -> "Not checked yet"
-                        GitHubStep.CHECKING -> "Checking…"
-                        GitHubStep.NO_KEY -> "No key for GitHub yet"
-                        GitHubStep.UNTRUSTED -> if (gitHub.publicKey == null) "No key for GitHub yet" else "This server does not know GitHub yet. PocketDev can add the host key that GitHub publishes."
-                        GitHubStep.LOCKED -> "The key is locked"
-                        GitHubStep.NOT_ACCEPTED -> "GitHub does not know this key yet. Copy it, add it to your GitHub account, then check again."
-                        GitHubStep.READY -> "Signed in as ${gitHub.account}"
-                        GitHubStep.FAILED -> gitHub.problem.orEmpty()
-                    },
-                    style = MaterialTheme.typography.bodyMedium, color = if (gitHub.step == GitHubStep.FAILED) MaterialTheme.colorScheme.error else quiet,
-                )
-                state.connection(server.id).gitKeyMessage?.takeIf { gitHub.step == GitHubStep.LOCKED }?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                val key = gitHub.publicKey
-                if (gitHub.step == GitHubStep.NOT_ACCEPTED && key != null) SelectionContainer {
-                    Text(key, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
-                }
-                if (creating == server.id) NewKey(onCancel = { creating = null }) { passphrase ->
-                    creating = null
-                    onCreate(server, passphrase)
-                } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    when (gitHub.step) {
-                        GitHubStep.CHECKING -> Unit
-                        GitHubStep.UNTRUSTED if key != null -> SuggestedButton(true, onClick = { onTrust(server) }) { Text("Add host key") }
-                        GitHubStep.NO_KEY, GitHubStep.UNTRUSTED -> SuggestedButton(true, onClick = { creating = server.id }) { Text("Set up GitHub key") }
-                        GitHubStep.LOCKED -> SuggestedButton(true, onClick = { onUnlock(server) }) { Text("Unlock") }
-                        GitHubStep.NOT_ACCEPTED -> {
-                            if (key != null) SuggestedButton(true, onClick = {
-                                copyText(context, key)
-                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(NEW_KEY_PAGE))) }
-                                    .onFailure { Toast.makeText(context, "Could not open browser.", Toast.LENGTH_LONG).show() }
-                            }) { Text("Copy and open GitHub") }
-                            QuietButton(onClick = { onCheck(server) }) { Text("Check") }
-                        }
-                        else -> QuietButton(onClick = { onCheck(server) }) { Text("Check") }
+    state.servers.forEach { GitHubServer(state, it, access[it.id], onCheck, onCreate, onTrust, onUnlock) }
+}
+
+@Composable
+internal fun GitHubServer(
+    state: PocketDevState,
+    server: SshProfile,
+    access: GitHubAccess?,
+    onCheck: (SshProfile) -> Unit,
+    onCreate: (SshProfile, passphrase: String) -> Unit,
+    onTrust: (SshProfile) -> Unit,
+    onUnlock: (SshProfile) -> Unit,
+) {
+    val context = LocalContext.current
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    var creating by remember(server.id) { mutableStateOf(false) }
+    val gitHub = access ?: GitHubAccess()
+    val unlocked = state.connection(server.id).gitKeyStatus == GitKeyStatus.READY
+    LaunchedEffect(server) { if (server.hostKeySha256.isNotBlank()) onCheck(server) }
+    // The key was unlocked from here or from a project.
+    LaunchedEffect(server.id, unlocked) { if (unlocked && gitHub.step == GitHubStep.LOCKED) onCheck(server) }
+    PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(server.label, style = MaterialTheme.typography.titleMedium)
+            Text(
+                when (gitHub.step) {
+                    GitHubStep.UNKNOWN -> "Not checked yet"
+                    GitHubStep.CHECKING -> "Checking…"
+                    GitHubStep.NO_KEY -> "No key for GitHub yet"
+                    GitHubStep.UNTRUSTED -> if (gitHub.publicKey == null) "No key for GitHub yet" else "This server does not know GitHub yet. PocketDev can add the host key that GitHub publishes."
+                    GitHubStep.LOCKED -> "The key is locked"
+                    GitHubStep.NOT_ACCEPTED -> "GitHub does not know this key yet. Copy it, add it to your GitHub account, then check again."
+                    GitHubStep.READY -> "Signed in as ${gitHub.account}"
+                    GitHubStep.FAILED -> gitHub.problem.orEmpty()
+                },
+                style = MaterialTheme.typography.bodyMedium, color = if (gitHub.step == GitHubStep.FAILED) MaterialTheme.colorScheme.error else quiet,
+            )
+            state.connection(server.id).gitKeyMessage?.takeIf { gitHub.step == GitHubStep.LOCKED }?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            val key = gitHub.publicKey
+            if (gitHub.step == GitHubStep.NOT_ACCEPTED && key != null) SelectionContainer {
+                Text(key, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+            }
+            if (creating) NewKey(onCancel = { creating = false }) { passphrase ->
+                creating = false
+                onCreate(server, passphrase)
+            } else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                when (gitHub.step) {
+                    GitHubStep.CHECKING -> Unit
+                    GitHubStep.UNTRUSTED if key != null -> SuggestedButton(true, onClick = { onTrust(server) }) { Text("Add host key") }
+                    GitHubStep.NO_KEY, GitHubStep.UNTRUSTED -> SuggestedButton(true, onClick = { creating = true }) { Text("Set up GitHub key") }
+                    GitHubStep.LOCKED -> SuggestedButton(true, onClick = { onUnlock(server) }) { Text("Unlock") }
+                    GitHubStep.NOT_ACCEPTED -> {
+                        if (key != null) SuggestedButton(true, onClick = {
+                            copyText(context, key)
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(NEW_KEY_PAGE))) }
+                                .onFailure { Toast.makeText(context, "Could not open browser.", Toast.LENGTH_LONG).show() }
+                        }) { Text("Copy and open GitHub") }
+                        QuietButton(onClick = { onCheck(server) }) { Text("Check") }
                     }
+                    else -> QuietButton(onClick = { onCheck(server) }) { Text("Check") }
                 }
             }
         }

@@ -94,6 +94,8 @@ android {
             // Most tests wait for a local SSH server or for the screen, so several classes run at once.
             it.maxParallelForks = (Runtime.getRuntime().availableProcessors() - 1).coerceIn(1, 4)
             it.addTestListener(TestProgress(it.logger))
+            // Tests write Git settings into their own home directory, also where Nightshift sets this to a file that all of them would share.
+            it.environment.remove("GIT_CONFIG_GLOBAL")
             it.testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
             it.dependsOn(prepareRobolectricAndroid)
             it.systemProperty("robolectric.offline", "true")

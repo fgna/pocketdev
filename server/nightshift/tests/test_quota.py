@@ -83,7 +83,7 @@ def test_limit_in_the_middle_continues_with_the_other_agents(world):
 def test_run_waits_for_a_reset_during_the_night(world, monkeypatch):
     waits = []
 
-    def wait(until):
+    def wait(until, stopped):
         waits.append(until - time.time())
         now = time.time()
         monkeypatch.setattr(time, "time", lambda: now + 7300)
@@ -245,7 +245,7 @@ def test_a_smaller_item_goes_first_and_the_order_of_the_owner_returns(world, mon
     took(world.data, ("high", 5, 50), ("instant", 1, 5))
     five(Quota(config.parse(world.settings + REPO), world.data), "claude", 60)
 
-    def wait(until):
+    def wait(until, stopped):
         now = time.time()
         monkeypatch.setattr(time, "time", lambda: now + 3 * 3600 + 100)
 

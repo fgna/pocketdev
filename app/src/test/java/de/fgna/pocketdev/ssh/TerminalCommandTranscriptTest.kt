@@ -50,6 +50,25 @@ class TerminalCommandTranscriptTest {
         assertEquals(listOf("$ count") + (1..16).map { "line $it" }, transcript.lastCompleted?.lines())
     }
 
+    /** #373: what Bash sends if the size changes just when Enter is typed. */
+    @Test fun aCommandThatBashDrawsTwiceIsNotPartOfItsOutput() {
+        for (command in listOf("printf 'one\\n'", "printf 'one\\n' # longer than one row of this screen")) {
+            val line = "me@host:~$ $command"
+            for (redrawn in listOf("\r\n\r\u001b[K\r$line\u001b[?2004l\r", "\r\n\u001b[?2004l\r\r\u001b[K\r$line")) {
+                val screen = TerminalScreen(32, 8)
+                val transcript = TerminalCommandTranscript("me")
+                transcript.onActivity(ShellActivity.READY, screen)
+                screen.consume(line + redrawn)
+                transcript.onActivity(ShellActivity.RUNNING, screen)
+                screen.consume("one\r\n")
+                transcript.onActivity(ShellActivity.READY, screen)
+                assertEquals("one\n", screen.copyableOutput(ShellActivity.READY))
+                assertEquals("$command\none", transcript.lastCompleted)
+                assertEquals(line + "one", screen.display().text.trimEnd().replace("\n", ""))
+            }
+        }
+    }
+
     @Test fun clearAndNextCommandKeepTheTwoCopyActionsDistinct() {
         val screen = TerminalScreen(20, 5)
         val transcript = TerminalCommandTranscript()

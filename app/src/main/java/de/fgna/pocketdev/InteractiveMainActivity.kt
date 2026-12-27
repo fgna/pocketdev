@@ -86,6 +86,7 @@ import de.fgna.pocketdev.workflow.StageStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import de.fgna.pocketdev.ui.StaysOpen
 
 class InteractiveMainActivity : ComponentActivity() {
     private val overview: OverviewViewModel by viewModels()
@@ -95,9 +96,16 @@ class InteractiveMainActivity : ComponentActivity() {
     /** A notification about Nightshift was tapped. */
     private var openNightshift by mutableStateOf(false)
 
+    private fun handleNightshift(intent: Intent) {
+        if (intent.hasExtra(NightshiftWatch.EXTRA_OPEN)) {
+            nightshift.requestQueue(intent.getBooleanExtra(NightshiftWatch.EXTRA_QUEUE, false))
+            openNightshift = true
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.hasExtra(NightshiftWatch.EXTRA_OPEN)) openNightshift = true
+        handleNightshift(intent)
     }
 
     override fun onStart() {
@@ -109,7 +117,7 @@ class InteractiveMainActivity : ComponentActivity() {
         // Consistent insets and readable system bar icons in light and dark mode on every Android version.
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null && intent.hasExtra(NightshiftWatch.EXTRA_OPEN)) openNightshift = true
+        if (savedInstanceState == null) handleNightshift(intent)
         // Every screen draws behind the button bar; without this Android tints it with a color of its own.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) window.isNavigationBarContrastEnforced = false
         setContent {
@@ -248,7 +256,7 @@ private fun PocketDevInteractiveApp(
         }
     }
 
-    val tellsAboutRun = nightshiftState.enabled && nightshiftState.notify && nightshiftState.board?.active == true
+    val tellsAboutRun = nightshiftState.enabled && nightshiftState.notify && nightshiftState.board?.let { it.active || it.spare.on } == true
     LaunchedEffect(tellsAboutRun) {
         if (tellsAboutRun && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -375,6 +383,12 @@ private fun PocketDevInteractiveApp(
                 showOverview = false
             }
             OverviewScreen(
+                nightshift = nightshiftState,
+                onNightshiftRefresh = { nightshift.refresh() },
+                onNightshift = { queue ->
+                    nightshift.requestQueue(queue)
+                    navigate(NIGHTSHIFT_PAGE)
+                },
                 onPrepare = ::prepareBranch,
                 work = state.tabSelection.tabs.mapNotNull { tab ->
                     val session = state.sessions[tab.id] ?: return@mapNotNull null
@@ -384,6 +398,10 @@ private fun PocketDevInteractiveApp(
                 onNavigate = ::navigate,
                 onOpen = { id -> leaveFor { vm.selectProject(id) } },
                 onGetApk = { id, app -> leaveFor { vm.getApkFor(id, app) } },
+                onOpenApk = { id, path ->
+                    vm.selectProject(id)
+                    scope.launch { openApk(context, path) }
+                },
                 onUpdateServer = { id -> leaveFor { vm.updateServerFor(id) } },
                 onChecks = { id -> checksFromOverview = true; checksProjectId = id },
                 onBranch = { id, branch ->
@@ -510,6 +528,7 @@ private fun UnifiedInputDialog(
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = StaysOpen,
         title = { Text(if (sudo) "Input · sudo password" else "Command input") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

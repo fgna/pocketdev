@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import textwrap
 import time
 from dataclasses import dataclass, field, replace
 from fnmatch import fnmatch
@@ -12,7 +13,7 @@ from nightshift import proc, prompts
 from nightshift.agents import Agent, AgentError, Unavailable, Verdict, parse_verdict
 from nightshift.checks import ERROR, FILE, Check, Rules, condensed, failures, parse
 from nightshift.config import EFFORTS, PROTECTED, PROVIDERS, Config, RepoConfig
-from nightshift.github import has_label
+from nightshift.github import GitHubError, has_label
 
 TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
 CLOSES = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#(\d+)\b", re.I)
@@ -26,12 +27,18 @@ REPAIRS = 5  # corrections for failing tests, as long as they change something
 REFRESHES = 2  # how often a base branch that moved may be merged in without counting as a correction
 
 
+def brief(said: str, output: str = "") -> str:
+    """For the board: the first failed test of the output, and what an agent said."""
+    failed = [line for line in output.splitlines() if failures(line)][:1]
+    return "\n".join(textwrap.shorten(proc.redact(text), 400, placeholder=" …") for text in (*failed, said) if text)
+
+
 class Stop(Exception):
     """The item ends here, with a short code for the report and one reason for the owner."""
 
-    def __init__(self, code: str, reason: str, details: str = ""):
+    def __init__(self, code: str, reason: str, details: str = "", why: str = ""):
         super().__init__(reason)
-        self.code, self.reason, self.details = code, reason, details
+        self.code, self.reason, self.details, self.why = code, reason, details, why  # why: for the board, in short
 
 
 def clean(text: str) -> str:
@@ -73,6 +80,8 @@ class Item:
     learn: object = None
     wrote: object = None  # called with implementer and branch before an agent writes
     authors: object = None  # branch -> providers that wrote on it before
+    testing: object = None  # called when the tests start, because no agent is needed for this item then
+    alone: object = None  # called when the tests need all of the memory
     pull: dict | None = None
     head: str = ""
     session: tuple = ("", "", "", 0)  # agent, model and session that wrote last, and the tokens Codex counted in it
@@ -102,9 +111,18 @@ class Item:
 
     # --- the whole flow ---
 
-    def deliver(self) -> None:
+    def deliver(self, begun=None) -> None:
+        """`begun` waits for a begin() that another thread has started."""
+        try:
+            (begun or self.begin)()
+            self.finish(begun is not None)
+        finally:
+            self.git.remove()
+
+    def begin(self) -> None:
+        """Everything up to the first candidate on GitHub."""
         self.prepare_env()
-        task, base_name, branch = self.load()
+        self.task, base_name, branch = self.load()
         self.base_name, self.branch = base_name, branch
         base, head = self.git.fetch(base_name, branch)
         authors = {name for name in PROVIDERS if branch.startswith(name + "/")}
@@ -121,23 +139,25 @@ class Item:
         started = bool(head)
         self.plan(base)
         self.git.checkout(self.logs / "tree", head or base)
-        try:
-            conflicts = self.git.merge(base) if head and not self.git.contains(head, base) else []
-            self.head = head or base
-            if not conflicts:
-                self.head = self.git.rev("HEAD")
-                self.setup(self.head)
-            unfinished = started and self.git.subject(head).startswith(UNFINISHED)
-            if conflicts or unfinished or not self.git.changed(base, self.head):
-                self.write(prompts.implement(task, self.rules.text(), conflicts, started), base, conflicts)
-            self.publish(base)
-            self.finish(task, base)
-        finally:
-            self.git.remove()
+        conflicts = self.git.merge(base) if head and not self.git.contains(head, base) else []
+        self.head = head or base
+        if not conflicts:
+            self.head = self.git.rev("HEAD")
+            self.setup(self.head)
+        unfinished = started and self.git.subject(head).startswith(UNFINISHED)
+        if conflicts or unfinished or not self.git.changed(base, self.head):
+            self.write(prompts.implement(self.task, self.rules.text(), conflicts, started), base, conflicts)
+        self.publish(base)
 
-    def finish(self, task: str, base: str) -> None:
-        refreshes = 0
+    def finish(self, waited: bool) -> None:
+        """Test, review and merge. An item that `waited` takes in first what was merged meanwhile, so that it is tested
+        and reviewed only once."""
+        task, base, refreshes = self.task, self.base, 0
+        if waited and (now := self.git.fetch(self.base_name)[0]) != base:
+            base = self.take_in(now)
         while True:
+            if self.testing and self.wanted(self.head):
+                self.testing()
             if problem := self.test(self.head):
                 self.correct(task, base, "tests", "The tests fail", problem)
                 continue
@@ -153,18 +173,33 @@ class Item:
             refreshes += 1
             if refreshes > REFRESHES:
                 raise Stop("conflict", f"{self.base_name} kept changing during the run.")
-            self.echo(f"  {self.base_name} moved: merging it in and checking again")
-            self.git.pristine(self.head)
-            base = now
-            self.plan(base)
-            if conflicts := self.git.merge(base):
-                self.count("conflict", "The branch conflicts with " + self.base_name, ", ".join(conflicts))
-                self.write(prompts.implement(task, self.rules.text(), conflicts, True), base, conflicts)
-            self.head = self.git.rev("HEAD")
-            self.publish(base)
+            base = self.take_in(now)
         self.checks = (f"Passed: {self.tests(self.passed)}. {self.review_name()} approved "
                        f"{self.head[:12]} after {self.corrections} correction(s).")
         self.merge(base)
+
+    def take_in(self, base: str) -> str:
+        """Merge the new base branch into the candidate."""
+        self.echo(f"  {self.base_name} moved: merging it in and checking again")
+        self.git.pristine(self.head)
+        self.plan(base)
+        if conflicts := self.git.merge(base):
+            self.count("conflict", "The branch conflicts with " + self.base_name, ", ".join(conflicts))
+            self.write(prompts.implement(self.task, self.rules.text(), conflicts, True), base, conflicts)
+        self.head = self.git.rev("HEAD")
+        self.publish(base)
+        if not self.git.changed(base, self.head):
+            raise Stop("no-change", f"Everything it changes is on {self.base_name} already.")
+        return base
+
+    def still_open(self) -> None:
+        """Someone may have solved it another way meanwhile."""
+        try:
+            is_open = self.gh.issue(self.slug, self.number)["state"] == "open"
+        except GitHubError:
+            return  # not worth losing the work
+        if not is_open:
+            raise Stop("withdrawn", f"#{self.number} was closed during the work.")
 
     # --- reading the task ---
 
@@ -243,9 +278,10 @@ class Item:
         self.wrote(name, self.branch)
         try:
             agent, counted = self.agent(name, self.model), self.session[3]
-            self.summary = self.resume(agent, again) if again else None
-            if self.summary is None:
-                self.summary, counted = agent.run(prompt, self.git.tree, write=True, log=self.log(name)), 0
+            summary = self.resume(agent, again) if again else None
+            if summary is None:
+                summary, counted = agent.run(prompt, self.git.tree, write=True, log=self.log(name)), 0
+            self.summary = summary
             self.count_tokens("corrections" if self.corrections else "implementation", agent, counted)
             self.session = (name, self.model, agent.session, agent.tokens if name == "codex" else 0)
             self.blocked = f"{WARNING}{name} could not run any command, so it tested nothing itself." * agent.blocked
@@ -263,7 +299,7 @@ class Item:
         if self.head == before or not self.git.changed(base, self.head):
             if (question := self.summary.rpartition("QUESTION:")[2].strip()) != self.summary.strip():
                 raise Stop("question", f"Question: {clean(' '.join(question.split())[:600])}")
-            raise Stop("no-change", f"{name} changed nothing.", self.summary)
+            raise Stop("no-change", f"{name} changed nothing.", self.summary, brief(f"{name}: {self.summary}"))
         if not self.git.contains(self.head, before) or not self.git.contains(self.head, base):
             raise Stop("agent", f"{name} rewrote the branch history.")
 
@@ -309,11 +345,12 @@ class Item:
             same, over = self.objections, self.objections >= self.config.corrections
             self.objections += not over
         if over:
-            raise Stop(code, f"{reason} after {self.corrections} correction(s).", details)
+            raise Stop(code, f"{reason} after {self.corrections} correction(s).", details, brief("", details if code == "tests" else ""))
         self.corrections += 1
         self.stronger = max(self.stronger, same)
 
     def correct(self, task: str, base: str, code: str, reason: str, problem: str) -> None:
+        self.still_open()
         self.count(code, reason, problem)
         self.echo(f"  {reason.lower()}: correction {self.corrections}")
         self.git.pristine(self.head)
@@ -323,7 +360,8 @@ class Item:
         except Stop as stop:
             if stop.code == "no-change":
                 raise Stop(code, f"{reason}, and {self.writer} changed nothing in response.",
-                           f"{problem}\n\nAnswer:\n{self.summary}") from None
+                           f"{problem}\n\nAnswer:\n{self.summary}",
+                           brief(f"{self.writer}: {self.summary}", problem if code == "tests" else "")) from None
             raise
         self.publish(base)
 
@@ -335,8 +373,18 @@ class Item:
         return result
 
     def attempt(self, command: str, name: str, key: tuple = ()) -> str:
-        if not command or (result := self.shell(command, name)).ok:
-            return ""
+        for again in (False, True):
+            before = proc.killed_for_memory()
+            if not command or (result := self.shell(command, name)).ok:
+                return ""
+            if proc.killed_for_memory() == before:
+                break
+            if again:
+                raise Stop("memory", f"The server ran out of memory twice during `{command}`. End other builds there first.")
+            self.echo("  the server ran out of memory; testing again in a minute")
+            if self.alone:
+                self.alone()
+            time.sleep(60)
         found = failures(result.out + "\n" + result.err) | ({"timed out"} if result.timed_out else set())
         self.failed[key] = found & self.failed.get(key, found)  # once is flaky
         state = "timed out" if result.timed_out else f"ended with exit code {result.code}"
@@ -435,9 +483,10 @@ class Item:
         return ""
 
     def review(self, task: str, base: str) -> Verdict:
-        name = self.reviewer
+        self.still_open()
+        self.git.pristine(self.head)  # the last test may have run on the base branch
         self.echo(f"  {self.review_name()} is reviewing")
-        diff, earlier = self.git.diff(base, self.head), ""
+        name, diff, earlier = self.reviewer, self.git.diff(base, self.head), ""
         if self.reviewed[0] == base:
             since = self.git.diff(self.reviewed[1], self.head)
             earlier = prompts.earlier_review(self.reviewed[2], since if len(since) < len(diff) else "")
@@ -498,6 +547,7 @@ class Item:
             self.gh.ready(self.slug, number)
         deadline = time.monotonic() + self.config.merge_wait_minutes * 60
         while True:
+            self.still_open()
             pull = self.gh.pull(self.slug, number)
             if pull["state"] != "open":
                 raise Stop("github", "The pull request was closed during the run.")

@@ -71,6 +71,7 @@ import de.fgna.pocketdev.project.ActionDefinition
 import de.fgna.pocketdev.project.ActionProfileTemplates
 import de.fgna.pocketdev.project.ApkApps
 import de.fgna.pocketdev.project.GitProvider
+import de.fgna.pocketdev.project.GodotApp
 import de.fgna.pocketdev.project.GradleWrapper
 import de.fgna.pocketdev.project.ProjectCommandBuilder
 import de.fgna.pocketdev.project.ProjectConfig
@@ -86,6 +87,7 @@ import de.fgna.pocketdev.workflow.StageStatus
 import java.io.File
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import de.fgna.pocketdev.ui.StaysOpen
 
 /** The output fills the page. What is used often stays at the bottom, the rest is in the menu. */
 @Composable
@@ -110,6 +112,8 @@ internal fun WorkspaceScreen(
     onRefreshStatus: (projectId: String) -> Unit,
     onSelectApp: (projectId: String, path: String) -> Unit,
     onUseWithoutAndroid: () -> Unit,
+    onSetUpGodot: (GodotApp) -> Unit,
+    onFixWrapper: () -> Unit,
     onDownloadArtifact: () -> Unit,
     onOpenArtifact: (String) -> Unit,
     onCommandChange: (String) -> Unit,
@@ -139,6 +143,7 @@ internal fun WorkspaceScreen(
     if (renamingTabId != null) {
         AlertDialog(
             onDismissRequest = { renamingTabId = null },
+            properties = StaysOpen,
             title = { Text("Rename tab") },
             text = {
                 OutlinedTextField(
@@ -380,6 +385,20 @@ internal fun WorkspaceScreen(
                     }
                     if (state.gradleMissing && project.actionProfileId == ActionProfileTemplates.android.id) {
                         OutlinedButton(onClick = onUseWithoutAndroid, enabled = !busy) { Text("Not an Android app? Remove Get APK") }
+                    }
+                    status?.godot?.takeIf { actionsResult.isSuccess && GodotApp.fits(project) }?.let { app ->
+                        Text(
+                            "This Godot game has an Android app. ${app.buildScript} builds it" + (if (app.testScript.isEmpty()) "." else ", ${app.testScript} tests it."),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedButton(onClick = { onSetUpGodot(app) }, enabled = !busy) { Text("Set up Get APK") }
+                    }
+                    state.blockedWrapper?.let { wrapper ->
+                        Text(
+                            "$wrapper is not executable in this project. The fix commits only this change and pushes it to " + (state.currentGitBranch ?: "the current branch") + ".",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedButton(onClick = onFixWrapper, enabled = canConnect && !busy) { Text("Make it executable") }
                     }
                     artifact.problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
                 }

@@ -35,9 +35,12 @@ def test_unfinished_work_with_a_credential_stays_local(world):
     assert "issue-7" not in sh("git branch", world.remote)
 
 
-def test_stopping_a_run_saves_the_work_and_removes_the_worktree(world, tmp_path):
+@pytest.mark.parametrize("program", ["claude", "opencode"])
+def test_stopping_a_run_saves_the_work_and_removes_the_worktree(world, tmp_path, program):
+    if program == "opencode":
+        world.settings += 'implementer = "local"\nreviewer = "codex"\n[local]\nmodel = "qwen"\nllama_url = "http://127.0.0.1:8080/v1"\n'
     world.gh.add(7)
-    (world.state / "claude.json").write_text(json.dumps([{"shell": "echo half > new; touch ../started; sleep 60"}]))
+    (world.state / f"{program}.json").write_text(json.dumps([{"shell": "echo half > new; touch ../started; sleep 60"}]))
     script = tmp_path / "go.py"
     script.write_text(f"""
 import signal, sys
@@ -72,7 +75,7 @@ def test_items_queued_during_a_run_are_included_and_next_comes_first(world, monk
         monkeypatch.setattr(world.gh, "merge", merge)
 
     monkeypatch.setattr(world.gh, "merge", merge_and_queue)
-    world.run(claude=[WRITE] * 3, codex=[APPROVE] * 3)
+    world.run(claude=[{"shell": f"echo x > new{n}"} for n in range(3)], codex=[APPROVE] * 3)
     done = [r["number"] for r in cli.records(world.data) if r["outcome"] == "merged"]
     assert done == [8, 7, 9] and world.gh.labels(8) == ["nightshift-merged"]
 
@@ -200,7 +203,7 @@ def test_start_and_stop_use_a_unit_of_their_own(world, monkeypatch):
     world.data.mkdir()
     control.start(world.data)
     assert calls[0][0] == "systemd-run" and "--unit=nightshift" in calls[0]
-    assert "--property=KillMode=mixed" in calls[0]
+    assert "--property=KillMode=mixed" in calls[0] and "--property=OOMPolicy=continue" in calls[0]
     with pytest.raises(ValueError, match="No run"):
         control.stop(world.data)
     with cli.locked(world.data) as mine:
@@ -301,8 +304,15 @@ def test_board_state_while_a_run_waits(world):
     _, found = make(world)
     with cli.locked(world.data):
         (world.data / "status").write_text("waiting until 02:10")
-        assert found.state()["run"] == {"active": True, "status": "waiting until 02:10"}
-    assert found.state()["run"] == {"active": False, "status": ""}
+        assert found.state()["run"] == {"active": True, "status": "waiting until 02:10", "id": "", "stop_after_pr": False}
+    assert found.state()["run"]["status"] == "", "nothing is queued"
+    world.gh.add_label("o/r", 7, "nightshift")
+    for left, shown in (("waiting until 02:10", "Ended unexpectedly at: waiting until 02:10"),
+                        ("Run ended: Stopped, or the server shut down.", "Stopped, or the server shut down."),
+                        ("Time limit reached; 1 item(s) stay queued.", "Time limit reached; 1 item(s) stay queued."),
+                        ("Finished. Nothing else is queued.", ""), ("", "")):  # queued only after the run
+        (world.data / "status").write_text(left)
+        assert found.state(fresh=True)["run"] == {"active": False, "status": shown, "id": "", "stop_after_pr": False}
 
 
 def test_remove_keeps_everything_else(tmp_path, monkeypatch):

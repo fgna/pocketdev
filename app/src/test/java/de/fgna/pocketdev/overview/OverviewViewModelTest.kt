@@ -1,5 +1,8 @@
 package de.fgna.pocketdev.overview
 
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
 import de.fgna.pocketdev.openedTabs
 import android.Manifest
 import android.content.Intent
@@ -76,6 +79,34 @@ class OverviewViewModelTest {
         name, File(sshd.home, name).path, "true", "mkdir -p build/outputs/apk; cp source build/outputs/apk/app.apk",
         id = name, serverId = server, actionProfileId = profile,
     )
+
+    /** #399 */
+    @Test fun aConnectionThatIsLostDuringTheCheckIsReplacedWithoutShowingAnError() = LocalSshd().use { sshd ->
+        SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+        checkout(sshd, "service")
+        ProjectConfigRepository(app).upsert(project(sshd, "service", "docker-compose"))
+        val slow = File(sshd.home, "slow"); val waiting = File(sshd.home, "waiting")
+        for (profile in listOf(".profile", ".zshenv")) File(sshd.home, profile).writeText("if [ -f '$slow' ]; then echo >> '$waiting'; sleep 30; fi\n")
+        val overview = OverviewViewModel(app)
+        fun checked(losses: Int): List<String?> {
+            waiting.delete(); slow.createNewFile()
+            val errors = mutableListOf<String?>()
+            val watching = CoroutineScope(Dispatchers.Unconfined).launch { overview.state.collect { state -> errors += state.projects.filter { !it.checking }.map { it.error } } }
+            overview.refresh()
+            for (loss in 1..losses) {
+                await("check $loss") { waiting.isFile && waiting.length() >= loss }
+                if (loss == losses) slow.delete()
+                sshd.dropConnections()
+            }
+            await("refresh") { !overview.state.value.refreshing }
+            watching.cancel()
+            return errors.distinct()
+        }
+        assertEquals(listOf<String?>(null), checked(losses = 1))
+        assertEquals(OverviewStatus.CURRENT, overview.state.value.projects.single().status)
+        checked(losses = 2)
+        assertNotNull("a connection that is lost again is an error", overview.state.value.projects.single().error)
+    }
 
     @Test fun everyStageIsProvenAndAFailedRefreshIsNotGreen() = LocalSshd().use { sshd ->
         LocalSshd().use { second ->
@@ -187,7 +218,15 @@ class OverviewViewModelTest {
                 restarted.refreshIfOlder()
                 return restarted.state.value.refreshing.also { await("reopened") { !restarted.state.value.refreshing } }
             }
+            // #399: an old error does not look like the result of the check that still runs.
+            val during = mutableListOf<OverviewState>()
+            val watching = CoroutineScope(Dispatchers.Unconfined).launch { restarted.state.collect { during += it } }
             assertTrue("phone is offline", reopened(1))
+            watching.cancel()
+            fun shownDuring(id: String) = during.filter { it.refreshing }.drop(1).map { state -> state.projects.first { it.projectId == id }.checking }
+            assertTrue(shownDuring("phone").first())
+            assertFalse("what is known stays visible", true in shownDuring("service"))
+            assertNotNull(restarted.state.value.projects.first { it.projectId == "phone" }.error)
             sshd.shell("mv gone phone.git")
             assertTrue(reopened(1))
             assertEquals(listOf(null, null), restarted.state.value.projects.map { it.error })

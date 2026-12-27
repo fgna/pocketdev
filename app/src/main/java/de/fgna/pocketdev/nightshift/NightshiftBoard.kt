@@ -30,7 +30,6 @@ data class BoardItem(
     /** Tested and approved, but left for the owner to merge. */
     val ready: Boolean,
     val question: Boolean,
-    val next: Boolean,
     val minutes: Int?,
     /** What wrote a finished item. Empty if that is not known. */
     val model: String = "",
@@ -38,6 +37,8 @@ data class BoardItem(
     val used: Double? = null,
     /** What an open issue lacks before an agent should try it. Empty if it is ready, null if that is not known. */
     val gap: String? = null,
+    /** Position in the whole queue, including repositories hidden by the filter. */
+    val queuePosition: Int? = null,
 ) {
     /** For the owner, such as an acceptance issue. The words come from the board. */
     val forOwner: Boolean get() = gap == "for you, not for an agent"
@@ -63,7 +64,7 @@ data class WeeklyReset(val day: DayOfWeek, val at: String, val zone: String = Zo
 
 /** [maxUsd] is only set for an agent that is paid per use. */
 data class Agent(val id: String, val windows: List<QuotaWindow>, val usd: Double, val maxUsd: Double?, val readAtMs: Long? = null, val reset: WeeklyReset? = null) {
-    val label = when (id) { "claude" -> "Claude"; "codex" -> "Codex"; "local" -> "Local model"; "openrouter" -> "OpenRouter"; else -> id }
+    val label = when (id) { "claude" -> "Claude"; "codex" -> "Codex"; "local" -> "OpenCode (local)"; "openrouter" -> "OpenRouter"; else -> id }
 
     /** The limits that are used up. One that has been reset since the board was read counts no more. */
     fun usedUp(now: Long): List<QuotaWindow> = windows.filter { it.used > 99 && (it.resetsAtMs == null || it.resetsAtMs > now) }
@@ -91,7 +92,7 @@ data class AgentModels(
 }
 
 /** Runs that start by themselves before capacity expires. [note] says when and why the next one does, with [atMs] in place of {at}. */
-data class SpareStart(val on: Boolean, val note: String, val atMs: Long = 0)
+data class SpareStart(val on: Boolean, val note: String, val atMs: Long = 0, val prompt: String = "")
 
 /** What only the owner can do after merges in [repository]. It is collected in issue [number] and blocks nothing. */
 data class OwnerSteps(val repository: String, val number: Int, val count: Int) {
@@ -122,9 +123,19 @@ data class NightshiftBoard(
     /** PocketDev brings its own version along and only knows that one. Empty for older ones. */
     val version: String = "",
     val ownerSteps: List<OwnerSteps> = emptyList(),
+    val queueRevision: String = "",
+    /** Empty for older versions, which cannot stop after the current PR either. */
+    val runId: String = "",
+    val stopAfterPr: Boolean = false,
+    /** Idle with an empty queue and fresh, usable subscription capacity, as decided by the server. */
+    val capacity: Boolean = false,
 ) {
     /** Open issues that can be queued, each with what it lacks. */
     val candidates: List<BoardItem> = items.filter { it.column == Column.OPEN && it.canQueue && it.gap != null }
+
+    val readyCount get() = candidates.count { it.gap.isNullOrEmpty() }
+    val needsWork get() = spare.on && !active && spare.prompt.isNotEmpty()
+    val queueAction get() = if (readyCount > 0) "Queue issues: $readyCount ready" else "Add or prepare issues"
 
     /** What the lists show: everything but open issues that are for the owner. */
     val listed: List<BoardItem> = items.filter { it.column != Column.OPEN || !it.forOwner }
@@ -163,8 +174,8 @@ data class NightshiftBoard(
 
     private val lastRun = log.substringAfterLast("Started nightshift.service").lines().map(String::trim)
 
-    /** What the last run said if no agent was free. Nightshift also keeps a reserve that the board does not show. */
-    val notAvailable: String? = if (active) null else
+    /** Why the last run ended although something is queued. Nightshift also keeps a reserve that the board does not show. */
+    val whyEnded: String? = if (active) null else status.ifBlank { null } ?:
         lastRun.lastOrNull { line -> listOf("Not available now: ", "No capacity left for ").any(line::startsWith) }
 
     /** The agent whose login on the server failed in the last run. Older versions of Nightshift only repeat what Claude said. */
@@ -190,6 +201,8 @@ data class NightshiftBoard(
                 reviewer = roles.optString("reviewer", AUTOMATIC),
                 nightly = json.optString("nightly"),
                 active = run.optBoolean("active"),
+                runId = run.optString("id"),
+                stopAfterPr = run.optBoolean("active") && run.optBoolean("stop_after_pr"),
                 status = run.optString("status"),
                 mergedToday = day.optInt("merged"),
                 stoppedToday = day.optInt("stopped"),
@@ -210,8 +223,10 @@ data class NightshiftBoard(
                 }.orEmpty(),
                 byRepository = json.optJSONObject("results")?.optJSONArray("repos")?.objects()?.map { results(it, it.optString("repo").substringAfter('/')) }.orEmpty(),
                 version = json.optString("version"),
+                queueRevision = json.optString("queue_revision"),
                 ownerSteps = json.optJSONArray("steps").objects().map { OwnerSteps(it.getString("repo"), it.getInt("number"), it.getInt("count")) },
-                spare = json.optJSONObject("spare")?.let { SpareStart(it.optBoolean("on"), it.optString("note"), (it.optDouble("at", 0.0) * 1000).toLong()) } ?: SpareStart(false, ""),
+                capacity = json.optBoolean("capacity"),
+                spare = json.optJSONObject("spare")?.let { SpareStart(it.optBoolean("on"), it.optString("note"), (it.optDouble("at", 0.0) * 1000).toLong(), it.optString("prompt")) } ?: SpareStart(false, ""),
             )
         }
 
@@ -227,9 +242,10 @@ data class NightshiftBoard(
                 kind = card.optString("kind"), column = column, note = card.optString("note"),
                 url = card.optString("url"), pullUrl = card.optString("pull_url"), labels = card.optJSONArray("labels").strings(),
                 canQueue = card.optBoolean("can_queue"), ready = card.optBoolean("ready"), question = card.optBoolean("question"),
-                next = card.optBoolean("next"), minutes = card.number("minutes")?.let(Math::round)?.toInt(),
+                minutes = card.number("minutes")?.let(Math::round)?.toInt(),
                 model = card.optString("model"), used = card.number("used"),
                 gap = if (card.isNull("gap")) null else card.optString("gap"),
+                queuePosition = card.number("queue_position")?.toInt(),
             )
         }
 

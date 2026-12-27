@@ -46,7 +46,7 @@ internal fun NightshiftReady(candidates: List<BoardItem>, state: NightshiftState
         if (state.acting) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         state.message?.let { Quiet(it) }
-        if (ready.isEmpty()) Quiet("No other issue is ready for an agent.")
+        if (ready.isEmpty()) Quiet("No other issue is ready for an agent. Add an issue on GitHub or prepare an existing one.")
         else {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) { PocketDevSectionLabel("Ready") }

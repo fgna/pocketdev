@@ -56,6 +56,7 @@ import java.time.DayOfWeek
 import java.time.ZoneId
 import java.time.format.TextStyle
 import java.util.Locale
+import de.fgna.pocketdev.ui.StaysOpen
 
 /** What is not needed all the time: files, the terminal and the settings. The titles are also the destinations used for navigation. */
 enum class SettingsPage(val title: String) {
@@ -283,7 +284,7 @@ internal fun NightshiftPage(
             PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth().toggleable(nightshift.notify, role = Role.Switch, onValueChange = onNotify)) {
                 Row(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Notify when a run has ended", style = MaterialTheme.typography.titleMedium)
+                        Text("Notify when runs finish or capacity may go unused", style = MaterialTheme.typography.titleMedium)
                         Text("Looks at the server about every 15 minutes. Android may delay it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Switch(checked = nightshift.notify, onCheckedChange = null)
@@ -305,18 +306,22 @@ internal fun NightshiftPage(
 private fun WeeklyResets(nightshift: NightshiftState, onReset: (Agent, WeeklyReset?) -> Unit) {
     val board = nightshift.board ?: return
     var editing by remember { mutableStateOf<Agent?>(null) }
+    var changed by remember { mutableStateOf<String?>(null) }
     Text("Weekly reset", style = MaterialTheme.typography.titleMedium)
     Text(
         "Set it only if a subscription reports the wrong time, for example after you have used a limit reset. Nightshift then plans with your time.",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+    if (nightshift.outdated) Text("Update Nightshift above first. The version on the server does not know this setting.", color = MaterialTheme.colorScheme.error)
+    // The same as further up, which may be out of sight here.
+    else changed?.let { if (!nightshift.acting) Text(nightshift.error ?: it, color = if (nightshift.error == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error) }
     board.agents.filter { it.id != "local" && it.maxUsd == null }.forEach { agent ->
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(agent.label, modifier = Modifier.weight(1f))
-            QuietButton(onClick = { editing = agent }, enabled = !nightshift.acting) { Text(agent.reset?.inWords ?: "As reported") }
+            QuietButton(onClick = { editing = agent }, enabled = !nightshift.acting && !nightshift.outdated) { Text(agent.reset?.inWords ?: "As reported") }
         }
     }
-    editing?.let { agent -> ResetDialog(agent, { editing = null }) { editing = null; onReset(agent, it) } }
+    editing?.let { agent -> ResetDialog(agent, { editing = null }) { editing = null; changed = "Saved for ${agent.label}."; onReset(agent, it) } }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -328,6 +333,7 @@ private fun ResetDialog(agent: Agent, onDismiss: () -> Unit, onSave: (WeeklyRese
     val picker = rememberTimePickerState(time.getOrElse(0) { 9 }, time.getOrElse(1) { 0 }, is24Hour = true)
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = StaysOpen,
         title = { Text("Weekly reset of ${agent.label}") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

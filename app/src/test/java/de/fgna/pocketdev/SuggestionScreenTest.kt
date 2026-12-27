@@ -19,6 +19,7 @@ import androidx.lifecycle.Lifecycle
 import de.fgna.pocketdev.artifact.InstallFailures
 import de.fgna.pocketdev.ui.SuggestedKey
 import de.fgna.pocketdev.data.ApkEvidenceStore
+import de.fgna.pocketdev.artifact.SshArtifactRetriever
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -69,7 +70,7 @@ class SuggestionScreenTest {
                     File(folder, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
                 }
             }
-            fun waitFor(matcher: SemanticsMatcher) = compose.waitUntilAtLeastOneExists(matcher, 90_000)
+            fun waitFor(matcher: SemanticsMatcher) = compose.waitForOnScreen(matcher)
             fun button(text: String, suggested: Boolean) = hasText(text) and isEnabled() and SemanticsMatcher.expectValue(SuggestedKey, suggested)
             fun refresh() {
                 compose.toggleDetails()
@@ -160,6 +161,89 @@ class SuggestionScreenTest {
 
     @Test fun theServerIsUpdatedWithOneTap() = updatesTheServer("cp level ../running", "")
 
+    /** #357: Overview uses the same verified download and installer as Workspace. */
+    @Test fun overviewOpensTheInstallPendingApk(): Unit = LocalSshd().use { sshd ->
+        val process = ProcessBuilder("bash", "-c", """
+            git init -q --bare -b main phone.git; git clone -q phone.git phone 2>/dev/null; cd phone
+            git config user.name t; git config user.email t@example.org
+            echo build/ > .gitignore; echo one > source; git add .; git commit -q -m one; git push -q -u origin HEAD
+        """.trimIndent()).directory(sshd.home).start()
+        check(process.waitFor() == 0)
+        SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+        val config = ProjectConfigRepository(app).upsert(ProjectConfig(
+            "phone", File(sshd.home, "phone").path, "echo test >> ../runs", "echo build >> ../runs; mkdir -p build/outputs/apk; cp source build/outputs/apk/app.apk",
+            id = "phone", actionProfileId = "android-gradle",
+        )).projects.single()
+        ActivityScenario.launch(InteractiveMainActivity::class.java).use {
+            fun button(text: String) = hasText(text) and isEnabled() and SemanticsMatcher.expectValue(SuggestedKey, true)
+            fun waitFor(matcher: SemanticsMatcher) = compose.waitForOnScreen(matcher)
+            fun overview() {
+                compose.onNode(hasText("Overview") and hasClickAction()).performClick()
+                compose.waitForOverview()
+            }
+            fun refresh() {
+                compose.onNode(hasText("Refresh") and hasClickAction()).performClick()
+                compose.waitUntilDoesNotExist(hasText("Checking…"), 90_000)
+            }
+            waitFor(button("Get APK"))
+            compose.openProject("phone")
+            compose.onNode(button("Get APK")).performClick()
+            waitFor(hasText("Retrieve APK — APK ready"))
+            val apk = app.cacheDir.resolve("artifacts").walk().single { it.extension == "apk" }
+            val original = apk.readBytes()
+            val marker = File(apk.path + SshArtifactRetriever.VERIFIED_SUFFIX)
+            val sha256 = marker.readText()
+            val server = SshProfileRepository(app).find("default")!!
+            val store = ApkEvidenceStore(app)
+            store.save(server, config, store.load(server, config).withPackage("build/outputs/apk/app.apk", "org.example.phone"))
+            compose.toggleDetails()
+            compose.onNode(hasText("Refresh") and hasClickAction()).performScrollTo().performClick()
+            compose.toggleDetails()
+            waitFor(button("Open APK"))
+            overview()
+            waitFor(hasText("Latest APK is not installed yet"))
+            waitFor(button("Open APK"))
+            compose.onNode(button("Open APK")).performClick()
+            compose.waitUntil(90_000) { Shadows.shadowOf(app).peekNextStartedActivity()?.action == android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES }
+            assertEquals("test\nbuild\n", File(sshd.home, "runs").readText())
+            assertEquals(listOf(apk), app.cacheDir.resolve("artifacts").walk().filter { it.extension == "apk" }.toList())
+
+            // Neither missing bytes nor a missing/mismatched verification record can be opened.
+            apk.delete()
+            refresh()
+            waitFor(button("Get APK"))
+            apk.writeBytes(original)
+            marker.delete()
+            refresh()
+            waitFor(button("Get APK"))
+            marker.writeText(sha256)
+            apk.writeText("tampered")
+            refresh()
+            waitFor(button("Get APK"))
+            apk.writeBytes(original)
+            refresh()
+            waitFor(button("Open APK"))
+
+            // New source changes supersede even an intact, verified local download.
+            File(sshd.home, "phone/source").writeText("two\n")
+            refresh()
+            waitFor(button("Get APK"))
+            File(sshd.home, "phone/source").writeBytes(original)
+            refresh()
+            waitFor(button("Open APK"))
+
+            val installed = File(app.filesDir, "base.apk").apply { writeBytes(original) }
+            Shadows.shadowOf(app.packageManager).installPackage(PackageInfo().apply {
+                packageName = "org.example.phone"
+                applicationInfo = ApplicationInfo().apply { packageName = "org.example.phone"; sourceDir = installed.path }
+            })
+            InstallFailures.finish("org.example.phone", null)
+            waitFor(hasText("Everything is up to date"))
+            compose.onAllNodes(SemanticsMatcher.expectValue(SuggestedKey, true)).assertCountEquals(0)
+            assertEquals("test\nbuild\n", File(sshd.home, "runs").readText())
+        }
+    }
+
     @Test fun theRepositoryBringsTheServerUpdate() =
         updatesTheServer("", "mkdir .pocketdev; echo 'cp level ../running' > .pocketdev/server-update.sh; git add .;")
 
@@ -175,7 +259,7 @@ class SuggestionScreenTest {
         SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
         ProjectConfigRepository(app).upsert(ProjectConfig("game", File(sshd.home, "game").path, "", "", id = "game", actionProfileId = "generic", serverUpdate = command))
         ActivityScenario.launch(InteractiveMainActivity::class.java).use {
-            fun waitFor(matcher: SemanticsMatcher) = compose.waitUntilAtLeastOneExists(matcher, 90_000)
+            fun waitFor(matcher: SemanticsMatcher) = compose.waitForOnScreen(matcher)
             waitFor(hasText("Update server") and hasClickAction())
             compose.onNodeWithContentDescription("Details of game").performClick()
             waitFor(hasText("Not updated with PocketDev yet", substring = true))

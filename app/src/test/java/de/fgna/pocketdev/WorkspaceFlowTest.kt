@@ -217,6 +217,28 @@ class WorkspaceFlowTest {
         }
     }
 
+    @Test fun getApkIsOfferedForAGodotGame(): Unit = LocalSshd().use { sshd ->
+        val project = File(sshd.home, "game/scripts").apply { mkdirs() }.parentFile!!
+        File(project, "project.godot").writeText("config_version=5\n")
+        File(project, "export_presets.cfg").writeText("[preset.0]\nplatform=\"Android\"\nexport_path=\"build/outputs/apk/release/game.apk\"\n")
+        File(project, "scripts/android.sh").writeText("godot --export-release Android build/outputs/apk/release/game.apk\n")
+        val git = ProcessBuilder("sh", "-c", "git init -q && git add .").directory(project).redirectErrorStream(true).start()
+        assertEquals(0, git.waitFor())
+        SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+        ProjectConfigRepository(app).upsert(ProjectConfig("game", project.path, "", "", actionProfileId = "generic"))
+        ActivityScenario.launch(InteractiveMainActivity::class.java).use {
+            compose.waitForOverview()
+            compose.openProject("game")
+            val offer = hasText("Set up Get APK") and isEnabled()
+            compose.waitUntilAtLeastOneExists(offer, 90_000)
+            compose.onNodeWithText("Get APK").assertDoesNotExist()
+            compose.onNode(hasText("scripts/android.sh builds it", substring = true)).assertExists()
+            compose.onNode(offer).performScrollTo().performClick()
+            compose.waitUntilAtLeastOneExists(hasText("Get APK") and hasClickAction(), 90_000)
+            compose.waitUntilDoesNotExist(offer, 90_000)
+        }
+    }
+
     @Test fun getApkCanBeRemovedFromAProjectWithoutGradle(): Unit = LocalSshd().use { sshd ->
         val project = File(sshd.home, "tool").apply { mkdirs() }
         SshProfileRepository(app).save(sshd.profile, sshd.clientKey)

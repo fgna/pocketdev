@@ -91,7 +91,7 @@ def test_a_run_with_spare_capacity_ends_when_nothing_would_expire(world):
     assert cli.run(cfg, world.gh, world.data, echo=out.append, spare=True) == 1
     assert [c["name"] for c in world.calls] == ["claude", "codex"]
     assert world.gh.labels(7) == ["nightshift-merged"] and world.gh.labels(8) == ["nightshift"]
-    assert out[-1] == "Run ended, 1 item(s) stay queued."
+    assert out[-1] == "Run ended: No capacity to spare now. 1 item(s) stay queued."
 
 
 def test_it_is_off_until_the_owner_turns_it_on(found):
@@ -116,7 +116,7 @@ def test_it_needs_work_and_known_limits(found, world):
     assert look(found) == 0 and "not known yet" in found.state()["spare"]["note"]
     found.quota.save("claude", windows=[week(20, 1)])
     cli.record(found.data, "o/r", {"number": 7}, "error")  # tried today and still queued
-    assert look(found) == 0 and "Nothing is queued" in found.state()["spare"]["note"]
+    assert look(found) == 0 and found.state()["spare"]["prompt"] == "claude"
     world.gh.add(8)
     assert look(found) == 1
 
@@ -185,3 +185,77 @@ def test_an_old_value_of_claude_is_tried_on_the_last_day(tmp_path):
     for age, days in ((0.5, 0.9), (2, 1.5)):
         with pytest.raises(Unavailable):
             run(age, days, spare=True).pick(set())
+
+
+def test_empty_queue_prompts_without_starting_or_selecting_work(found, world, monkeypatch):
+    now = 1798352880  # Sunday 07:28 in Berlin
+    monkeypatch.setattr(time, "time", lambda: now)
+    world.gh.remove_label("o/r", 7, "nightshift")
+    control.set_spare(found.data, True)
+    (found.data / "roles.json").write_text('{"implementer":"codex","reviewer":"claude"}')
+    reset = now + 31 * 3600 + 60
+    found.quota.save("codex", windows=[week(37, 275 / 1440, 300), week(6, (reset - now) / DAY)])
+    found.quota.save("claude", windows=[week(70, 2)])
+    assert look(found) == 0
+    spare = found.state()["spare"]
+    assert spare["prompt"] == "codex" and spare["at"] == reset and "94%" in spare["note"]
+    assert not spare["ready"] and not world.gh.labels(7)
+    found.quota.save("claude", windows=[week(99, 2)])
+    assert "prompt" not in found.state()["spare"]
+    found.quota.save("claude", windows=[week(70, 2)])
+    monkeypatch.setattr(time, "time", lambda: now + 901)
+    assert "prompt" not in found.state()["spare"]
+    monkeypatch.setattr(time, "time", lambda: now)
+    world.gh.add_label("o/r", 7, "nightshift")
+    assert look(found) == 1 and "prompt" not in found.state()["spare"]
+
+
+def test_overview_capacity_is_independent_of_automatic_starts(found, world, monkeypatch):
+    world.gh.remove_label("o/r", 7, "nightshift")
+    assert found.state()["capacity"]
+    assert not control.spare(found.data)["on"] and not found.started
+    found.quota.save("claude", windows=[week(95, 6)])  # keep the weekly reserve
+    assert not found.state()["capacity"]
+    found.quota.save("claude", windows=[week(20, 6), week(95, 0.1, 300)])
+    assert not found.state()["capacity"]  # short window also has a reserve
+    found.quota.save("claude", windows=[week(20, 6)])
+    found.problem = "Repository status unavailable"
+    assert not found.state()["capacity"]
+    found.problem = ""
+    world.gh.add_label("o/r", 7, "nightshift")
+    found.cache.clear()
+    assert not found.state()["capacity"]
+    world.gh.remove_label("o/r", 7, "nightshift")
+    found.cache.clear()
+    monkeypatch.setattr(board, "run_active", lambda _: True)
+    assert not found.state()["capacity"]
+
+
+def test_overview_capacity_needs_fresh_known_limits_and_an_eligible_pair(found, world, monkeypatch):
+    world.gh.remove_label("o/r", 7, "nightshift")
+    now = time.time()
+    for name in ("claude", "codex"):
+        path = found.quota._path(name)
+        saved = path.read_text()
+        path.unlink()
+        assert not found.state()["capacity"]
+        path.write_text(saved)
+    found.quota.save("codex", windows=[])
+    assert not found.state()["capacity"]
+    found.quota.save("codex", windows=[week(20, 6)])
+    monkeypatch.setattr(time, "time", lambda: now + 901)
+    assert not found.state()["capacity"]
+    found.quota.save("codex", windows=[week(20, 6)])
+    assert found.state()["capacity"]  # Claude's existing freshness window is one day
+    monkeypatch.setattr(time, "time", lambda: now + DAY + 1)
+    found.quota.save("codex", windows=[week(20, 6)])
+    assert not found.state()["capacity"]
+    monkeypatch.setattr(time, "time", lambda: now)
+    for name in ("claude", "codex"):
+        found.quota.save(name, windows=[week(20, 6)])
+    (found.data / "roles.json").write_text('{"implementer":"claude","reviewer":"claude"}')
+    assert not found.state()["capacity"]  # no second review model
+    (found.data / "roles.json").unlink()
+    found.cfg = config.parse('implementer = "openrouter"\nreviewer = "claude"\n[openrouter]\nmodel = "x/y"\n' + REPO)
+    found.quota = Quota(found.cfg, found.data)
+    assert not found.state()["capacity"]  # paid capacity is not subscription capacity

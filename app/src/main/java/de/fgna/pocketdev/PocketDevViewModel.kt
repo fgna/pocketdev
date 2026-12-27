@@ -45,7 +45,9 @@ import de.fgna.pocketdev.project.ProjectProvisioning
 import de.fgna.pocketdev.data.RepositorySettingsStore
 import de.fgna.pocketdev.project.GitProvider
 import de.fgna.pocketdev.project.AndroidSdk
+import de.fgna.pocketdev.project.GodotApp
 import de.fgna.pocketdev.project.GradleWrapper
+import de.fgna.pocketdev.project.ImportProblem
 import de.fgna.pocketdev.project.QuickImport
 import de.fgna.pocketdev.project.RepositorySettings
 import de.fgna.pocketdev.project.ActionProfile
@@ -79,6 +81,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -110,16 +114,18 @@ internal fun workInWords(command: CommandUiState, artifact: ArtifactDownloadStat
     val stage = workflow?.stages?.firstOrNull { it.status == StageStatus.RUNNING }
     return when {
         artifact.downloading -> "Downloading APK"
-        stage != null && workflow.stages.any { it.stage == ApkStage.UPDATE } -> "Updating server"
+        stage != null && workflow.stages.any { it.stage == ApkStage.UPDATE } -> "Updating server: ${stage.label}"
         stage != null -> if (workflow.testsOnly) "Running tests" else "Getting APK: ${stage.label}"
         command.running -> "Running command"
         else -> null
     }
 }
 
-/** At which stage the last Get APK ended, for the overview. */
-internal fun failureInWords(workflow: ApkWorkflow?): String? = workflow?.takeUnless { it.running || it.testsOnly }?.stages
-    ?.firstOrNull { it.status == StageStatus.FAILED && it.stage != ApkStage.UPDATE }?.let { "Get APK failed: ${it.label}" }
+/** At which stage the last Get APK or server update ended, for the overview. */
+internal fun failureInWords(workflow: ApkWorkflow?): String? = workflow?.takeUnless { it.running }?.let { ended ->
+    val action = if (ended.stages.any { it.stage == ApkStage.UPDATE }) "Update server" else if (ended.testsOnly) return null else "Get APK"
+    ended.stages.firstOrNull { it.status == StageStatus.FAILED }?.let { "$action failed: ${it.label}" }
+}
 
 data class ProjectSessionState(
     val command: CommandUiState = CommandUiState(command = ""),
@@ -138,6 +144,8 @@ data class ProjectSessionState(
     val needsAndroidSdk: Boolean = false,
     /** The last Get APK, Test or Build found no Gradle wrapper in the project. */
     val gradleMissing: Boolean = false,
+    /** The Gradle wrapper of the last Get APK, Test, Build or typed command, if it is not executable. */
+    val blockedWrapper: String? = null,
 )
 
 data class ProjectCreateRequest(
@@ -205,7 +213,7 @@ data class PocketDevState(
     val repositories: RepositorySettings = RepositorySettings(),
     val quickImportOpen: Boolean = false,
     val quickImportBusy: Boolean = false,
-    val quickImportError: String? = null,
+    val quickImportProblem: ImportProblem? = null,
     val forgejoStatus: ServiceStatus = ServiceStatus(),
     val hasForgejoToken: Boolean = false,
     val setupOpen: Boolean = false,
@@ -263,8 +271,11 @@ data class PocketDevState(
 
     val workflow: ApkWorkflow?
         get() = activeTabId?.let { sessions[it]?.workflow }
+    val quickImportError: String? get() = quickImportProblem?.message
     val gradleMissing: Boolean
         get() = activeTabId?.let { sessions[it]?.gradleMissing } == true
+    val blockedWrapper: String?
+        get() = activeTabId?.let { sessions[it]?.blockedWrapper }
     val artifact: ArtifactDownloadState
         get() = activeTabId?.let { sessions[it]?.artifact } ?: ArtifactDownloadState()
 
@@ -726,10 +737,10 @@ class PocketDevViewModel(
     }
 
 
-    fun openQuickImport() = updateState { it.copy(quickImportOpen = true, quickImportError = null) }
+    fun openQuickImport() = updateState { it.copy(quickImportOpen = true, quickImportProblem = null) }
 
     fun closeQuickImport() {
-        if (!_state.value.quickImportBusy) updateState { it.copy(quickImportOpen = false, quickImportError = null) }
+        if (!_state.value.quickImportBusy) updateState { it.copy(quickImportOpen = false, quickImportProblem = null) }
     }
 
     fun saveRepositories(settings: RepositorySettings, token: String? = null) {
@@ -753,25 +764,26 @@ class PocketDevViewModel(
             val name = endpoint.parse(input)
             name to QuickImport.command(endpoint, name)
         }.getOrElse { error ->
-            updateState { it.copy(quickImportError = error.message) }
+            updateState { it.copy(quickImportProblem = ImportProblem(error.message.orEmpty())) }
             return
         }
         val profile = _state.value.server(serverId)
         val secret = profile?.let { repository.loadSecret(it.id) }
         if (profile == null || secret.isNullOrBlank()) {
-            updateState { it.copy(quickImportError = "Configure an SSH server first.") }
+            updateState { it.copy(quickImportProblem = ImportProblem("Configure an SSH server first.")) }
             return
         }
-        updateState { it.copy(quickImportBusy = true, quickImportError = null) }
+        updateState { it.copy(quickImportBusy = true, quickImportProblem = null) }
         viewModelScope.launch {
             var output = ""
+            var errors = ""
             var exitCode: Int? = null
             var failure: String? = null
             val commandId = "quick-import"
             try {
                 executor.execute(profile = profile, secret = secret, command = GitSshAgent.wrap(command), commandId = commandId).trackConnection(profile).collect { event ->
                     when (event) {
-                        is CommandEvent.Output -> if (event.stream == OutputStreamKind.STDOUT) output += event.text
+                        is CommandEvent.Output -> if (event.stream == OutputStreamKind.STDOUT) output += event.text else errors += event.text
                         is CommandEvent.Completed -> exitCode = event.exitCode
                         is CommandEvent.ConnectionFailed -> failure = event.message
                         is CommandEvent.HostKeyTrustRequired -> failure = "Check the server under Servers and confirm its host key first."
@@ -786,7 +798,7 @@ class PocketDevViewModel(
                     }
                     if (existing != null) {
                         selectProject(existing.id)
-                        updateState { it.copy(quickImportOpen = false, quickImportBusy = false, quickImportError = null) }
+                        updateState { it.copy(quickImportOpen = false, quickImportBusy = false, quickImportProblem = null) }
                         return@launch
                     }
                     val project = ProjectConfig(
@@ -804,21 +816,21 @@ class PocketDevViewModel(
                         it.copy(projects = collection.projects, tabSelection = tabs,
                             project = displayProject(collection.activeProject, sessions, tabs.activeTabId),
                             sessions = sessions, quickImportOpen = false,
-                            quickImportBusy = false, quickImportError = null)
+                            quickImportBusy = false, quickImportProblem = null)
                     }
                     persistTabs(tabs)
                     tabs.activeTabId?.let(::refreshGitBranch)
                 } else {
-                    val message = when {
-                        output.contains("POCKETDEV_IMPORT_CONFLICT") -> "The Projects folder already contains a different checkout. Use Advanced to select another location."
-                        failure != null -> failure!!
-                        exitCode == 23 -> "Git clone failed. Verify the $provider SSH host key and Git key on the server."
-                        else -> "Could not import repository (exit $exitCode). Check origin and server access."
+                    val problem = when {
+                        output.contains("POCKETDEV_IMPORT_CONFLICT") -> ImportProblem("The Projects folder already contains a different checkout. Use Advanced to select another location.")
+                        failure != null -> ImportProblem(failure!!)
+                        exitCode == 23 -> QuickImport.problem(provider, repo, output, errors)
+                        else -> ImportProblem("Could not import repository (exit $exitCode). Check origin and server access.")
                     }
-                    updateState { it.copy(quickImportBusy = false, quickImportError = message) }
+                    updateState { it.copy(quickImportBusy = false, quickImportProblem = problem) }
                 }
             } catch (error: Exception) {
-                updateState { it.copy(quickImportBusy = false, quickImportError = error.message ?: "Import failed.") }
+                updateState { it.copy(quickImportBusy = false, quickImportProblem = ImportProblem(error.message ?: "Import failed.")) }
             }
         }
     }
@@ -1215,7 +1227,7 @@ class PocketDevViewModel(
 
         val tests = state.selectedTests(target.project)
         val runner = ApkWorkflowRunner(target.project.remotePath, target.project.apkPath, action("test"), action("build"), workflowHost(target), tests, buildApk, target.project.appFolder)
-        launchWorkflow(target, ApkWorkflow.of(tests, buildApk), keepsApk = !buildApk, gradleMissing = { runner.gradleMissing }) { runner.run() }
+        launchWorkflow(target, ApkWorkflow.of(tests, buildApk), keepsApk = !buildApk, gradle = { it.copy(gradleMissing = runner.gradleMissing, blockedWrapper = runner.blockedWrapper) }) { runner.run() }
     }
 
     /** Only one workflow at a time may use a checkout. */
@@ -1229,11 +1241,11 @@ class PocketDevViewModel(
         return !busyElsewhere
     }
 
-    private fun launchWorkflow(target: ApkTarget, workflow: ApkWorkflow, keepsApk: Boolean, gradleMissing: () -> Boolean = { false }, run: suspend () -> Unit) {
+    private fun launchWorkflow(target: ApkTarget, workflow: ApkWorkflow, keepsApk: Boolean, gradle: (ProjectSessionState) -> ProjectSessionState = { it }, run: suspend () -> Unit) {
         val tabId = target.tabId
         updateSession(tabId) {
             it.copy(
-                run = it.run + 1, workingDirectory = target.project.remotePath, findsGradle = false, needsAndroidSdk = false, gradleMissing = false,
+                run = it.run + 1, workingDirectory = target.project.remotePath, findsGradle = false, needsAndroidSdk = false, gradleMissing = false, blockedWrapper = null,
                 command = it.withoutWorkflowCommand().started().copy(executedCommand = null),
                 artifact = if (keepsApk) it.artifact.copy(error = null) else ArtifactDownloadState(), workflow = workflow,
             )
@@ -1245,10 +1257,7 @@ class PocketDevViewModel(
                 offerApks(target, choice, resumesWorkflow = true)
             } finally {
                 updateSession(tabId) {
-                    it.copy(
-                        command = it.command.copy(running = false), artifact = it.artifact.copy(downloading = false),
-                        gradleMissing = gradleMissing(),
-                    )
+                    gradle(it.copy(command = it.command.copy(running = false), artifact = it.artifact.copy(downloading = false)))
                 }
             }
             refreshGitKeyStatus(target.profile.id)
@@ -1270,27 +1279,66 @@ class PocketDevViewModel(
         updateServer()
     }
 
+    /** Makes the Gradle wrapper executable for good. The command field keeps what it held. */
+    fun fixWrapper() {
+        val tabId = _state.value.activeTabId ?: return
+        val project = _state.value.project ?: return
+        val before = _state.value.sessions[tabId] ?: return
+        val wrapper = before.blockedWrapper ?: return
+        if (before.command.running) return
+        updateSession(tabId) {
+            it.copy(
+                workingDirectory = project.remotePath, command = it.command.copy(command = GradleWrapper.fixCommand(wrapper)),
+                projectAction = true, findsGradle = false, needsAndroidSdk = false,
+            )
+        }
+        runCommandFor(tabId)
+        viewModelScope.launch {
+            val ended = _state.map { it.sessions[tabId] }.first { it?.command?.running != true } ?: return@launch
+            updateSession(tabId) {
+                it.copy(
+                    command = it.command.copy(command = before.command.command), projectAction = before.projectAction,
+                    findsGradle = before.findsGradle, needsAndroidSdk = before.needsAndroidSdk,
+                    blockedWrapper = wrapper.takeUnless { ended.command.exitCode == 0 },
+                )
+            }
+        }
+    }
+
     /** Turns a project that is no Android app into a general one: Get APK and the default Test and Build disappear. */
     fun useWithoutAndroid() {
+        if (_state.value.project?.actionProfileId != ActionProfileTemplates.android.id) return
+        changeActions { project ->
+            project.copy(
+                actionProfileId = ActionProfileTemplates.generic.id,
+                customActions = project.customActions.filterNot { GradleWrapper.isDefaultAction(it.id, it.command.trim()) },
+            )
+        }
+    }
+
+    /** Sets the scripts of a Godot game as Test and Build. Nothing runs yet. Returns the project if it was changed. */
+    fun setUpGodot(app: GodotApp): String? = if (_state.value.project?.let(GodotApp::fits) == true) changeActions(app::configure) else null
+
+    /** Saves other actions for the open project. What its tabs show about missing Gradle files is then outdated. */
+    private fun changeActions(change: (ProjectConfig) -> ProjectConfig): String? {
         val state = _state.value
-        val tabId = state.activeTabId ?: return
-        val project = state.projects.firstOrNull { it.id == state.project?.id } ?: return
-        if (project.actionProfileId != ActionProfileTemplates.android.id) return
+        val tabId = state.activeTabId ?: return null
+        val project = state.projects.firstOrNull { it.id == state.project?.id } ?: return null
         val busy = state.tabSelection.tabs.any { tab ->
             tab.projectId == project.id && state.sessions[tab.id]?.let { it.command.running || it.artifact.downloading } == true
         }
-        fun fail(message: String) = updateSession(tabId) { it.copy(artifact = it.artifact.copy(error = message)) }
+        fun fail(message: String): String? {
+            updateSession(tabId) { it.copy(artifact = it.artifact.copy(error = message)) }
+            return null
+        }
         if (busy) return fail("Wait for this project's command or download to finish.")
-        val changed = project.copy(
-            actionProfileId = ActionProfileTemplates.generic.id,
-            customActions = project.customActions.filterNot { GradleWrapper.isDefaultAction(it.id, it.command.trim()) },
-        )
+        val changed = change(project)
         val collection = runCatching { projectRepository.upsert(changed, makeActive = false) }.getOrElse { return fail(saveFailureMessage(it)) }
         updateState {
             it.copy(
                 projects = collection.projects,
                 project = it.project?.takeIf { current -> current.id == project.id }
-                    ?.copy(actionProfileId = changed.actionProfileId, customActions = changed.customActions) ?: it.project,
+                    ?.copy(actionProfileId = changed.actionProfileId, customActions = changed.customActions, apkPath = changed.apkPath) ?: it.project,
             )
         }
         state.tabSelection.tabs.filter { it.projectId == project.id }.forEach { tab ->
@@ -1299,6 +1347,7 @@ class PocketDevViewModel(
                 else it.copy(workflow = null, gradleMissing = false, findsGradle = false, needsAndroidSdk = false, command = CommandUiState(command = ""))
             }
         }
+        return project.id
     }
 
     /** Opens the project and starts Get APK, unless its commands ask for a confirmation in the workspace first. */
@@ -1688,7 +1737,7 @@ class PocketDevViewModel(
             // Typed commands are never pointed at Gradle, even if they match a button.
             val findsGradle = session.findsGradle && session.workingDirectory == project.remotePath
             updateSession(tabId) {
-                it.copy(run = it.run + 1, command = it.command.started(), gradleMissing = false)
+                it.copy(run = it.run + 1, command = it.command.started(), gradleMissing = false, blockedWrapper = null)
             }
             viewModelScope.launch {
                 var stdout = ""
@@ -1754,7 +1803,8 @@ class PocketDevViewModel(
                             return@launch
                         }
                         if (findsGradle) updateSession(tabId) { current ->
-                            current.copy(command = current.command.copy(command = GradleWrapper.locate(commandText, stdout)))
+                            val located = GradleWrapper.locate(commandText, stdout)
+                            current.copy(command = current.command.copy(command = located), blockedWrapper = GradleWrapper.blocked(located, stdout))
                         }
                         runCommandFor(tabId, skipProjectCheck = true)
                     }
@@ -1812,6 +1862,11 @@ class PocketDevViewModel(
                 }
             }
             if (project != null) {
+                val ended = lastUpdate?.command
+                // Seen from another folder, the path would be wrong.
+                if (ended != null && workingDirectory == project.remotePath) GradleWrapper.denied(commandText, ended.exitCode, ended.combinedOutput)?.let { wrapper ->
+                    updateSession(tabId) { it.copy(blockedWrapper = wrapper) }
+                }
                 refreshGitKeyStatus(profile.id)
                 refreshGitBranch(tabId)
             } else if (workingDirectory != null && lastUpdate?.workingDirectory == null && lastUpdate?.command?.exitCode == 1) {
