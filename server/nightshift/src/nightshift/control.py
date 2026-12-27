@@ -7,6 +7,7 @@ import re
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -15,6 +16,31 @@ from nightshift.config import stored
 
 UNIT = "nightshift"
 PAUSE = 12 * 3600  # after the owner stopped a run
+
+
+@contextmanager
+def run_state(data: Path):
+    """Serialize owner requests with item claims, including the overlapping writer's claim."""
+    data.mkdir(parents=True, exist_ok=True)
+    with (data / "run-control-lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        state = stored(data / "run-control.json", {})
+        before = state.copy()
+        yield state
+        if state != before:
+            (data / "run-control.json").write_text(json.dumps(state))
+
+
+def stop_after(data: Path, run_id: str, wanted: bool) -> None:
+    with run_state(data) as state:
+        if not run_active(data) or not run_id or state.get("id") != run_id or state.get("ending"):
+            raise ValueError("This run has ended. Refresh the board.")
+        state["stop_after_pr"] = wanted
+
+
+def stopping(data: Path) -> bool:
+    with run_state(data) as state:
+        return state.get("stop_after_pr", False)
 
 
 def run_active(data: Path) -> bool:

@@ -12,6 +12,7 @@ import de.fgna.pocketdev.data.ProjectConfigRepository
 import de.fgna.pocketdev.data.SshProfileRepository
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.setValue
 import de.fgna.pocketdev.nightshift.NightshiftPackage
 import de.fgna.pocketdev.nightshift.NightshiftScreen
@@ -22,6 +23,7 @@ import de.fgna.pocketdev.nightshift.NightshiftViewModel
 import de.fgna.pocketdev.nightshift.NightshiftWatch
 import de.fgna.pocketdev.nightshift.NightshiftWatchService
 import de.fgna.pocketdev.nightshift.Agent
+import de.fgna.pocketdev.nightshift.Column
 import de.fgna.pocketdev.nightshift.NightshiftBoard
 import de.fgna.pocketdev.nightshift.OwnerSteps
 import de.fgna.pocketdev.nightshift.NightshiftScripts
@@ -84,6 +86,8 @@ class NightshiftTest {
             card(3, "stopped", "Update the parser").put("ready", true).put("note", "Merging is left to you.").put("pull_url", "https://github.com/me/app/pull/4").put("minutes", 12.4),
         )
         @Volatile var active = false
+        var runId = "run-1"
+        var stopAfterPr = false
         /** A run that ends at once, as without capacity. */
         var endsAtOnce = false
         var codexUsed = 0.0
@@ -133,7 +137,7 @@ class NightshiftTest {
             return JSONObject().put("queue_revision", queueRevision()).put("version", version).put("cards", JSONArray(cards)).put("repos", JSONArray(repositories.readLines())).put("errors", JSONArray())
                 .put("quota", JSONObject().put("claude", agent(windows).put("at", readAt ?: JSONObject.NULL)).put("codex", agent(if (codexUsed == 0.0) JSONArray() else JSONArray().put(JSONObject().put("name", "week").put("used", codexUsed).put("resets", monday).put("set", reset != null))).put("reset", reset ?: JSONObject.NULL)))
                 .put("roles", roles).put("models", models).put("nightly", nightly).put("spare", spare).put("results", results).put("day", JSONObject().put("merged", 2).put("stopped", 1))
-                .put("run", JSONObject().put("active", active).put("status", if (active) "me/app issue #1: testing" else ended))
+                .put("run", JSONObject().put("active", active).put("id", runId).put("stop_after_pr", active && stopAfterPr).put("status", if (active) "me/app issue #1: testing" else ended))
         }
 
         private fun queueRevision() = cards.filter { it.getString("column") == "queued" }.joinToString { "${it.getString("repo")}#${it.getInt("number")}" }
@@ -141,7 +145,13 @@ class NightshiftTest {
         @Synchronized private fun post(path: String, body: JSONObject): Pair<Int, JSONObject> {
             requests += path to body
             when (path) {
-                "/api/run" -> active = body.getBoolean("start") && !endsAtOnce
+                "/api/run" -> if (body.has("stop_after_pr")) {
+                    if (!active || body.getString("id") != runId) return 400 to JSONObject().put("error", "This run has ended. Refresh the board.")
+                    stopAfterPr = body.getBoolean("stop_after_pr")
+                } else {
+                    active = body.getBoolean("start") && !endsAtOnce
+                    stopAfterPr = false
+                }
                 "/api/roles" -> if (body.getString("implementer") == body.getString("reviewer") && models.optJSONObject(body.getString("reviewer"))?.optString("review_model").isNullOrEmpty()) return 400 to JSONObject().put("error", "To review its own work, claude needs a review_model.") else roles = body
                 "/api/models" -> models.put(body.getString("agent"), JSONObject().put("model", body.getString("model")).put("review_model", body.getString("review_model")).put("models", body.optJSONObject("models")))
                 "/api/spare" -> spare = JSONObject().put("on", body.getBoolean("on")).put("note", if (body.getBoolean("on")) "Starts {at} to use up the week of Claude, if nothing else is used until then." else "").put("at", spareAt)
@@ -175,6 +185,78 @@ class NightshiftTest {
 
     private fun install(sshd: LocalSshd, script: String) = File(sshd.home, ".local/bin/nightshift").apply {
         parentFile!!.mkdirs(); writeText("#!/bin/sh\n$script\n"); setExecutable(true, false)
+    }
+
+    @Test fun gracefulStopIsShownAfterReconnectCanBeCancelledAndKeepsImmediateStop(): Unit = LocalSshd().use { sshd ->
+        FakeBoard().use { board ->
+            install(sshd, "echo '${board.url}'")
+            SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+            board.active = true
+            board.cards.clear()
+            board.cards += card(7, "running", "Current PR")
+            board.cards += card(8, "queued", "Later")
+            val model = NightshiftViewModel(app)
+            model.setEnabled(true)
+            ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { it.setContent {
+                    val state by model.state.collectAsState()
+                    de.fgna.pocketdev.ui.PocketDevTheme {
+                        androidx.compose.runtime.CompositionLocalProvider(de.fgna.pocketdev.ui.LocalNightshiftShown provides true) {
+                            NightshiftScreen(model, state, emptyList(), {}, {})
+                        }
+                    }
+                } }
+                fun waitFor(text: String) = compose.waitUntilAtLeastOneExists(hasText(text), 90_000)
+                fun await(condition: () -> Boolean) = compose.waitUntil(90_000) {
+                    compose.onAllNodes(isRoot()).fetchSemanticsNodes()
+                    condition()
+                }
+                fun click(text: String) {
+                    waitFor(text)
+                    compose.onNodeWithText(text).performClick()
+                }
+                model.refresh()
+                click("Stop after this PR")
+                waitFor("Stopping after current PR")
+                await { !model.state.value.acting }
+                compose.onNodeWithText("Stop run").assertIsEnabled()
+                assertEquals("/api/run", board.requests.single().first)
+                assertEquals("run-1", board.requests.single().second.getString("id"))
+                assertTrue(board.requests.single().second.getBoolean("stop_after_pr"))
+                assertTrue(model.state.value.board!!.active)
+                assertEquals(Column.QUEUED, model.state.value.board!!.items.last().column)
+                // A fresh model reads the runner's request rather than relying on local UI state.
+                val reconnected = NightshiftViewModel(app)
+                reconnected.refresh()
+                await { reconnected.state.value.board?.stopAfterPr == true }
+                click("Cancel stop after this PR")
+                await { !model.state.value.acting && model.state.value.board?.stopAfterPr == false }
+                assertFalse(board.requests[1].second.getBoolean("stop_after_pr"))
+                click("Stop run")
+                waitFor("No run is active")
+                assertFalse(board.requests[2].second.getBoolean("start"))
+                compose.onNodeWithText("Stop after this PR").assertDoesNotExist()
+                compose.onNodeWithText("Cancel stop after this PR").assertDoesNotExist()
+            }
+        }
+    }
+
+    @Test fun plannedStopKeepsSuccessfulAndBlockedResultsSeparateFromTheRunRequest() = FakeBoard().use { fake ->
+        for (outcome in listOf("merged", "stopped")) {
+            fake.active = false
+            fake.stopAfterPr = true
+            fake.ended = "Stopped after current PR."
+            fake.cards.clear()
+            fake.cards += card(7, outcome, "Current PR").put("note", if (outcome == "stopped") "GitHub does not allow the merge." else "")
+            fake.cards += card(8, "queued", "Later")
+            val board = NightshiftBoard.parse(fake.state(), "Run ended: Stopped after current PR.")
+            assertFalse(board.active)
+            assertFalse(board.stopAfterPr)
+            assertEquals("Stopped after current PR.", board.whyEnded)
+            assertEquals(if (outcome == "merged") Column.MERGED else Column.STOPPED, board.items.first().column)
+            assertEquals(Column.QUEUED, board.items.last().column)
+            assertEquals(1, board.stoppedToday) // the planned stop adds no failed item
+        }
     }
 
     @Test
@@ -576,12 +658,16 @@ class NightshiftTest {
     }
 
     @Test fun queuePositionsAndRevisionSurviveParsingWithoutFiltering() {
-        val json = JSONObject().put("queue_revision", "saved-order").put("cards", JSONArray()
+        val json = JSONObject().put("queue_revision", "saved-order")
+            .put("run", JSONObject().put("active", true).put("id", "current-run").put("stop_after_pr", true))
+            .put("cards", JSONArray()
             .put(card(8, "queued", "First").put("repo", "example/other").put("queue_position", 0))
             .put(card(3, "queued", "Second").put("queue_position", 1))
             .put(card(1, "running", "Already running").put("queue_position", JSONObject.NULL)))
         val parsed = NightshiftBoard.parse(json, "")
         assertEquals("saved-order", parsed.queueRevision)
+        assertEquals("current-run", parsed.runId)
+        assertTrue(parsed.active && parsed.stopAfterPr)
         assertEquals(listOf(0, 1, null), parsed.items.map { it.queuePosition })
         assertEquals(1, parsed.listed.single { it.repository == "me/app" && it.column == de.fgna.pocketdev.nightshift.Column.QUEUED }.queuePosition)
     }
@@ -704,6 +790,7 @@ class NightshiftTest {
               until [ -s "@HOME/pid" ]; do sleep 0.02; done; } ;; esac
         """.trimIndent().replace("@", at))
         tool("gh", """case "@*" in auth*) exit 1 ;; *contents*) echo '[{"name":"gradlew"},{"name":"app"}]' ;; *) echo '[]' ;; esac""".replace("@", at))
+        tool("codex", "exit 1") // The installed board reads quota without using a real agent or account.
         tool("loginctl", "echo no")
         // The login shell finds the tools too.
         for (profile in listOf(".profile", ".bashrc", ".zshenv")) File(sshd.home, profile).writeText("export PATH=\"${at}HOME/tools:${at}PATH\"\n")

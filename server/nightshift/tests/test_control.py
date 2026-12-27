@@ -304,7 +304,7 @@ def test_board_state_while_a_run_waits(world):
     _, found = make(world)
     with cli.locked(world.data):
         (world.data / "status").write_text("waiting until 02:10")
-        assert found.state()["run"] == {"active": True, "status": "waiting until 02:10"}
+        assert found.state()["run"] == {"active": True, "status": "waiting until 02:10", "id": "", "stop_after_pr": False}
     assert found.state()["run"]["status"] == "", "nothing is queued"
     world.gh.add_label("o/r", 7, "nightshift")
     for left, shown in (("waiting until 02:10", "Ended unexpectedly at: waiting until 02:10"),
@@ -312,7 +312,7 @@ def test_board_state_while_a_run_waits(world):
                         ("Time limit reached; 1 item(s) stay queued.", "Time limit reached; 1 item(s) stay queued."),
                         ("Finished. Nothing else is queued.", ""), ("", "")):  # queued only after the run
         (world.data / "status").write_text(left)
-        assert found.state(fresh=True)["run"] == {"active": False, "status": shown}
+        assert found.state(fresh=True)["run"] == {"active": False, "status": shown, "id": "", "stop_after_pr": False}
 
 
 def test_remove_keeps_everything_else(tmp_path, monkeypatch):

@@ -121,6 +121,11 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
 
     fun start(start: Boolean) = act("/api/run", JSONObject().put("start", start), if (start) STARTING else "Stopping. Unfinished work is saved first.", waitMs = 2_500)
 
+    fun stopAfterPr(wanted: Boolean) = act(
+        "/api/run", JSONObject().put("id", _state.value.board?.runId.orEmpty()).put("stop_after_pr", wanted),
+        if (wanted) "The run will stop after the current PR." else "The run will continue with the queue.",
+    )
+
     fun setNightly(at: String) = act("/api/nightly", JSONObject().put("at", at), if (at.isEmpty()) "The nightly start is off." else "A run starts every night at $at.")
 
     fun setSpare(on: Boolean) =

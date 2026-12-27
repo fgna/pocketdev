@@ -173,6 +173,10 @@ class Board:
         recent = [r for r in last.values() if r["at"] >= since]
         failed = {(r["repo"], r["number"]) for r in recent if r["outcome"] == "error"}  # not again on the same day
         waiting = any(c["column"] == "queued" and (c["repo"], c["number"]) not in failed for c in found)
+        with control.run_state(self.data) as state:
+            active = run_active(self.data)
+            run = {"active": active, "status": self.status(active, waiting), "id": state.get("id", ""),
+                   "stop_after_pr": active and state.get("stop_after_pr", False)}
         return {"version": PAGE.parents[1].name, "cards": found, "errors": list(dict.fromkeys(errors)), "queue_revision": revision,
                 "steps": sorted(left, key=lambda s: s["repo"]),
                 "repos": list(self.cfg.repos), "quota": self.quota.overview(),
@@ -182,7 +186,7 @@ class Board:
                                   "review_model": getattr(self.cfg, name).review_model,
                                   "models": getattr(self.cfg, name).models} for name in SUBSCRIPTIONS},
                 "results": results(last.values()),
-                "run": {"active": active, "status": self.status(active, waiting)},
+                "run": run,
                 "day": {name: sum(r["outcome"] == name for r in recent) for name in ("merged", "stopped")}}
 
     def spare(self, waiting: bool, active: bool) -> dict:
@@ -364,7 +368,10 @@ def server(cfg, gh, data: Path) -> ThreadingHTTPServer:
         choose_reset(data, get(body, "agent", str), get(body, "day", int), get(body, "at", str), get(body, "zone", str))
 
     def run(body: dict) -> None:
-        (control.start if get(body, "start", bool) else control.stop)(data)
+        if "stop_after_pr" in body:
+            control.stop_after(data, get(body, "id", str), get(body, "stop_after_pr", bool))
+        else:
+            (control.start if get(body, "start", bool) else control.stop)(data)
 
     def nightly(body: dict) -> None:
         control.set_nightly(data, get(body, "at", str))

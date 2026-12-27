@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 import traceback
+import uuid
 from collections import Counter
 from concurrent.futures import Future, ThreadPoolExecutor, wait as wait_for
 from contextlib import contextmanager
@@ -19,7 +20,7 @@ from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 
-from nightshift import board as board_mod, config as config_mod, proc, queue as queue_mod
+from nightshift import board as board_mod, config as config_mod, control, proc, queue as queue_mod
 from nightshift.agents import Agent, AgentError, Unavailable, sandbox_problem
 from nightshift.config import OPENCODE
 from nightshift.control import watch_clock
@@ -139,9 +140,9 @@ def queue(cfg, gh, only: str = "", echo=print) -> list[tuple[str, dict]]:
     return [(slug, entry) for slug, entry in found if not only or slug == only]
 
 
-def wait(until: float) -> None:
-    while (left := until - time.time()) > 0:
-        time.sleep(min(left, 60))  # short steps, because the host may have been asleep
+def wait(until: float, stopped=lambda: False) -> None:
+    while (left := until - time.time()) > 0 and not stopped():
+        time.sleep(min(left, 1))
 
 
 @contextmanager
@@ -171,18 +172,32 @@ def run(cfg, gh, data: Path, only: str = "", echo=print, spare: bool = False) ->
             echo("Another run is active.")
             return 1
 
+        with control.run_state(data) as state:
+            state.clear()
+            state.update(id=uuid.uuid4().hex, stop_after_pr=False, ending=False)
+        (data / "status").write_text("")
+
         def say(text: str) -> None:
             (data / "status").write_text(text.strip())  # for the board
             echo(text)
 
         ahead = Ahead()
+        completed = False
         try:
-            return work(cfg, gh, data, only, say, spare, ahead)
+            result = work(cfg, gh, data, only, say, spare, ahead)
+            completed = True
+            return result
         except KeyboardInterrupt:
             (data / "status").write_text("Run ended: Stopped, or the server shut down.")
             raise
         finally:
+            with control.run_state(data) as state:
+                state["ending"] = True
+                planned = completed and result == 0 and state["stop_after_pr"]
             ahead.stop()
+            if planned:
+                control.set_spare(data, control.spare(data)["on"], control.PAUSE)
+                say("Run ended: Stopped after current PR.")
 
 
 def work(cfg, gh, data: Path, only: str, echo, spare: bool, ahead: Ahead) -> int:
@@ -197,6 +212,14 @@ def work(cfg, gh, data: Path, only: str, echo, spare: bool, ahead: Ahead) -> int
         echo(f"{WARNING}{problem}")
     known: dict[tuple, dict] = {}  # recorded before any result is known, so the report cannot cherry-pick
     finished: dict[tuple, str] = {}
+    retry: tuple[str, int] | None = None  # an interrupted item may still use a free fallback after a stop request
+
+    def ended() -> bool:
+        with control.run_state(data) as state:
+            if not state["stop_after_pr"]:
+                return False
+            state["ending"] = True  # cancellation cannot overtake the committed boundary
+        return True
 
     def waiting(slug: str, entry: dict) -> bool:
         outcome = finished.get((slug, entry["number"]))
@@ -221,17 +244,21 @@ def work(cfg, gh, data: Path, only: str, echo, spare: bool, ahead: Ahead) -> int
     def begin_next(current: Item) -> None:
         """Called when the tests of the current item start. Another repository goes first, because there the changes
         cannot conflict. Whatever names the current item probably builds on it."""
-        if ahead.item or not ahead.allowed or time.time() >= deadline:
+        if ahead.item or not ahead.allowed or time.time() >= deadline or control.stopping(data):
             return
         quota.refresh(60)
         for slug, entry in sorted(queued(), key=lambda pair: pair[0] == current.slug):
             named = f"#{entry['number']} {entry.get('body')}"
             if (slug != current.slug or not re.search(rf"#{current.number}\b", named)) and fits(entry):
-                ahead.start(prepare(cfg, gh, data, quota, slug, entry,
-                                    lambda text: echo(f"  meanwhile #{entry['number']}: {text.strip()}")))
+                with control.run_state(data) as state:
+                    if not state["stop_after_pr"]:
+                        ahead.start(prepare(cfg, gh, data, quota, slug, entry,
+                                            lambda text: echo(f"  meanwhile #{entry['number']}: {text.strip()}")))
                 return
 
     while True:
+        if not retry and ended():
+            return 0
         items = queued()
         if not items:
             for key in known.keys() - finished.keys():
@@ -252,7 +279,16 @@ def work(cfg, gh, data: Path, only: str, echo, spare: bool, ahead: Ahead) -> int
         if not ahead.item and (slug, entry) != items[0]:
             echo(f"{items[0][0]}#{items[0][1]['number']} needs more than is left now, so another item goes first.")
         try:
-            item, begun = ahead.take() if ahead.item else (prepare(cfg, gh, data, quota, slug, entry, echo), None)
+            with control.run_state(data) as state:
+                if state["stop_after_pr"]:
+                    found = next((i for i in items if (i[0], i[1]["number"]) == retry), None)
+                    if not found:
+                        retry = None
+                        continue
+                    slug, entry = found
+                taking = ahead.item and (ahead.item.slug, ahead.item.number) == (slug, entry["number"])
+                item, begun = ahead.take() if taking else (prepare(cfg, gh, data, quota, slug, entry, echo), None)
+                retry = None
             if begun:
                 echo(f"{slug} #{entry['number']}: {entry['title']}")
             item.echo, item.testing, item.alone = echo, partial(begin_next, item), ahead.alone
@@ -261,9 +297,12 @@ def work(cfg, gh, data: Path, only: str, echo, spare: bool, ahead: Ahead) -> int
             echo(f"  {exc}")
             if exc.provider:
                 quota.block(exc.provider, exc.until)
+                retry = (slug, entry["number"])
+            elif ended():
+                return 0
             elif exc.until < deadline:
                 echo(f"  waiting until {datetime.fromtimestamp(exc.until).astimezone():%H:%M %Z}")
-                wait(exc.until + 60)
+                wait(exc.until + 60, partial(control.stopping, data))
             else:
                 echo(f"Run ended: {exc} {left}")
                 return 1

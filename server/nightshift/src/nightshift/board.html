@@ -51,7 +51,7 @@ section[hidden] { display: none; }
 .primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
 textarea { width: 100%; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line);
   border-radius: 10px; padding: 10px 12px; margin-top: 4px; }
-#run { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 16px 0; }
+#run { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 16px 0; }
 #run p { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
 #run button { flex: none; }
 input[type=time] { flex: 0 1 220px; min-width: 0; }
@@ -77,7 +77,7 @@ input[type=time] { flex: 0 1 220px; min-width: 0; }
   </div>
   <nav role="tablist" aria-label="Columns"></nav>
 </header>
-<div id="run"><p></p><button></button></div>
+<div id="run"><p></p><button></button><button id="stop-after"></button></div>
 <details id="agents"><summary></summary>
   <label>Implements <select id="implementer"></select></label>
   <label>Reviews <select id="reviewer"></select></label>
@@ -158,13 +158,23 @@ function drawAgents() {
   $("#spare").checked = state.spare.on;
 }
 function drawRun() {
-  const {active, status} = state.run, button = $("#run button");
+  const {active, status, id, stop_after_pr} = state.run, button = $("#run button"), after = $("#stop-after");
   const night = state.nightly ? `Next run tonight at ${state.nightly}` : "No run is active";
-  $("#run p").textContent = active ? status || "Running" : [night, status && `Last run: ${status}`, state.spare.note.replace("{at}",
+  $("#run p").textContent = active ? [stop_after_pr && "Stopping after current PR", status || "Running"].filter(Boolean).join(". ") : [night, status && `Last run: ${status}`, state.spare.note.replace("{at}",
     new Date(state.spare.at * 1000).toLocaleString([], {weekday: "short", hour: "2-digit", minute: "2-digit"}))].filter(Boolean).join(". ");
   button.textContent = active ? "Stop" : "Start now";
   button.className = active ? "" : "primary";
   button.disabled = false;
+  after.hidden = !active;
+  after.disabled = false;
+  after.textContent = stop_after_pr ? "Cancel stop after this PR" : "Stop after this PR";
+  after.onclick = async () => {
+    after.disabled = true;
+    try {
+      await call("/api/run", {id, stop_after_pr: !stop_after_pr});
+      await load(false);
+    } catch (error) { say(error.message); after.disabled = false; }
+  };
   button.onclick = async () => {
     button.disabled = true;
     try {

@@ -4,7 +4,7 @@ import fcntl
 import pytest
 from conftest import APPROVE, sh
 
-from nightshift import board, cli, config
+from nightshift import board, cli, config, control
 from nightshift.github import GitHubError
 from nightshift.records import record
 
@@ -82,9 +82,14 @@ def test_running_item_is_untouched_and_hidden_repository_slots_are_preserved(wor
     record(world.data, "o/r", {"number": 7}, "started")
     with (world.data / "lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        with control.run_state(world.data) as run:
+            run.update(id="current-run", stop_after_pr=True, ending=False)
         move(found, 8, 1)  # one global position, even when the phone filters out o/other
         assert snapshot(found)[0] == [9, 8, 10]
         state = found.state()
+        assert state["queue_revision"]
+        assert state["run"]["active"] and state["run"]["stop_after_pr"]
+        assert state["run"]["id"] == "current-run"
         assert next(c for c in state["cards"] if c["number"] == 7)["column"] == "running"
         with pytest.raises(ValueError, match="queued"):
             found.move("o/r", 7, 1, state["queue_revision"])
