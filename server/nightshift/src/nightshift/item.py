@@ -484,9 +484,9 @@ class Item:
 
     def review(self, task: str, base: str) -> Verdict:
         self.still_open()
-        name = self.reviewer
+        self.git.pristine(self.head)  # the last test may have run on the base branch
         self.echo(f"  {self.review_name()} is reviewing")
-        diff, earlier = self.git.diff(base, self.head), ""
+        name, diff, earlier = self.reviewer, self.git.diff(base, self.head), ""
         if self.reviewed[0] == base:
             since = self.git.diff(self.reviewed[1], self.head)
             earlier = prompts.earlier_review(self.reviewed[2], since if len(since) < len(diff) else "")
