@@ -67,15 +67,12 @@ class OverviewSummaryTest {
         File(folder, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    @Test fun oneSentenceSaysWhatMatters() {
+    /** #390: a number above the rows only raises the question which of them it counts. */
+    @Test fun aSentenceIsOnlyThereIfNoRowNeedsAnything() {
         fun headline(vararg projects: ProjectOverview) = OverviewSummary.of(projects.toList()).headline
         assertEquals("No projects yet", headline())
         assertEquals("Everything is up to date", headline(*current.toTypedArray()))
-        assertEquals("1 project has something new", headline(build, offline, current[0]))
-        assertEquals("2 projects have something new", headline(build, several))
-        assertEquals("2 projects need attention", headline(build, blocked))
-        assertEquals("1 project is unclear", headline(offline, current[0]))
-        assertEquals("Checking…", headline(project("new", null, error = "Not checked yet").copy(checking = true), current[0]))
+        for (open in listOf(build, several, blocked, offline)) assertEquals(null, headline(open, current[0]))
     }
 
     @Test fun aLineNamesTheReasonAndTheApp() {
@@ -94,7 +91,7 @@ class OverviewSummaryTest {
         compose.setContent {
             PocketDevTheme { OverviewContent(OverviewState(listOf(current[0], build, several, offline, current[1], current[2])), {}, { opened += it }, { id, app -> got += id to app }, {}, {}, { _, _ -> }, {}, {}) }
         }
-        compose.onNodeWithText("2 projects have something new").assertExists()
+        compose.onAllNodes(hasText("something new", substring = true)).assertCountEquals(0)
         // Each project that needs it, and none of the others.
         compose.onAllNodes(SemanticsMatcher.expectValue(SuggestedKey, true)).assertCountEquals(2)
         compose.onAllNodes(hasText("Get APK") and hasClickAction()).assertCountEquals(2)
@@ -187,7 +184,6 @@ class OverviewSummaryTest {
         compose.onAllNodes(SemanticsMatcher.expectValue(SuggestedKey, true)).assertCountEquals(3)
         for (button in listOf("Check branch", "Push branch", "Pull main")) compose.onNodeWithText(button).performClick()
         assertEquals(rows.take(3).map { it.projectId to it.steps!!.branch }, done)
-        assertEquals("1 project has something new", OverviewSummary.of(listOf(rows[0])).headline)
     }
 
     /** #328 */

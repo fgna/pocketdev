@@ -114,7 +114,6 @@ class SeveralAppsTest {
             waitFor(hasText("Latest APK is installed", substring = true))
             compose.onNode(hasText("Open APK")).assertDoesNotExist()
             click(hasText("Overview") and hasClickAction())
-            waitFor(hasText("1 project is unclear"))
             waitFor(hasText("Radar: The installed version has an unknown origin"))
             picture("a4-overview")
         }

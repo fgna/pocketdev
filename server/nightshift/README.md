@@ -212,14 +212,14 @@ board_host = "192.168.1.2"
 
 ## Limits
 
-- Agents and tests receive no GitHub token and no `gh` login through their environment. Claude also runs in its sandbox. **Your test and setup commands, and Codex when reading files, are not isolated from the rest of your account.** Use a separate host user if that matters to you.
+- Agents and tests receive no GitHub token and no `gh` login through their environment. Global Git settings that they save stay in the folder of the item. Claude also runs in its sandbox. **Your test and setup commands, and Codex when reading files, are not isolated from the rest of your account.** Use a separate host user if that matters to you.
 - Claude's sandbox blocks the network and writes outside the worktree. Use `setup` for downloads, and `agent_write` or `agent_domains` where the agent needs more.
 - If an agent reaches its limit in the middle of an issue, or you stop the run, the unfinished edits are pushed to its branch and the next attempt continues there. In other pull requests they are discarded.
 - Tests, reviews and merges run one after another. An agent works ahead on at most one more item. There is no dependency handling, except that an item whose text names the current one waits for it.
 
 ## When this project counts as a success
 
-The goal is to merge at least 80 % of 20 or more items across several repositories without help. `nightshift report` gives two rates. The first includes all merges, even those finished by the owner on the board. The second counts merges without a recorded stop. A stop before `--since` still counts. Automatic corrections and quota waits do not count as stops. Both rates exclude withdrawn items, such as those closed while Nightshift worked on them. Items without a result, for example from an interrupted run, are named separately and not counted. The log cannot tell whether someone helped outside Nightshift.
+The goal is to merge at least 80 % of 20 or more items across several repositories without help. `nightshift report` gives two rates. The first includes all merges, even those finished by the owner on the board. The second counts merges without a recorded stop. A stop before `--since` still counts. Automatic corrections and quota waits do not count as stops. Both rates exclude withdrawn items, such as those closed while Nightshift worked on them. Items without a result, for example from an interrupted run or because no capacity was left, are named separately and not counted. The log cannot tell whether someone helped outside Nightshift.
 
 No new features are added before that. If the goal is missed, the project ends.
 

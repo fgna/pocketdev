@@ -115,10 +115,9 @@ internal fun OverviewContent(
                 item(key = "summary") {
                     Column(modifier = Modifier.padding(top = 16.dp, bottom = 4.dp)) {
                         // Until the first check has ended, "No projects yet" could be wrong.
-                        Text(
-                            if (state.projects.isEmpty() && state.refreshing) "Checking…" else summary.headline,
-                            style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() },
-                        )
+                        if (state.projects.isNotEmpty() || !state.refreshing) summary.headline?.let {
+                            Text(it, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
+                        }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             val oldest = state.projects.mapNotNull { it.checkedAtMs }.minOrNull()
                             Text(
