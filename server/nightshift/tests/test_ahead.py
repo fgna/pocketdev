@@ -141,3 +141,18 @@ sys.exit(cli.main(["run"]))
     assert sorted(with_both) == [7, 8]
     assert world.show("nightshift/issue-7:first") == "all" and world.show("nightshift/issue-8:second") == "half"
     assert not list((world.data / "logs").glob("*/tree")) and not control.run_active(world.data)
+
+
+@pytest.mark.parametrize("first, order", [(None, [7, 9, 8]), (8, [7, 8, 9])])
+def test_another_repository_goes_first_unless_something_was_moved_up(world, monkeypatch, first, order):
+    for number in (7, 8, 9):
+        world.gh.add(number)
+    if first:
+        world.gh.add_label("o/r", 7, "nightshift-next")
+        world.gh.add_label("o/r", first, "nightshift-next")
+    queue = world.gh.queue
+    monkeypatch.setattr(world.gh, "queue", lambda slug, label: [
+        i for i in queue(slug, label) if (i["number"] == 9) == (slug == "o/other")])
+    world.repo += f'[repos."o/other"]\n{world.repo}'
+    world.run(claude=[{"shell": f"echo x > {name}"} for name in "abc"], codex=[APPROVE] * 3)
+    assert [r["number"] for r in cli.records(world.data) if r["outcome"] == "merged"] == order
