@@ -112,6 +112,37 @@ class OverviewSummaryTest {
         compose.onNodeWithText("Build · open").assertExists()
     }
 
+    @Test fun installPendingOpensTheUrgentAppsVerifiedDownload() {
+        val apk = "/cache/radar.apk"
+        val downloaded = several.copy(
+            localApk = "/cache/weather.apk",
+            apps = several.apps.map { if (it.app == radar) it.copy(localApk = apk) else it },
+        )
+        var row by mutableStateOf(downloaded)
+        val opened = mutableListOf<Pair<String, String>>()
+        val retrieved = mutableListOf<Pair<String, ApkApp?>>()
+        compose.setContent {
+            PocketDevTheme {
+                OverviewContent(
+                    OverviewState(listOf(row)), {}, {}, { id, app -> retrieved += id to app }, {}, {}, { _, _ -> }, {}, {},
+                    onOpenApk = { id, path -> opened += id to path },
+                )
+            }
+        }
+        compose.onNode(hasText("Open APK") and SemanticsMatcher.expectValue(SuggestedKey, true)).performClick()
+        assertEquals(listOf("weather" to apk), opened)
+        assertEquals(emptyList<Pair<String, ApkApp?>>(), retrieved)
+
+        // The selected app's download cannot stand in for the urgent app's missing download.
+        row = downloaded.copy(apps = several.apps)
+        compose.onNodeWithText("Open APK").assertDoesNotExist()
+        compose.onNode(hasText("Get APK") and SemanticsMatcher.expectValue(SuggestedKey, true)).performClick()
+        assertEquals(listOf("weather" to radar), retrieved)
+
+        row = downloaded.copy(apps = downloaded.apps.map { it.copy(install = done) })
+        compose.onAllNodes(SemanticsMatcher.expectValue(SuggestedKey, true)).assertCountEquals(0)
+    }
+
     /** #287 */
     @Test fun whatRunsIsShownInsteadOfAnAction() {
         val stages = ApkWorkflow().with(ApkStage.CHECK, StageStatus.PASSED).with(ApkStage.BUILD, StageStatus.RUNNING)

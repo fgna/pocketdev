@@ -391,6 +391,10 @@ private fun PocketDevInteractiveApp(
                 onNavigate = ::navigate,
                 onOpen = { id -> leaveFor { vm.selectProject(id) } },
                 onGetApk = { id, app -> leaveFor { vm.getApkFor(id, app) } },
+                onOpenApk = { id, path ->
+                    vm.selectProject(id)
+                    scope.launch { openApk(context, path) }
+                },
                 onUpdateServer = { id -> leaveFor { vm.updateServerFor(id) } },
                 onChecks = { id -> checksFromOverview = true; checksProjectId = id },
                 onBranch = { id, branch ->

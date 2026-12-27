@@ -3,7 +3,7 @@ package de.fgna.pocketdev.overview
 import de.fgna.pocketdev.project.ApkApp
 
 /** A project in one line: what is new, and the action next to it. [app] is set if this is about one of several apps. */
-data class OverviewLine(val reason: String, val action: Suggestion, val app: ApkApp? = null)
+data class OverviewLine(val reason: String, val action: Suggestion, val app: ApkApp? = null, val localApk: String? = null)
 
 /** Its most urgent app decides for a project with several ones. */
 val ProjectOverview.line: OverviewLine
@@ -20,7 +20,7 @@ val ProjectOverview.line: OverviewLine
         }
         // Only the stages after Sync belong to one app.
         val about = urgent?.app?.takeIf { own.error == null && steps != null && steps.sync.state == StepState.CURRENT && own.status != OverviewStatus.SERVER }
-        return OverviewLine(if (about == null) reason else "${about.name}: $reason", own.suggestion(), urgent?.app)
+        return OverviewLine(if (about == null) reason else "${about.name}: $reason", own.suggestion(), urgent?.app, own.localApk)
     }
 
 /** The projects in the order in which they matter; each group keeps the chosen order. */
