@@ -117,6 +117,9 @@ def test_a_new_failure_of_a_red_check_is_never_merged(ruled):
 @pytest.mark.parametrize("line, name", [
     ("WorkspaceTest > opens FAILED", "WorkspaceTest > opens FAILED"),
     ("BUILD FAILED in 3m 53s", "BUILD FAILED in"),
+    ("BUILD FAILED in 5m", "BUILD FAILED in"),
+    ("BUILD FAILED in 1h 2m 3s", "BUILD FAILED in"),
+    ("BUILD FAILED in 900ms", "BUILD FAILED in"),
     ("FAILED tests/test_a.py::test_b - assert 1 == 2", "FAILED tests/test_a.py::test_b"),
     ("tests/test_a.py::test_b FAILED   [ 50%]", "tests/test_a.py::test_b FAILED"),
     ("  \x1b[31m✘\x1b[0m  3 [chromium] › a.spec.ts:3:1 › opens (1.2s)", "✘ [chromium] › a.spec.ts › opens"),

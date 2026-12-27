@@ -42,7 +42,7 @@ class Rules:
 
 FAILURE = re.compile(r"\bFAILED\b(?! \()|^\s*[✕✖✘×●]|^\s*(--- )?FAIL\b|^\s*ERROR\b|^\s*not ok\b")
 # What differs from run to run: durations, line numbers, progress, counters and pytest's messages.
-CHANGING = re.compile(r"\(?\b([\d.]+m )?[\d.]+ ?m?s\b\)?|:\d+(:\d+)?|\[ *\d+%\]|"
+CHANGING = re.compile(r"\(?\b[\d.]+ ?(ms|[hms])\b( \d+ ?(ms|[ms])\b)*\)?|:\d+(:\d+)?|\[ *\d+%\]|"
                       r"(?<=not ok )\d+|(?<=[✕✖✘×●]) *\d+(?= )")
 
 
