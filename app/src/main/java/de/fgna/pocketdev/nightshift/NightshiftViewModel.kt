@@ -34,7 +34,7 @@ data class NightshiftState(
     val version: String = "",
     val message: String? = null,
     val error: String? = null,
-    /** Tells with a notification when a run has ended. */
+    val openQueue: Boolean = false,
     val notify: Boolean = true,
     /** A task for a chat outside Nightshift, until the owner has read it. */
     val task: String? = null,
@@ -61,6 +61,8 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _state = MutableStateFlow(NightshiftState(prefs.getBoolean(KEY_ENABLED, false), prefs.getString(KEY_SERVER, null), notify = prefs.getBoolean(KEY_NOTIFY, true)))
     val state = _state.asStateFlow()
+
+    fun requestQueue(open: Boolean) = _state.update { it.copy(openQueue = open) }
 
     fun setEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_ENABLED, enabled).apply()

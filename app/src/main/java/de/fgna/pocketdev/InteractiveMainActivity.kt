@@ -95,9 +95,16 @@ class InteractiveMainActivity : ComponentActivity() {
     /** A notification about Nightshift was tapped. */
     private var openNightshift by mutableStateOf(false)
 
+    private fun handleNightshift(intent: Intent) {
+        if (intent.hasExtra(NightshiftWatch.EXTRA_OPEN)) {
+            nightshift.requestQueue(intent.getBooleanExtra(NightshiftWatch.EXTRA_QUEUE, false))
+            openNightshift = true
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.hasExtra(NightshiftWatch.EXTRA_OPEN)) openNightshift = true
+        handleNightshift(intent)
     }
 
     override fun onStart() {
@@ -109,7 +116,7 @@ class InteractiveMainActivity : ComponentActivity() {
         // Consistent insets and readable system bar icons in light and dark mode on every Android version.
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null && intent.hasExtra(NightshiftWatch.EXTRA_OPEN)) openNightshift = true
+        if (savedInstanceState == null) handleNightshift(intent)
         // Every screen draws behind the button bar; without this Android tints it with a color of its own.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) window.isNavigationBarContrastEnforced = false
         setContent {
@@ -248,7 +255,7 @@ private fun PocketDevInteractiveApp(
         }
     }
 
-    val tellsAboutRun = nightshiftState.enabled && nightshiftState.notify && nightshiftState.board?.active == true
+    val tellsAboutRun = nightshiftState.enabled && nightshiftState.notify && nightshiftState.board?.let { it.active || it.spare.on } == true
     LaunchedEffect(tellsAboutRun) {
         if (tellsAboutRun && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED

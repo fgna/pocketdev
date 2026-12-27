@@ -283,7 +283,7 @@ internal fun NightshiftPage(
             PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth().toggleable(nightshift.notify, role = Role.Switch, onValueChange = onNotify)) {
                 Row(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Notify when a run has ended", style = MaterialTheme.typography.titleMedium)
+                        Text("Notify when runs finish or capacity may go unused", style = MaterialTheme.typography.titleMedium)
                         Text("Looks at the server about every 15 minutes. Android may delay it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Switch(checked = nightshift.notify, onCheckedChange = null)
