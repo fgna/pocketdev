@@ -56,6 +56,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -409,7 +410,7 @@ internal fun WaitingCard(item: BoardItem, acting: Boolean, suggested: Boolean, v
         }
     }
     if (item.note.isNotBlank()) Text(
-        item.note, style = MaterialTheme.typography.bodyMedium,
+        AnnotatedString(item.note), style = MaterialTheme.typography.bodyMedium,
         maxLines = if (details) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis,
     )
     if (details) {
