@@ -12,7 +12,7 @@ from nightshift import proc, prompts
 from nightshift.agents import Agent, AgentError, Unavailable, Verdict, parse_verdict
 from nightshift.checks import ERROR, FILE, Check, Rules, condensed, failures, parse
 from nightshift.config import EFFORTS, PROTECTED, PROVIDERS, Config, RepoConfig
-from nightshift.github import has_label
+from nightshift.github import GitHubError, has_label
 
 TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
 CLOSES = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#(\d+)\b", re.I)
@@ -166,6 +166,15 @@ class Item:
                        f"{self.head[:12]} after {self.corrections} correction(s).")
         self.merge(base)
 
+    def still_open(self) -> None:
+        """Someone may have solved it another way meanwhile."""
+        try:
+            is_open = self.gh.issue(self.slug, self.number)["state"] == "open"
+        except GitHubError:
+            return  # not worth losing the work
+        if not is_open:
+            raise Stop("withdrawn", f"#{self.number} was closed during the work.")
+
     # --- reading the task ---
 
     def load(self) -> tuple[str, str, str]:
@@ -315,6 +324,7 @@ class Item:
         self.stronger = max(self.stronger, same)
 
     def correct(self, task: str, base: str, code: str, reason: str, problem: str) -> None:
+        self.still_open()
         self.count(code, reason, problem)
         self.echo(f"  {reason.lower()}: correction {self.corrections}")
         self.git.pristine(self.head)
@@ -444,6 +454,7 @@ class Item:
         return ""
 
     def review(self, task: str, base: str) -> Verdict:
+        self.still_open()
         name = self.reviewer
         self.echo(f"  {self.review_name()} is reviewing")
         diff, earlier = self.git.diff(base, self.head), ""
@@ -507,6 +518,7 @@ class Item:
             self.gh.ready(self.slug, number)
         deadline = time.monotonic() + self.config.merge_wait_minutes * 60
         while True:
+            self.still_open()
             pull = self.gh.pull(self.slug, number)
             if pull["state"] != "open":
                 raise Stop("github", "The pull request was closed during the run.")

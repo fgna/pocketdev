@@ -44,6 +44,8 @@ def process(cfg, gh, data: Path, quota: Quota, slug: str, entry: dict, echo=prin
         item.deliver()
     except Stop as stop:
         outcome, code, reason, details = "stopped", stop.code, stop.reason, stop.details
+        if code == "withdrawn":
+            outcome = code
     except (GitHubError, GitError) as exc:
         outcome, code, reason = "error", "github", str(exc)  # stays queued for the next run
     except Unavailable as exc:
@@ -66,6 +68,8 @@ def process(cfg, gh, data: Path, quota: Quota, slug: str, entry: dict, echo=prin
             gh.comment(slug, pull, f"**Nightshift merged this.** {item.checks}\n{left}{notes}\n\n{MARKER}")
             close_merged(gh, cfg.label, slug, number, item.branch)
             leave_steps(gh, slug, pull, steps)
+        elif outcome == "withdrawn" and pull and pull != number:
+            gh.comment(slug, pull, f"**Nightshift stopped:** {reason} This PR stays as it is.\n\n{MARKER}")
         elif outcome == "stopped":
             text = f"**Nightshift stopped:** {reason.replace('@', '@' + chr(0x200b))}\n"
             if details:
