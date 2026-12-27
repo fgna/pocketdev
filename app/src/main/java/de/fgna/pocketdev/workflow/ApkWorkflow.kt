@@ -8,7 +8,7 @@ enum class ApkStage(val label: String) {
     BUILD("Build"),
     RETRIEVE("Retrieve APK"),
     /** Only in a run of its own, see [ApkWorkflow.serverUpdate]. */
-    UPDATE("Update server"),
+    UPDATE("Run update"),
 }
 
 enum class StageStatus { PENDING, RUNNING, PASSED, REUSED, SKIPPED, FAILED, CANCELLED }

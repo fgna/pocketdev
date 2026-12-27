@@ -22,6 +22,7 @@ import de.fgna.pocketdev.project.ApkApp
 import de.fgna.pocketdev.ssh.SshProfile
 import de.fgna.pocketdev.ui.PocketDevTheme
 import de.fgna.pocketdev.ui.SuggestedKey
+import de.fgna.pocketdev.failureInWords
 import de.fgna.pocketdev.workInWords
 import de.fgna.pocketdev.workflow.ApkStage
 import de.fgna.pocketdev.workflow.ApkWorkflow
@@ -145,7 +146,7 @@ class OverviewSummaryTest {
         val stages = ApkWorkflow().with(ApkStage.CHECK, StageStatus.PASSED).with(ApkStage.BUILD, StageStatus.RUNNING)
         val busy = CommandUiState(command = "", running = true)
         assertEquals("Getting APK: Build", workInWords(busy, ArtifactDownloadState(), stages))
-        assertEquals("Updating server", workInWords(busy, ArtifactDownloadState(), ApkWorkflow.serverUpdate().with(ApkStage.CHECK, StageStatus.RUNNING)))
+        assertEquals("Updating server: Check changes", workInWords(busy, ArtifactDownloadState(), ApkWorkflow.serverUpdate().with(ApkStage.CHECK, StageStatus.RUNNING)))
         assertEquals("Running tests", workInWords(busy, ArtifactDownloadState(), ApkWorkflow.of(emptyMap(), buildApk = false).with(ApkStage.TEST, StageStatus.RUNNING)))
         assertEquals("Running command", workInWords(busy, ArtifactDownloadState(), ApkWorkflow().with(ApkStage.BUILD, StageStatus.FAILED)))
         assertEquals(null, workInWords(CommandUiState(command = ""), ArtifactDownloadState(), ApkWorkflow().with(ApkStage.BUILD, StageStatus.FAILED)))
@@ -167,6 +168,43 @@ class OverviewSummaryTest {
         compose.mainClock.advanceTimeBy(500)
         compose.onAllNodes(hasText("Get APK")).assertCountEquals(2)
         compose.onNodeWithText("3 more are up to date").assertExists()
+    }
+
+    /** #394 */
+    @Test fun aServerUpdateShowsItsStepAndOffersNothingUntilItsResultIsKnown() {
+        val busy = CommandUiState(command = "", running = true)
+        val updating = ApkWorkflow.serverUpdate().with(ApkStage.CHECK, StageStatus.PASSED).with(ApkStage.UPDATE, StageStatus.RUNNING)
+        val failed = updating.with(ApkStage.UPDATE, StageStatus.FAILED)
+        assertEquals("Updating server: Run update", workInWords(busy, ArtifactDownloadState(), updating))
+        assertEquals(null, failureInWords(updating))
+        assertEquals("Update server failed: Run update", failureInWords(failed))
+        assertEquals("Get APK failed: Build", failureInWords(ApkWorkflow().with(ApkStage.BUILD, StageStatus.FAILED)))
+        assertEquals(null, failureInWords(ApkWorkflow.of(emptyMap(), buildApk = false).with(ApkStage.TEST, StageStatus.FAILED)))
+
+        val outdated = project("game", steps.copy(server = Step(StepState.PENDING, "Server runs an older version")))
+        var row by mutableStateOf(outdated)
+        var work by mutableStateOf(mapOf<String, String>())
+        var failures by mutableStateOf(mapOf<String, String>())
+        compose.mainClock.autoAdvance = false // the progress symbol never rests
+        compose.setContent { PocketDevTheme { OverviewContent(OverviewState(listOf(row)), {}, {}, { _, _ -> }, {}, {}, { _, _ -> }, {}, {}, work, failures = failures) } }
+        fun buttons(count: Int) {
+            compose.waitForIdle() // the changed values reach the page
+            compose.mainClock.advanceTimeBy(500)
+            compose.onAllNodes(hasText("Update server") and hasClickAction()).assertCountEquals(count)
+        }
+        buttons(1)
+        work = mapOf("game" to "Updating server: Run update")
+        buttons(0)
+        compose.onNodeWithText("Updating server: Run update").assertExists()
+        picture("overview-server-update")
+        work = emptyMap()
+        row = outdated.copy(checking = true)
+        buttons(0)
+        compose.onNodeWithText("Checking…").assertExists()
+        row = outdated
+        failures = mapOf("game" to "Update server failed: Run update")
+        buttons(1)
+        compose.onNodeWithText("Update server failed: Run update").assertExists()
     }
 
     /** #261: red is only for what needs a decision, and every open branch has its next step. */

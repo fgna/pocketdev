@@ -197,7 +197,7 @@ private fun ProjectRow(
             Column(modifier = Modifier.weight(1f).clickable(onClickLabel = "Open project") { onOpen(project.projectId) }.heightIn(min = 64.dp).padding(vertical = 8.dp), verticalArrangement = Arrangement.Center) {
                 Text(project.name, style = MaterialTheme.typography.titleMedium)
                 val text = when {
-                    project.checking && project.steps == null -> "Checking…"
+                    project.checking -> "Checking…"
                     current -> project.mainAtMs?.let { "main changed ${age(it)}" }
                     else -> line.reason
                 }
@@ -218,7 +218,8 @@ private fun ProjectRow(
             val branch = project.steps?.branch?.takeIf { it.next == line.action } ?: OwnBranch("main", Suggestion.PULL).takeIf { line.action == Suggestion.PULL }
             // A button only appears if this project needs it, so it always stands out.
             when {
-                work != null -> Unit
+                // What just ran may have changed the state, so nothing is offered before it is known.
+                work != null || project.checking -> Unit
                 project.status == OverviewStatus.BLOCKED -> ResolveBranch(project, onPrepare)
                 branch != null -> SuggestedButton(true, onClick = { onBranch(project.projectId, branch) }) { Text(branch.next.branchLabel) }
                 line.action == Suggestion.UPDATE_SERVER -> SuggestedButton(true, onClick = { onUpdateServer(project.projectId) }) { Text("Update server") }
@@ -231,7 +232,7 @@ private fun ProjectRow(
                 Text(if (details) "▴" else "▾", style = MaterialTheme.typography.titleLarge, color = quiet, modifier = Modifier.clearAndSetSemantics { })
             }
         }
-        if (details) ProjectDetails(project, work != null, onGetApk, onChecks)
+        if (details) ProjectDetails(project, work != null || project.checking, onGetApk, onChecks)
     }
 }
 

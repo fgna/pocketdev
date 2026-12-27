@@ -237,7 +237,7 @@ data class ProjectOverview(
     val checkedAtMs: Long? = null,
     /** Why the latest check failed. The values above are then older. */
     val error: String? = null,
-    /** The first check since the app started is not finished yet. */
+    /** The first check since the app started, or the one after a command, is not finished yet. */
     val checking: Boolean = false,
     /** Only filled if there are several. Then [steps] belong to the chosen one. */
     val apps: List<AppSteps> = emptyList(),
