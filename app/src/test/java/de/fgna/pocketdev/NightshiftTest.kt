@@ -543,7 +543,11 @@ class NightshiftTest {
                 click("Nightshift")
                 compose.waitUntilAtLeastOneExists(hasContentDescription("Move #1 up"), 90_000)
                 val list = compose.onNode(hasScrollToIndexAction())
-                fun arrow(number: Int, direction: String) = compose.onNodeWithContentDescription("Move #$number $direction").performScrollTo()
+                fun arrow(number: Int, direction: String): SemanticsNodeInteraction {
+                    val target = hasContentDescription("Move #$number $direction")
+                    list.performScrollToNode(target)
+                    return compose.onNode(target)
+                }
                 arrow(1, "up").assertIsNotEnabled()
                 arrow(3, "down").assertIsNotEnabled()
                 arrow(3, "up").assertHeightIsAtLeast(androidx.compose.ui.unit.Dp(48f)).assertWidthIsAtLeast(androidx.compose.ui.unit.Dp(48f))
