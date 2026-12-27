@@ -143,16 +143,17 @@ sys.exit(cli.main(["run"]))
     assert not list((world.data / "logs").glob("*/tree")) and not control.run_active(world.data)
 
 
-@pytest.mark.parametrize("first, order", [(None, [7, 9, 8]), (8, [7, 9, 8])])
-def test_another_repository_goes_first(world, monkeypatch, first, order):
+@pytest.mark.parametrize("order", [[7, 8, 9], [7, 9, 8], [8, 7, 9]])
+def test_ahead_follows_the_persisted_order_across_repositories(world, monkeypatch, order):
     for number in (7, 8, 9):
         world.gh.add(number)
-    if first:
-        world.gh.add_label("o/r", 7, "nightshift-next")
-        world.gh.add_label("o/r", first, "nightshift-next")
     queue = world.gh.queue
     monkeypatch.setattr(world.gh, "queue", lambda slug, label: [
         i for i in queue(slug, label) if (i["number"] == 9) == (slug == "o/other")])
     world.repo += f'[repos."o/other"]\n{world.repo}'
+    expected = [("o/other" if n == 9 else "o/r", n) for n in order]
+    world.gh.write_order("o/r", "", expected)
     world.run(claude=[{"shell": f"echo x > {name}"} for name in "abc"], codex=[APPROVE] * 3)
-    assert [r["number"] for r in cli.records(world.data) if r["outcome"] == "merged"] == order
+    rows = list(cli.records(world.data))
+    assert [(r["repo"], r["number"]) for r in rows if r["outcome"] == "started" and not r.get("writer")] == expected
+    assert [(r["repo"], r["number"]) for r in rows if r["outcome"] == "merged"] == expected

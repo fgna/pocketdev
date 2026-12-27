@@ -242,12 +242,12 @@ def work(cfg, gh, data: Path, only: str, echo, spare: bool, ahead: Ahead) -> int
         return bool(entry.get("pull_request")) or quota.fits(effort_of(entry))
 
     def begin_next(current: Item) -> None:
-        """Called when the tests of the current item start. Another repository goes first, because there the changes
-        cannot conflict. Whatever names the current item probably builds on it."""
+        """Begin the first fitting queued item when the current tests start.
+        Whatever names the current item probably builds on it and waits."""
         if ahead.item or not ahead.allowed or time.time() >= deadline or control.stopping(data):
             return
         quota.refresh(60)
-        for slug, entry in sorted(queued(), key=lambda pair: pair[0] == current.slug):
+        for slug, entry in queued():
             named = f"#{entry['number']} {entry.get('body')}"
             if (slug != current.slug or not re.search(rf"#{current.number}\b", named)) and fits(entry):
                 with control.run_state(data) as state:
