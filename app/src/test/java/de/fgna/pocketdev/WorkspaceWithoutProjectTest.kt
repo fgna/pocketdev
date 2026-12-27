@@ -16,6 +16,8 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
 import de.fgna.pocketdev.data.ProjectConfigRepository
 import de.fgna.pocketdev.project.ProjectConfig
+import de.fgna.pocketdev.project.WorkspaceTab
+import de.fgna.pocketdev.project.WorkspaceTabSelection
 import de.fgna.pocketdev.ssh.CommandUiState
 import de.fgna.pocketdev.ssh.SshProfile
 import de.fgna.pocketdev.ui.PocketDevTheme
@@ -53,7 +55,7 @@ class WorkspaceWithoutProjectTest {
                 state = state, onTestSsh = {}, onTestForgejo = {}, onConfigure = {}, onNavigate = { visited += it }, tabsWithNews = emptyList(),
                 onChecks = {}, onAcceptance = {}, onSelectProject = {}, onOpenTab = { visited += it }, onCloseTab = {}, onRenameTab = { _, _ -> },
                 onProjectAction = {}, onGetApk = {}, onUpdateServer = {}, onTests = {}, overview = emptyList(), onRefreshStatus = {},
-                onSelectApp = { _, _ -> }, onUseWithoutAndroid = {}, onDownloadArtifact = {}, onOpenArtifact = {}, onCommandChange = {},
+                onSelectApp = { _, _ -> }, onUseWithoutAndroid = {}, onFixWrapper = { visited += "fix" }, onDownloadArtifact = {}, onOpenArtifact = {}, onCommandChange = {},
                 onCommandFavoriteChange = { _, _, _ -> }, onLoadCommandFavorite = { _, _ -> }, onRun = {}, onStop = {}, onProjectHome = {},
                 onPullMain = {}, onBranch = { _, _ -> }, onCopy = {}, onUnlockGitKey = {}, onBranches = {}, onRefreshGitKey = {}, onIssueDraft = {},
             )
@@ -101,6 +103,21 @@ class WorkspaceWithoutProjectTest {
         show(state(command = CommandUiState(executedCommand = "uptime", stdout = "up 3 days", exitCode = 0)))
         compose.onNodeWithText("✓ uptime").assertExists()
         compose.onNodeWithText("up 3 days").assertExists()
+    }
+
+    @Test fun aBlockedGradleWrapperIsFixedWithOneTap() {
+        val project = projects.first().copy(githubRepository = "example/weather-app", testCommand = "(cd android && ./gradlew test)", buildCommand = "(cd android && ./gradlew assembleDebug)")
+        show(state().copy(
+            project = project, tabSelection = WorkspaceTabSelection(listOf(WorkspaceTab("tab", project.id)), "tab"),
+            sessions = mapOf("tab" to ProjectSessionState(
+                command = CommandUiState(command = "./gradlew lint", executedCommand = "./gradlew lint", stderr = "bash: line 87: ./gradlew: Permission denied", exitCode = 126),
+                workingDirectory = project.remotePath, gitBranch = "main", blockedWrapper = "android/gradlew",
+            )),
+        ))
+        picture("blocked-wrapper")
+        compose.onNodeWithText("android/gradlew is not executable in this project. The fix commits only this change and pushes it to main.").assertExists()
+        compose.onNode(hasText("Make it executable") and hasClickAction()).performClick()
+        assertEquals(listOf("fix"), visited)
     }
 
     @Test fun theTerminalWaitsForTheServer() {

@@ -110,6 +110,7 @@ internal fun WorkspaceScreen(
     onRefreshStatus: (projectId: String) -> Unit,
     onSelectApp: (projectId: String, path: String) -> Unit,
     onUseWithoutAndroid: () -> Unit,
+    onFixWrapper: () -> Unit,
     onDownloadArtifact: () -> Unit,
     onOpenArtifact: (String) -> Unit,
     onCommandChange: (String) -> Unit,
@@ -380,6 +381,13 @@ internal fun WorkspaceScreen(
                     }
                     if (state.gradleMissing && project.actionProfileId == ActionProfileTemplates.android.id) {
                         OutlinedButton(onClick = onUseWithoutAndroid, enabled = !busy) { Text("Not an Android app? Remove Get APK") }
+                    }
+                    state.blockedWrapper?.let { wrapper ->
+                        Text(
+                            "$wrapper is not executable in this project. The fix commits only this change and pushes it to " + (state.currentGitBranch ?: "the current branch") + ".",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedButton(onClick = onFixWrapper, enabled = canConnect && !busy) { Text("Make it executable") }
                     }
                     artifact.problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
                 }

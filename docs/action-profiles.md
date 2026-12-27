@@ -18,6 +18,10 @@ Importing a repository selects Android / Gradle only if it contains Gradle files
 repository becomes a General project. If an Android project has no Gradle wrapper, Get APK, Test and
 Build with their default commands do not start, and PocketDev offers to turn it into a General project.
 
+If `gradlew` is not executable, the default commands start it with `sh ./gradlew`. Your own commands stay
+as written and then fail with exit 126. In both cases, **Make it executable** in the workspace fixes the
+project with one tap: it commits only this permission and pushes it to the current branch.
+
 Test and Build of an Android project look for the Android SDK on the server: `sdk.dir` in
 `local.properties`, `ANDROID_HOME` or `ANDROID_SDK_ROOT` (also from the login shell), then the usual
 folders such as `~/Android/Sdk`. The SDK is passed to Gradle as an environment variable; no file is

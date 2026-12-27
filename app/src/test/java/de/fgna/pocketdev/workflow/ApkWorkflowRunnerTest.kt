@@ -27,6 +27,7 @@ class ApkWorkflowRunnerTest {
     private var during: () -> Unit = {}
     private var cancelAt: String? = null
     private var retrieveError: Exception? = null
+    private var blockedWrapper: String? = null
 
     private val test = "sh check.sh"
     private val build = "sh make.sh"
@@ -95,11 +96,14 @@ class ApkWorkflowRunnerTest {
     ): Map<ApkStage, StageStatus> {
         commands.clear()
         reports.clear()
+        blockedWrapper = null
         runBlocking {
-            ApkWorkflowRunner(
+            val runner = ApkWorkflowRunner(
                 project.path, apkPath, test?.let { WorkflowAction(it, findsGradle) }, build?.let { WorkflowAction(it, findsGradle) }, host,
                 tests.associateWith { it.removePrefix("check:") }, buildApk,
-            ).run()
+            )
+            runner.run()
+            blockedWrapper = runner.blockedWrapper
         }
         return reports.last().stages.associate { it.stage to it.status }
     }
@@ -415,6 +419,27 @@ class ApkWorkflowRunnerTest {
         getApk(tests = chosen, findsGradle = true)
         assertEquals(failed, reports.last().stages[2].status)
         assertEquals("nothing is fetched after a failed test", 2, retrieved.size)
+    }
+
+    @Test fun aWrapperThatIsNotExecutableStillGetsTheApk() {
+        write("android/gradlew", "#!/bin/sh\ncd .. && case ${'$'}1 in test) sh check.sh;; *) sh make.sh;; esac\n")
+        commit()
+        val (test, build) = "(cd android && ./gradlew test)" to "(cd android && ./gradlew assembleDebug)"
+        for (name in listOf("bash", "sh")) {
+            shell = name
+            evidence = ApkEvidence()
+            assertStages(getApk(test = test, build = build, findsGradle = true), passed, passed, passed, passed)
+            assertEquals(listOf("(cd android && sh ./gradlew test)", "(cd android && sh ./gradlew assembleDebug)"), commands)
+            assertEquals("android/gradlew", blockedWrapper)
+            // Own commands are not changed.
+            assertStages(getApk(test = test, build = build), passed, failed, pending, pending)
+            assertEquals(listOf(test), commands)
+            assertEquals("android/gradlew", blockedWrapper)
+        }
+        assertTrue(File(project, "android/gradlew").setExecutable(true, false))
+        assertStages(getApk(test = test, build = build, findsGradle = true), passed, passed, passed, passed)
+        assertEquals(listOf(test, build), commands)
+        assertEquals(null, blockedWrapper)
     }
 
     @Test fun testsAreFoundInTheFilesOfAProject() {
