@@ -251,7 +251,7 @@ private fun RunCard(board: NightshiftBoard, acting: Boolean, mayStandOut: Boolea
             enabled = !acting, onClick = { vm.start(!board.active) },
         ) { Text(if (board.active) "Stop run" else "Start now") }
     }
-    if (board.active) {
+    if (board.active && board.runId.isNotEmpty()) {
         QuietButton(enabled = !acting, onClick = { vm.stopAfterPr(!board.stopAfterPr) }) {
             Text(if (board.stopAfterPr) "Cancel stop after this PR" else "Stop after this PR")
         }

@@ -218,6 +218,12 @@ class NightshiftTest {
                 click("Stop run")
                 waitFor("No run is active")
                 assertFalse(board.requests[2].second.getBoolean("start"))
+                // #397: an older version on the server names no run and does not know the request.
+                board.runId = ""
+                board.active = true
+                model.refresh()
+                waitFor("A run is active")
+                compose.onNodeWithText("Stop run").assertIsEnabled()
                 compose.onNodeWithText("Stop after this PR").assertDoesNotExist()
                 compose.onNodeWithText("Cancel stop after this PR").assertDoesNotExist()
             }

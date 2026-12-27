@@ -122,6 +122,7 @@ data class NightshiftBoard(
     /** PocketDev brings its own version along and only knows that one. Empty for older ones. */
     val version: String = "",
     val ownerSteps: List<OwnerSteps> = emptyList(),
+    /** Empty for older versions, which cannot stop after the current PR either. */
     val runId: String = "",
     val stopAfterPr: Boolean = false,
 ) {
