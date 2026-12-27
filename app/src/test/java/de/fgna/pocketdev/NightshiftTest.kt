@@ -128,11 +128,15 @@ class NightshiftTest {
         @Synchronized fun state(): JSONObject {
             val windows = JSONArray().put(JSONObject().put("name", "5 h").put("used", 40.0).put("resets", 1_800_000_000)).put(JSONObject().put("name", "week").put("used", 71.0).put("resets", JSONObject.NULL))
             fun agent(windows: JSONArray) = JSONObject().put("windows", windows).put("usd", 0).put("max_usd", JSONObject.NULL)
-            return JSONObject().put("version", version).put("cards", JSONArray(cards)).put("repos", JSONArray(repositories.readLines())).put("errors", JSONArray())
+            val queued = cards.filter { it.getString("column") == "queued" }
+            cards.forEach { it.put("queue_position", queued.indexOf(it).takeIf { position -> position >= 0 } ?: JSONObject.NULL) }
+            return JSONObject().put("queue_revision", queueRevision()).put("version", version).put("cards", JSONArray(cards)).put("repos", JSONArray(repositories.readLines())).put("errors", JSONArray())
                 .put("quota", JSONObject().put("claude", agent(windows).put("at", readAt ?: JSONObject.NULL)).put("codex", agent(if (codexUsed == 0.0) JSONArray() else JSONArray().put(JSONObject().put("name", "week").put("used", codexUsed).put("resets", monday).put("set", reset != null))).put("reset", reset ?: JSONObject.NULL)))
                 .put("roles", roles).put("models", models).put("nightly", nightly).put("spare", spare).put("results", results).put("day", JSONObject().put("merged", 2).put("stopped", 1))
                 .put("run", JSONObject().put("active", active).put("status", if (active) "me/app issue #1: testing" else ended))
         }
+
+        private fun queueRevision() = cards.filter { it.getString("column") == "queued" }.joinToString { "${it.getString("repo")}#${it.getInt("number")}" }
 
         @Synchronized private fun post(path: String, body: JSONObject): Pair<Int, JSONObject> {
             requests += path to body
@@ -142,7 +146,20 @@ class NightshiftTest {
                 "/api/models" -> models.put(body.getString("agent"), JSONObject().put("model", body.getString("model")).put("review_model", body.getString("review_model")).put("models", body.optJSONObject("models")))
                 "/api/spare" -> spare = JSONObject().put("on", body.getBoolean("on")).put("note", if (body.getBoolean("on")) "Starts {at} to use up the week of Claude, if nothing else is used until then." else "").put("at", spareAt)
                 "/api/reset" -> reset = body.takeIf { it.getString("at").isNotEmpty() }
-                "/api/queue" -> if (body.getInt("number") == refused) return 400 to JSONObject().put("error", "This item is closed.") else cards.first { it.getInt("number") == body.getInt("number") }.put("column", if (body.getBoolean("queued")) "queued" else "open").put("question", false)
+                "/api/queue" -> {
+                    if (body.getInt("number") == refused) return 400 to JSONObject().put("error", "This item is closed.")
+                    val item = cards.first { it.getInt("number") == body.getInt("number") }
+                    if (body.getBoolean("queued") && item.getString("column") != "queued") { cards.remove(item); cards.add(item) }
+                    item.put("column", if (body.getBoolean("queued")) "queued" else "open").put("question", false)
+                }
+                "/api/move" -> {
+                    if (body.getString("revision") != queueRevision()) return 400 to JSONObject().put("error", "The queue changed. Refresh the board and try again.")
+                    val queued = cards.filter { it.getString("column") == "queued" }
+                    val item = queued.first { it.getInt("number") == body.getInt("number") && it.getString("repo") == body.getString("repo") }
+                    val other = queued[queued.indexOf(item) + body.getInt("direction")]
+                    val a = cards.indexOf(item); val b = cards.indexOf(other)
+                    cards[a] = other; cards[b] = item
+                }
                 "/api/dismiss" -> if (body.getInt("number") == refused) return 400 to JSONObject().put("error", "Dismiss failed.") else cards.first { it.getInt("number") == body.getInt("number") }.put("column", "open").put("ready", false).put("question", false).put("note", "")
                 "/api/merge" -> cards.first { it.getInt("number") == body.getInt("number") }.put("column", "merged").put("ready", false)
             }
@@ -248,8 +265,10 @@ class NightshiftTest {
 
                 // What does not need the owner is one line with a menu.
                 picture("n4")
-                compose.onNodeWithContentDescription("Options for #2").performScrollTo().performClick()
-                waitFor("Remove from the queue"); waitFor("Do next"); click("Open on GitHub")
+                compose.onNodeWithContentDescription("Move #2 up").performScrollTo().assertIsNotEnabled()
+                compose.onNodeWithContentDescription("Move #2 down").assertIsNotEnabled()
+                compose.onNodeWithContentDescription("Options for #2").performClick()
+                waitFor("Remove from the queue"); click("Open on GitHub")
 
                 // The models are the next step while they are in the way.
                 waitFor(hasText("Start now") and isEnabled() and SemanticsMatcher.expectValue(SuggestedKey, false))
@@ -504,6 +523,63 @@ class NightshiftTest {
                 compose.waitUntilAtLeastOneExists(hasText("Last 24 h: 2 merged, 1 stopped"), 90_000)
             }
         }
+    }
+
+    @Test fun queueArrowsMoveOneGlobalPositionAndKeepAccessibleBoundaries(): Unit = LocalSshd().use { sshd ->
+        FakeBoard().use { board ->
+            install(sshd, "echo '${board.url}'")
+            board.cards.clear()
+            board.cards += card(1, "queued", "First task")
+            board.cards += card(2, "queued", "Hidden task").put("repo", "example/other")
+            board.cards += card(3, "queued", "Last task")
+            board.repositories.writeText("me/app\nexample/other\n")
+            SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+            app.getSharedPreferences("pocketdev-nightshift", Context.MODE_PRIVATE).edit().putBoolean("enabled", true).commit()
+            ActivityScenario.launch(InteractiveMainActivity::class.java).use {
+                fun click(text: String) {
+                    compose.waitUntilAtLeastOneExists(hasText(text) and hasClickAction(), 90_000)
+                    compose.onNode(hasText(text) and hasClickAction()).performClick()
+                }
+                click("Nightshift")
+                compose.waitUntilAtLeastOneExists(hasContentDescription("Move #1 up"), 90_000)
+                val list = compose.onNode(hasScrollToIndexAction())
+                fun arrow(number: Int, direction: String) = compose.onNodeWithContentDescription("Move #$number $direction").performScrollTo()
+                arrow(1, "up").assertIsNotEnabled()
+                arrow(3, "down").assertIsNotEnabled()
+                arrow(3, "up").assertHeightIsAtLeast(androidx.compose.ui.unit.Dp(48f)).assertWidthIsAtLeast(androidx.compose.ui.unit.Dp(48f))
+                // Filtering does not supply a shorter order to the API.
+                list.performScrollToIndex(0)
+                click("All repositories ▾"); click("app")
+                compose.onAllNodes(hasText("Hidden task")).assertCountEquals(0)
+                arrow(3, "up").performClick()
+                compose.waitUntil(90_000) { board.requests.size == 1 }
+                list.performScrollToIndex(0)
+                compose.waitUntilAtLeastOneExists(hasText("#3 moved up."), 90_000)
+                val request = board.requests.single()
+                assertEquals("/api/move", request.first)
+                assertEquals(3, request.second.getInt("number"))
+                assertEquals(-1, request.second.getInt("direction"))
+                assertEquals("me/app#1, example/other#2, me/app#3", request.second.getString("revision"))
+                assertEquals(listOf(1, 3, 2), NightshiftBoard.parse(board.state(), "").items.map { it.number })
+                arrow(3, "down").assertIsEnabled().performClick()
+                compose.waitUntil(90_000) { board.requests.size == 2 }
+                list.performScrollToIndex(0)
+                compose.waitUntilAtLeastOneExists(hasText("#3 moved down."), 90_000)
+                arrow(3, "down").assertIsNotEnabled()
+                assertEquals(listOf(1, 2, 3), NightshiftBoard.parse(board.state(), "").items.map { it.number })
+            }
+        }
+    }
+
+    @Test fun queuePositionsAndRevisionSurviveParsingWithoutFiltering() {
+        val json = JSONObject().put("queue_revision", "saved-order").put("cards", JSONArray()
+            .put(card(8, "queued", "First").put("repo", "example/other").put("queue_position", 0))
+            .put(card(3, "queued", "Second").put("queue_position", 1))
+            .put(card(1, "running", "Already running").put("queue_position", JSONObject.NULL)))
+        val parsed = NightshiftBoard.parse(json, "")
+        assertEquals("saved-order", parsed.queueRevision)
+        assertEquals(listOf(0, 1, null), parsed.items.map { it.queuePosition })
+        assertEquals(1, parsed.listed.single { it.repository == "me/app" && it.column == de.fgna.pocketdev.nightshift.Column.QUEUED }.queuePosition)
     }
 
     @Test fun dismissKeepsOtherStoppedCardsAndShowsErrors(): Unit = LocalSshd().use { sshd ->

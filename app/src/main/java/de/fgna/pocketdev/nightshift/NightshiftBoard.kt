@@ -30,7 +30,6 @@ data class BoardItem(
     /** Tested and approved, but left for the owner to merge. */
     val ready: Boolean,
     val question: Boolean,
-    val next: Boolean,
     val minutes: Int?,
     /** What wrote a finished item. Empty if that is not known. */
     val model: String = "",
@@ -38,6 +37,8 @@ data class BoardItem(
     val used: Double? = null,
     /** What an open issue lacks before an agent should try it. Empty if it is ready, null if that is not known. */
     val gap: String? = null,
+    /** Position in the whole queue, including repositories hidden by the filter. */
+    val queuePosition: Int? = null,
 ) {
     /** For the owner, such as an acceptance issue. The words come from the board. */
     val forOwner: Boolean get() = gap == "for you, not for an agent"
@@ -122,6 +123,7 @@ data class NightshiftBoard(
     /** PocketDev brings its own version along and only knows that one. Empty for older ones. */
     val version: String = "",
     val ownerSteps: List<OwnerSteps> = emptyList(),
+    val queueRevision: String = "",
 ) {
     /** Open issues that can be queued, each with what it lacks. */
     val candidates: List<BoardItem> = items.filter { it.column == Column.OPEN && it.canQueue && it.gap != null }
@@ -214,6 +216,7 @@ data class NightshiftBoard(
                 }.orEmpty(),
                 byRepository = json.optJSONObject("results")?.optJSONArray("repos")?.objects()?.map { results(it, it.optString("repo").substringAfter('/')) }.orEmpty(),
                 version = json.optString("version"),
+                queueRevision = json.optString("queue_revision"),
                 ownerSteps = json.optJSONArray("steps").objects().map { OwnerSteps(it.getString("repo"), it.getInt("number"), it.getInt("count")) },
                 spare = json.optJSONObject("spare")?.let { SpareStart(it.optBoolean("on"), it.optString("note"), (it.optDouble("at", 0.0) * 1000).toLong(), it.optString("prompt")) } ?: SpareStart(false, ""),
             )
@@ -231,9 +234,10 @@ data class NightshiftBoard(
                 kind = card.optString("kind"), column = column, note = card.optString("note"),
                 url = card.optString("url"), pullUrl = card.optString("pull_url"), labels = card.optJSONArray("labels").strings(),
                 canQueue = card.optBoolean("can_queue"), ready = card.optBoolean("ready"), question = card.optBoolean("question"),
-                next = card.optBoolean("next"), minutes = card.number("minutes")?.let(Math::round)?.toInt(),
+                minutes = card.number("minutes")?.let(Math::round)?.toInt(),
                 model = card.optString("model"), used = card.number("used"),
                 gap = if (card.isNull("gap")) null else card.optString("gap"),
+                queuePosition = card.number("queue_position")?.toInt(),
             )
         }
 

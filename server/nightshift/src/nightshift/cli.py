@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 
-from nightshift import board as board_mod, config as config_mod, proc
+from nightshift import board as board_mod, config as config_mod, proc, queue as queue_mod
 from nightshift.agents import Agent, AgentError, Unavailable, sandbox_problem
 from nightshift.config import OPENCODE
 from nightshift.control import watch_clock
@@ -134,15 +134,9 @@ def process(cfg, gh, data: Path, quota: Quota, item: Item, begun: Future | None 
 
 
 def queue(cfg, gh, only: str = "", echo=print) -> list[tuple[str, dict]]:
-    """Everything queued: what the owner moved up first, then in the order of the configuration."""
-    found = []
-    for slug in cfg.repos:
-        if not only or slug == only:
-            try:
-                found += [(slug, entry) for entry in gh.queue(slug, cfg.label)]
-            except GitHubError as exc:
-                echo(f"{slug}: {exc}")
-    return sorted(found, key=lambda pair: not has_label(pair[1], f"{cfg.label}-next"))
+    """The persisted global order, filtered only after all repositories have been read."""
+    _, found = queue_mod.pending(cfg, gh)
+    return [(slug, entry) for slug, entry in found if not only or slug == only]
 
 
 def wait(until: float) -> None:
@@ -225,12 +219,11 @@ def work(cfg, gh, data: Path, only: str, echo, spare: bool, ahead: Ahead) -> int
         return bool(entry.get("pull_request")) or quota.fits(effort_of(entry))
 
     def begin_next(current: Item) -> None:
-        """Called when the tests of the current item start. Another repository goes first, because there the changes
-        cannot conflict. Whatever names the current item probably builds on it."""
+        """Begin the first eligible queued item. Whatever names the current item probably builds on it."""
         if ahead.item or not ahead.allowed or time.time() >= deadline:
             return
         quota.refresh(60)
-        for slug, entry in sorted(queued(), key=lambda i: (not has_label(i[1], f"{cfg.label}-next"), i[0] == current.slug)):
+        for slug, entry in queued():
             named = f"#{entry['number']} {entry.get('body')}"
             if (slug != current.slug or not re.search(rf"#{current.number}\b", named)) and fits(entry):
                 ahead.start(prepare(cfg, gh, data, quota, slug, entry,

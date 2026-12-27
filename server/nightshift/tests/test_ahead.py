@@ -143,8 +143,8 @@ sys.exit(cli.main(["run"]))
     assert not list((world.data / "logs").glob("*/tree")) and not control.run_active(world.data)
 
 
-@pytest.mark.parametrize("first, order", [(None, [7, 9, 8]), (8, [7, 8, 9])])
-def test_another_repository_goes_first_unless_something_was_moved_up(world, monkeypatch, first, order):
+@pytest.mark.parametrize("first, order", [(None, [7, 8, 9]), (8, [7, 8, 9])])
+def test_queue_order_applies_across_repositories_including_legacy_priority(world, monkeypatch, first, order):
     for number in (7, 8, 9):
         world.gh.add(number)
     if first:

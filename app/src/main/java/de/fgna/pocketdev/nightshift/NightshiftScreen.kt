@@ -31,6 +31,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -184,7 +185,7 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, p
                         if (shown.none { it.column == selected }) Quiet(selected.empty)
                     }
                 }
-                items(shown.filter { it.column == selected }, key = { it.key }) { ItemRow(it, state.acting, vm) }
+                items(shown.filter { it.column == selected }, key = { it.key }) { ItemRow(it, state.acting, vm, board.count(Column.QUEUED)) }
             }
             if (waiting.isNotEmpty()) item { Section(Column.STOPPED.label) }
             items(waiting, key = { it.key }) { item ->
@@ -410,13 +411,13 @@ private fun WaitingCard(item: BoardItem, acting: Boolean, suggested: Boolean, vm
 }
 
 private val BoardItem.origin get() = listOfNotNull(
-    repository.substringAfter('/'), "$kind #$number", "next".takeIf { next }, minutes?.let { "$it min" },
+    repository.substringAfter('/'), "$kind #$number", minutes?.let { "$it min" },
     model.ifEmpty { null }, used?.let { "about ${it.brief()} % of the week" }, *labels.toTypedArray(),
 ).joinToString(" · ")
 
 /** An item that does not need the owner. */
 @Composable
-private fun ItemRow(item: BoardItem, acting: Boolean, vm: NightshiftViewModel) = Card {
+private fun ItemRow(item: BoardItem, acting: Boolean, vm: NightshiftViewModel, queueSize: Int) = Card {
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -426,12 +427,23 @@ private fun ItemRow(item: BoardItem, acting: Boolean, vm: NightshiftViewModel) =
             if (item.note.isNotBlank()) Quiet(item.note) else if (!item.gap.isNullOrEmpty()) Quiet("Not ready: ${item.gap}")
         }
         if (item.column == Column.OPEN && item.canQueue) SuggestedButton(false, enabled = !acting, onClick = { vm.queue(item, true) }) { Text("Queue") }
+        if (item.column == Column.QUEUED) {
+            Column {
+                val position = item.queuePosition
+                val colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant)
+                IconButton(colors = colors, enabled = !acting && position != null && position > 0, onClick = { vm.move(item, -1) }) {
+                    Icon(painterResource(R.drawable.ic_arrow_up), contentDescription = "Move #${item.number} up")
+                }
+                IconButton(colors = colors, enabled = !acting && position != null && position < queueSize - 1, onClick = { vm.move(item, 1) }) {
+                    Icon(painterResource(R.drawable.ic_arrow_down), contentDescription = "Move #${item.number} down")
+                }
+            }
+        }
         Box {
             IconButton(onClick = { menu = true }) { Icon(painterResource(R.drawable.ic_more), contentDescription = "Options for #${item.number}") }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 @Composable fun entry(text: String, enabled: Boolean = true, action: () -> Unit) = DropdownMenuItem(text = { Text(text) }, enabled = enabled, onClick = { menu = false; action() })
                 if (item.column == Column.QUEUED) {
-                    if (!item.next) entry("Do next", !acting) { vm.queue(item, true, first = true) }
                     entry("Remove from the queue", !acting) { vm.queue(item, false) }
                 }
                 if (item.column != Column.MERGED) entry("Copy task…", !acting) { vm.prepareTask(item) }

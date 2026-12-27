@@ -141,9 +141,14 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
         "Saved.",
     )
 
-    fun queue(item: BoardItem, queued: Boolean, first: Boolean = false, answer: String = "") = act(
-        "/api/queue", item.json().put("queued", queued).put("next", first).put("answer", answer),
+    fun queue(item: BoardItem, queued: Boolean, answer: String = "") = act(
+        "/api/queue", item.json().put("queued", queued).put("answer", answer),
         if (queued) "#${item.number} is queued." else "#${item.number} is no longer queued.",
+    )
+
+    fun move(item: BoardItem, direction: Int) = act(
+        "/api/move", item.json().put("direction", direction).put("revision", _state.value.board?.queueRevision.orEmpty()),
+        "#${item.number} moved ${if (direction < 0) "up" else "down"}.",
     )
 
     /** One after the other. What cannot be queued is named, and the others stay queued. */
@@ -151,7 +156,7 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
         val asked = generation
         act(if (items.size == 1) "1 issue is queued." else "${items.size} issues are queued.") {
             val failed = items.mapNotNull { item ->
-                val result = attempt { NightshiftScripts.parse(run(NightshiftScripts.post("/api/queue", item.json().put("queued", true).put("next", false).put("answer", "")))) }
+                val result = attempt { NightshiftScripts.parse(run(NightshiftScripts.post("/api/queue", item.json().put("queued", true).put("answer", "")))) }
                 result.exceptionOrNull()?.let { "${item.repository.substringAfter('/')} #${item.number}: ${it.message}" }
             }
             if (failed.isNotEmpty()) {

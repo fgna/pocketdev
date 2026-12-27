@@ -63,7 +63,7 @@ Nightshift skips closed issues in the queue. It also looks before each correctio
 
 ## The next item during the tests
 
-While the tests of an item run, an agent already implements the next one that fits, if possible from another repository, because there the changes cannot conflict. What you moved up still comes first. This one is tested only when the current item is done. It first takes in what was merged meanwhile, so it is tested and reviewed once. If both are from the same repository and change the same lines, the agent has to solve the conflict, which costs one more call. So write `Depends on #12` into an issue that builds on another one.
+While the tests of an item run, an agent already implements the next one that fits, in queue order. It skips an issue that names the current item, because it probably builds on it. This one is tested only when the current item is done. It first takes in what was merged meanwhile, so it is tested and reviewed once. If both are from the same repository and change the same lines, the agent has to solve the conflict, which costs one more call. So write `Depends on #12` into an issue that builds on another one.
 
 Tests and an agent at the same time need more memory. If Linux ends the tests for lack of it, they are repeated after the agent has finished, and this run works on one item at a time from then on.
 
@@ -185,7 +185,7 @@ OpenRouter needs [opencode](https://opencode.ai) (`npm i -g opencode-ai`), one `
 
 The board shows all open issues and pull requests of the configured repositories in five columns: **Open**, **Queued**, **Running**, **Needs you** and **Merged**. One tap does the rest:
 
-- **Queue** an item, move it up with **Do next**, or remove it. An open issue says if it lacks acceptance criteria, because an agent then often comes back with a question. The same goes for an issue that says "Depends on #17" while #17 is open. You can queue it anyway. Acceptance issues, goals and outcomes, such as `Acceptance: …` or `[Outcome] …`, are for you. Items queued during a run are still included.
+- **Queue** an item at the bottom, move it one place with the quiet up/down arrows, or remove it. Arrows use the whole queue, including repositories hidden by a filter, and leave running items alone. An open issue says if it lacks acceptance criteria, because an agent then often comes back with a question. The same goes for an issue that says "Depends on #17" while #17 is open. You can queue it anyway. Acceptance issues, goals and outcomes, such as `Acceptance: …` or `[Outcome] …`, are for you. Items queued during a run are still included.
 - **Start now** and **Stop**, or a fixed time for a run **every night**. This is off until you set it. The host must be on at that time.
 - **Start before capacity expires**: a run starts by itself at the end of the week of Claude or Codex, while something is queued. It starts so late that what is left just fits into the 5-hour windows before the weekly reset, for example 25 hours before it with 40 % left. How much of the week such a window takes comes from recorded items; before that, 10 % are assumed. Earlier in the week, only you start runs. This is checked again before every item. The board says when and why the next run starts. It never uses OpenRouter, it pauses for 12 hours if you stop a run, and it is off until you turn it on. Claude reports its limits only while it works, so your own use is noticed with the first item. On the last day of its week, one item is tried if the last report is more than a day old.
 - **Answer** a question of an agent, or add a hint and try again. The text becomes a comment on the item.
@@ -199,6 +199,8 @@ The board is a systemd user service. By default it only listens on the host itse
 ```toml
 board_host = "192.168.1.2"
 ```
+
+Queue membership stays in GitHub labels. The shared order is stored in commit messages at `refs/nightshift/queue` in the first configured repository, without a queue file. Keep that repository first to keep using its order. Refreshes, server restarts and updates read it again. Concurrent GitHub ref updates must fast-forward; a conflicting change is reported so you can refresh and try again. On first use, the previous `nightshift-next`, PR and repository priorities are preserved; newly discovered items then append at the bottom.
 
 `nightshift board --url` prints the private link. Open it once in the phone's browser, which then remembers the key. The link contains the key, and whoever has it can queue, start and merge work. The connection is plain HTTP, so use this only in your own network or VPN and never expose the board to the internet.
 
