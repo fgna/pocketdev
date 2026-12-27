@@ -167,7 +167,7 @@ class NightshiftTest {
         fake.active = true
         var state by androidx.compose.runtime.mutableStateOf(NightshiftState(enabled = true, board = NightshiftBoard.parse(fake.state(), "")))
         ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
-            scenario.onActivity { it.setContent { de.fgna.pocketdev.ui.PocketDevTheme { NightshiftScreen(model, state, emptyList(), {}, {}) } } }
+            scenario.onActivity { it.setContent { de.fgna.pocketdev.ui.PocketDevTheme { androidx.compose.runtime.CompositionLocalProvider(de.fgna.pocketdev.ui.LocalNightshiftShown provides true) { NightshiftScreen(model, state, emptyList(), {}, {}) } } } }
             fun assertOrder(vararg labels: String) {
                 val bounds = labels.map { compose.onNodeWithText(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot }
                 labels.toList().zipWithNext().forEachIndexed { index, (before, after) ->
