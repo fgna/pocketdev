@@ -137,10 +137,9 @@ internal fun OverviewContent(
                 item(key = "summary") {
                     Column(modifier = Modifier.padding(top = 16.dp, bottom = 4.dp)) {
                         // Until the first check has ended, "No projects yet" could be wrong.
-                        Text(
-                            if (state.projects.isEmpty() && state.refreshing) "Checking…" else summary.headline,
-                            style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() },
-                        )
+                        if (state.projects.isNotEmpty() || !state.refreshing) summary.headline?.let {
+                            Text(it, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
+                        }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             val oldest = state.projects.mapNotNull { it.checkedAtMs }.minOrNull()
                             Text(
@@ -236,17 +235,17 @@ private fun ProjectRow(
             Column(modifier = Modifier.weight(1f).clickable(onClickLabel = "Open project") { onOpen(project.projectId) }.heightIn(min = 64.dp).padding(vertical = 8.dp), verticalArrangement = Arrangement.Center) {
                 Text(project.name, style = MaterialTheme.typography.titleMedium)
                 val text = when {
-                    project.checking && project.steps == null -> "Checking…"
                     current -> project.mainAtMs?.let { "main changed ${age(it)}" }
                     else -> line.reason
                 }
                 val problem = !project.checking && (project.error != null || project.overall == OverviewStatus.BLOCKED)
-                if (work != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val going = work ?: "Checking…".takeIf { project.checking }
+                if (going != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     CircularProgressIndicator(modifier = Modifier.size(14.dp), color = quiet, strokeWidth = 2.dp)
-                    Text(work, style = MaterialTheme.typography.bodyMedium)
+                    Text(going, style = MaterialTheme.typography.bodyMedium, color = if (work != null) MaterialTheme.colorScheme.onSurface else quiet)
                 } else text?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = if (problem) MaterialTheme.colorScheme.error else quiet) }
                 // As long as something is left to do. A blocked project already says why.
-                if (work == null && !current && !problem) failure?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
+                if (going == null && !current && !problem) failure?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
                 // Otherwise the order would have no visible reason.
                 when (sort) {
                     OverviewSort.PULL_REQUESTS -> "Pull requests ${project.pullRequests ?: "?"}"
@@ -257,7 +256,8 @@ private fun ProjectRow(
             val branch = project.steps?.branch?.takeIf { it.next == line.action } ?: OwnBranch("main", Suggestion.PULL).takeIf { line.action == Suggestion.PULL }
             // A button only appears if this project needs it, so it always stands out.
             when {
-                work != null -> Unit
+                // What just ran may have changed the state, so nothing is offered before it is known.
+                work != null || project.checking -> Unit
                 project.status == OverviewStatus.BLOCKED -> ResolveBranch(project, onPrepare)
                 branch != null -> SuggestedButton(true, onClick = { onBranch(project.projectId, branch) }) { Text(branch.next.branchLabel) }
                 line.action == Suggestion.UPDATE_SERVER -> SuggestedButton(true, onClick = { onUpdateServer(project.projectId) }) { Text("Update server") }
@@ -270,7 +270,7 @@ private fun ProjectRow(
                 Text(if (details) "▴" else "▾", style = MaterialTheme.typography.titleLarge, color = quiet, modifier = Modifier.clearAndSetSemantics { })
             }
         }
-        if (details) ProjectDetails(project, work != null, onGetApk, onChecks)
+        if (details) ProjectDetails(project, work != null || project.checking, onGetApk, onChecks)
     }
 }
 

@@ -31,7 +31,7 @@ class RepoConfig:
     authors: list[str] = field(default_factory=list)  # empty: owner, members and collaborators
     pass_env: list[str] = field(default_factory=list)
     agent_write: list[str] = field(default_factory=list)  # e.g. ~/.gradle
-    agent_domains: list[str] = field(default_factory=list)  # Claude sandbox only
+    agent_domains: list[str] = field(default_factory=list)  # hosts that its commands may reach
     merge: bool = True
 
 

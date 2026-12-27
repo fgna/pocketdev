@@ -1,5 +1,6 @@
 package de.fgna.pocketdev.overview
 
+import androidx.compose.ui.semantics.SemanticsProperties
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
@@ -26,6 +27,7 @@ import de.fgna.pocketdev.project.ApkApp
 import de.fgna.pocketdev.ssh.SshProfile
 import de.fgna.pocketdev.ui.PocketDevTheme
 import de.fgna.pocketdev.ui.SuggestedKey
+import de.fgna.pocketdev.failureInWords
 import de.fgna.pocketdev.workInWords
 import de.fgna.pocketdev.workflow.ApkStage
 import de.fgna.pocketdev.workflow.ApkWorkflow
@@ -136,15 +138,12 @@ class OverviewSummaryTest {
         File(folder, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    @Test fun oneSentenceSaysWhatMatters() {
+    /** #390: a number above the rows only raises the question which of them it counts. */
+    @Test fun aSentenceIsOnlyThereIfNoRowNeedsAnything() {
         fun headline(vararg projects: ProjectOverview) = OverviewSummary.of(projects.toList()).headline
         assertEquals("No projects yet", headline())
         assertEquals("Everything is up to date", headline(*current.toTypedArray()))
-        assertEquals("1 project has something new", headline(build, offline, current[0]))
-        assertEquals("2 projects have something new", headline(build, several))
-        assertEquals("2 projects need attention", headline(build, blocked))
-        assertEquals("1 project is unclear", headline(offline, current[0]))
-        assertEquals("Checking…", headline(project("new", null, error = "Not checked yet").copy(checking = true), current[0]))
+        for (open in listOf(build, several, blocked, offline)) assertEquals(null, headline(open, current[0]))
     }
 
     @Test fun aLineNamesTheReasonAndTheApp() {
@@ -163,7 +162,7 @@ class OverviewSummaryTest {
         compose.setContent {
             PocketDevTheme { OverviewContent(OverviewState(listOf(current[0], build, several, offline, current[1], current[2])), {}, { opened += it }, { id, app -> got += id to app }, {}, {}, { _, _ -> }, {}, {}) }
         }
-        compose.onNodeWithText("2 projects have something new").assertExists()
+        compose.onAllNodes(hasText("something new", substring = true)).assertCountEquals(0)
         // Each project that needs it, and none of the others.
         compose.onAllNodes(SemanticsMatcher.expectValue(SuggestedKey, true)).assertCountEquals(2)
         compose.onAllNodes(hasText("Get APK") and hasClickAction()).assertCountEquals(2)
@@ -217,7 +216,7 @@ class OverviewSummaryTest {
         val stages = ApkWorkflow().with(ApkStage.CHECK, StageStatus.PASSED).with(ApkStage.BUILD, StageStatus.RUNNING)
         val busy = CommandUiState(command = "", running = true)
         assertEquals("Getting APK: Build", workInWords(busy, ArtifactDownloadState(), stages))
-        assertEquals("Updating server", workInWords(busy, ArtifactDownloadState(), ApkWorkflow.serverUpdate().with(ApkStage.CHECK, StageStatus.RUNNING)))
+        assertEquals("Updating server: Check changes", workInWords(busy, ArtifactDownloadState(), ApkWorkflow.serverUpdate().with(ApkStage.CHECK, StageStatus.RUNNING)))
         assertEquals("Running tests", workInWords(busy, ArtifactDownloadState(), ApkWorkflow.of(emptyMap(), buildApk = false).with(ApkStage.TEST, StageStatus.RUNNING)))
         assertEquals("Running command", workInWords(busy, ArtifactDownloadState(), ApkWorkflow().with(ApkStage.BUILD, StageStatus.FAILED)))
         assertEquals(null, workInWords(CommandUiState(command = ""), ArtifactDownloadState(), ApkWorkflow().with(ApkStage.BUILD, StageStatus.FAILED)))
@@ -241,6 +240,62 @@ class OverviewSummaryTest {
         compose.onNodeWithText("3 more are up to date").assertExists()
     }
 
+    /** #394 */
+    @Test fun aServerUpdateShowsItsStepAndOffersNothingUntilItsResultIsKnown() {
+        val busy = CommandUiState(command = "", running = true)
+        val updating = ApkWorkflow.serverUpdate().with(ApkStage.CHECK, StageStatus.PASSED).with(ApkStage.UPDATE, StageStatus.RUNNING)
+        val failed = updating.with(ApkStage.UPDATE, StageStatus.FAILED)
+        assertEquals("Updating server: Run update", workInWords(busy, ArtifactDownloadState(), updating))
+        assertEquals(null, failureInWords(updating))
+        assertEquals("Update server failed: Run update", failureInWords(failed))
+        assertEquals("Get APK failed: Build", failureInWords(ApkWorkflow().with(ApkStage.BUILD, StageStatus.FAILED)))
+        assertEquals(null, failureInWords(ApkWorkflow.of(emptyMap(), buildApk = false).with(ApkStage.TEST, StageStatus.FAILED)))
+
+        val outdated = project("game", steps.copy(server = Step(StepState.PENDING, "Server runs an older version")))
+        var row by mutableStateOf(outdated)
+        var work by mutableStateOf(mapOf<String, String>())
+        var failures by mutableStateOf(mapOf<String, String>())
+        compose.mainClock.autoAdvance = false // the progress symbol never rests
+        compose.setContent { PocketDevTheme { OverviewContent(OverviewState(listOf(row)), {}, {}, { _, _ -> }, {}, {}, { _, _ -> }, {}, {}, work, failures = failures) } }
+        fun buttons(count: Int) {
+            compose.waitForIdle() // the changed values reach the page
+            compose.mainClock.advanceTimeBy(500)
+            compose.onAllNodes(hasText("Update server") and hasClickAction()).assertCountEquals(count)
+        }
+        buttons(1)
+        work = mapOf("game" to "Updating server: Run update")
+        buttons(0)
+        compose.onNodeWithText("Updating server: Run update").assertExists()
+        picture("overview-server-update")
+        work = emptyMap()
+        row = outdated.copy(checking = true)
+        buttons(0)
+        compose.onNodeWithText("Checking…").assertExists()
+        row = outdated
+        failures = mapOf("game" to "Update server failed: Run update")
+        buttons(1)
+        compose.onNodeWithText("Update server failed: Run update").assertExists()
+    }
+
+    /** #399 */
+    @Test fun anOldErrorIsHiddenWhileTheProjectIsCheckedAgain() {
+        var row by mutableStateOf(offline.copy(checking = true))
+        compose.mainClock.autoAdvance = false // the progress symbol never rests
+        compose.setContent { PocketDevTheme { OverviewContent(OverviewState(listOf(row, build)), {}, {}, { _, _ -> }, {}, {}, { _, _ -> }, {}, {}, failures = mapOf("offline" to "Get APK failed: Tests")) } }
+        compose.mainClock.advanceTimeBy(500)
+        compose.onNodeWithText("Checking…").assertExists()
+        compose.onNode(hasText("unreachable", substring = true)).assertDoesNotExist()
+        compose.onNodeWithText("Get APK failed: Tests").assertDoesNotExist()
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertCountEquals(1)
+        compose.onNodeWithText("Get APK").assertExists()
+        picture("overview-checking")
+        row = offline
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(500)
+        compose.onNode(hasText("unreachable", substring = true)).assertExists()
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertCountEquals(0)
+    }
+
     /** #261: red is only for what needs a decision, and every open branch has its next step. */
     @Test fun openBranchesOfferTheirNextStep() {
         fun branch(name: String, text: String, next: Suggestion) = project(name, steps.copy(sync = Step(StepState.PENDING, text), branch = OwnBranch("feat/$name", next)))
@@ -256,7 +311,6 @@ class OverviewSummaryTest {
         compose.onAllNodes(SemanticsMatcher.expectValue(SuggestedKey, true)).assertCountEquals(3)
         for (button in listOf("Check branch", "Push branch", "Pull main")) compose.onNodeWithText(button).performClick()
         assertEquals(rows.take(3).map { it.projectId to it.steps!!.branch }, done)
-        assertEquals("1 project has something new", OverviewSummary.of(listOf(rows[0])).headline)
     }
 
     /** #328 */

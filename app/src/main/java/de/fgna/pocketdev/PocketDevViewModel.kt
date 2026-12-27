@@ -45,6 +45,7 @@ import de.fgna.pocketdev.project.ProjectProvisioning
 import de.fgna.pocketdev.data.RepositorySettingsStore
 import de.fgna.pocketdev.project.GitProvider
 import de.fgna.pocketdev.project.AndroidSdk
+import de.fgna.pocketdev.project.GodotApp
 import de.fgna.pocketdev.project.GradleWrapper
 import de.fgna.pocketdev.project.ImportProblem
 import de.fgna.pocketdev.project.QuickImport
@@ -113,16 +114,18 @@ internal fun workInWords(command: CommandUiState, artifact: ArtifactDownloadStat
     val stage = workflow?.stages?.firstOrNull { it.status == StageStatus.RUNNING }
     return when {
         artifact.downloading -> "Downloading APK"
-        stage != null && workflow.stages.any { it.stage == ApkStage.UPDATE } -> "Updating server"
+        stage != null && workflow.stages.any { it.stage == ApkStage.UPDATE } -> "Updating server: ${stage.label}"
         stage != null -> if (workflow.testsOnly) "Running tests" else "Getting APK: ${stage.label}"
         command.running -> "Running command"
         else -> null
     }
 }
 
-/** At which stage the last Get APK ended, for the overview. */
-internal fun failureInWords(workflow: ApkWorkflow?): String? = workflow?.takeUnless { it.running || it.testsOnly }?.stages
-    ?.firstOrNull { it.status == StageStatus.FAILED && it.stage != ApkStage.UPDATE }?.let { "Get APK failed: ${it.label}" }
+/** At which stage the last Get APK or server update ended, for the overview. */
+internal fun failureInWords(workflow: ApkWorkflow?): String? = workflow?.takeUnless { it.running }?.let { ended ->
+    val action = if (ended.stages.any { it.stage == ApkStage.UPDATE }) "Update server" else if (ended.testsOnly) return null else "Get APK"
+    ended.stages.firstOrNull { it.status == StageStatus.FAILED }?.let { "$action failed: ${it.label}" }
+}
 
 data class ProjectSessionState(
     val command: CommandUiState = CommandUiState(command = ""),
@@ -1304,25 +1307,38 @@ class PocketDevViewModel(
 
     /** Turns a project that is no Android app into a general one: Get APK and the default Test and Build disappear. */
     fun useWithoutAndroid() {
+        if (_state.value.project?.actionProfileId != ActionProfileTemplates.android.id) return
+        changeActions { project ->
+            project.copy(
+                actionProfileId = ActionProfileTemplates.generic.id,
+                customActions = project.customActions.filterNot { GradleWrapper.isDefaultAction(it.id, it.command.trim()) },
+            )
+        }
+    }
+
+    /** Sets the scripts of a Godot game as Test and Build. Nothing runs yet. Returns the project if it was changed. */
+    fun setUpGodot(app: GodotApp): String? = if (_state.value.project?.let(GodotApp::fits) == true) changeActions(app::configure) else null
+
+    /** Saves other actions for the open project. What its tabs show about missing Gradle files is then outdated. */
+    private fun changeActions(change: (ProjectConfig) -> ProjectConfig): String? {
         val state = _state.value
-        val tabId = state.activeTabId ?: return
-        val project = state.projects.firstOrNull { it.id == state.project?.id } ?: return
-        if (project.actionProfileId != ActionProfileTemplates.android.id) return
+        val tabId = state.activeTabId ?: return null
+        val project = state.projects.firstOrNull { it.id == state.project?.id } ?: return null
         val busy = state.tabSelection.tabs.any { tab ->
             tab.projectId == project.id && state.sessions[tab.id]?.let { it.command.running || it.artifact.downloading } == true
         }
-        fun fail(message: String) = updateSession(tabId) { it.copy(artifact = it.artifact.copy(error = message)) }
+        fun fail(message: String): String? {
+            updateSession(tabId) { it.copy(artifact = it.artifact.copy(error = message)) }
+            return null
+        }
         if (busy) return fail("Wait for this project's command or download to finish.")
-        val changed = project.copy(
-            actionProfileId = ActionProfileTemplates.generic.id,
-            customActions = project.customActions.filterNot { GradleWrapper.isDefaultAction(it.id, it.command.trim()) },
-        )
+        val changed = change(project)
         val collection = runCatching { projectRepository.upsert(changed, makeActive = false) }.getOrElse { return fail(saveFailureMessage(it)) }
         updateState {
             it.copy(
                 projects = collection.projects,
                 project = it.project?.takeIf { current -> current.id == project.id }
-                    ?.copy(actionProfileId = changed.actionProfileId, customActions = changed.customActions) ?: it.project,
+                    ?.copy(actionProfileId = changed.actionProfileId, customActions = changed.customActions, apkPath = changed.apkPath) ?: it.project,
             )
         }
         state.tabSelection.tabs.filter { it.projectId == project.id }.forEach { tab ->
@@ -1331,6 +1347,7 @@ class PocketDevViewModel(
                 else it.copy(workflow = null, gradleMissing = false, findsGradle = false, needsAndroidSdk = false, command = CommandUiState(command = ""))
             }
         }
+        return project.id
     }
 
     /** Opens the project and starts Get APK, unless its commands ask for a confirmation in the workspace first. */

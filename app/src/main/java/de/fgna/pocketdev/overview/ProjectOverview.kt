@@ -3,6 +3,7 @@ package de.fgna.pocketdev.overview
 import de.fgna.pocketdev.project.ApkApp
 import de.fgna.pocketdev.project.ApkApps
 import de.fgna.pocketdev.project.ApkArtifactPath
+import de.fgna.pocketdev.project.GodotApp
 import de.fgna.pocketdev.workflow.ApkEvidence
 import de.fgna.pocketdev.workflow.Revision
 
@@ -236,12 +237,14 @@ data class ProjectOverview(
     val checkedAtMs: Long? = null,
     /** Why the latest check failed. The values above are then older. */
     val error: String? = null,
-    /** The first check since the app started is not finished yet. */
+    /** The first check since the app started, or the one after a command, is not finished yet. */
     val checking: Boolean = false,
     /** Only filled if there are several. Then [steps] belong to the chosen one. */
     val apps: List<AppSteps> = emptyList(),
     /** A local download whose verified bytes match the APK in the latest probe. */
     val localApk: String? = null,
+    /** A Godot game whose app Get APK could build. Whether it already does is up to its settings. */
+    val godot: GodotApp? = null,
 ) {
     /** Older values are shown, but never counted as the current state. */
     val status: OverviewStatus get() = if (error != null || steps == null) OverviewStatus.UNKNOWN else steps.status

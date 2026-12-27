@@ -17,10 +17,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.AlertDialog
@@ -31,6 +33,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -148,17 +151,23 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, p
         // At most one action stands out: a reply that is being written, then what can be merged, then the run.
         val next = (waiting.firstOrNull { it.question && it.key == answering } ?: waiting.firstOrNull { it.ready })?.key
         val needsModel = state.error?.let { "review_model" in it || "second model" in it } == true
+        // Not part of the list: the card whose button was tapped may be far down.
+        if (state.error != null || state.message != null) Column(
+            modifier = Modifier.fillMaxWidth().heightIn(max = 200.dp).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            // An agent needs a second model to review its own work.
+            if (needsModel) TextButton(onClick = { onNavigate(SettingsPage.NIGHTSHIFT.title) }) { Text("Choose models") }
+            if (state.error != null && board != null) Quiet("The values below are older.")
+            state.message?.let { Quiet(it) }
+        }
         LazyColumn(
             modifier = Modifier.fillMaxSize().navigationBarsPadding().padding(horizontal = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             item {
                 Column(modifier = Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    // An agent needs a second model to review its own work.
-                    if (needsModel) TextButton(onClick = { onNavigate(SettingsPage.NIGHTSHIFT.title) }) { Text("Choose models") }
-                    if (state.error != null && board != null) Quiet("The values below are older.")
-                    state.message?.let { Quiet(it) }
                     state.hints.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
                     InstallNightshift(state, vm::install)
                     if (state.setup == NightshiftSetup.EMPTY) {
@@ -184,7 +193,7 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, p
                         if (shown.none { it.column == selected }) Quiet(selected.empty)
                     }
                 }
-                items(shown.filter { it.column == selected }, key = { it.key }) { ItemRow(it, state.acting, vm) }
+                items(shown.filter { it.column == selected }, key = { it.key }) { ItemRow(it, state.acting, vm, board.count(Column.QUEUED)) }
             }
             if (waiting.isNotEmpty()) item { Section(Column.STOPPED.label) }
             items(waiting, key = { it.key }) { item ->
@@ -226,9 +235,15 @@ private fun RunCard(board: NightshiftBoard, acting: Boolean, mayStandOut: Boolea
     var showLimits by rememberSaveable { mutableStateOf(false) }
     val queued = board.count(Column.QUEUED)
     val shortage = if (board.active || queued == 0) null else board.shortage(System.currentTimeMillis())
+    val runTitle = when {
+        board.active && board.stopAfterPr -> "Stopping after current PR"
+        board.active -> "A run is active"
+        board.nightly.isEmpty() -> "No run is active"
+        else -> "Next run at ${board.nightly}"
+    }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(if (board.active) "A run is active" else if (board.nightly.isEmpty()) "No run is active" else "Next run at ${board.nightly}", style = MaterialTheme.typography.titleMedium)
+            Text(runTitle, style = MaterialTheme.typography.titleMedium)
             if (board.active) Text(board.status.ifBlank { "Starting…" }, style = MaterialTheme.typography.bodyMedium)
             else Quiet(if (queued == 0) "Nothing is queued" else "$queued queued")
             board.spare.note.takeIf { it.isNotEmpty() }?.let { Quiet(it.replace("{at}", weekdayAndTime(board.spare.atMs))) }
@@ -237,6 +252,11 @@ private fun RunCard(board: NightshiftBoard, acting: Boolean, mayStandOut: Boolea
             mayStandOut && shortage == null && !board.active && board.nightly.isEmpty() && !board.spare.on && queued > 0,
             enabled = !acting, onClick = { vm.start(!board.active) },
         ) { Text(if (board.active) "Stop run" else "Start now") }
+    }
+    if (board.active && board.runId.isNotEmpty()) {
+        QuietButton(enabled = !acting, onClick = { vm.stopAfterPr(!board.stopAfterPr) }) {
+            Text(if (board.stopAfterPr) "Cancel stop after this PR" else "Stop after this PR")
+        }
     }
     if (board.needsWork) {
         SuggestedButton(mayStandOut, modifier = Modifier.fillMaxWidth(), enabled = !acting, onClick = onQueue) {
@@ -410,13 +430,13 @@ private fun WaitingCard(item: BoardItem, acting: Boolean, suggested: Boolean, vm
 }
 
 private val BoardItem.origin get() = listOfNotNull(
-    repository.substringAfter('/'), "$kind #$number", "next".takeIf { next }, minutes?.let { "$it min" },
+    repository.substringAfter('/'), "$kind #$number", minutes?.let { "$it min" },
     model.ifEmpty { null }, used?.let { "about ${it.brief()} % of the week" }, *labels.toTypedArray(),
 ).joinToString(" · ")
 
 /** An item that does not need the owner. */
 @Composable
-private fun ItemRow(item: BoardItem, acting: Boolean, vm: NightshiftViewModel) = Card {
+private fun ItemRow(item: BoardItem, acting: Boolean, vm: NightshiftViewModel, queueSize: Int) = Card {
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -426,12 +446,23 @@ private fun ItemRow(item: BoardItem, acting: Boolean, vm: NightshiftViewModel) =
             if (item.note.isNotBlank()) Quiet(item.note) else if (!item.gap.isNullOrEmpty()) Quiet("Not ready: ${item.gap}")
         }
         if (item.column == Column.OPEN && item.canQueue) SuggestedButton(false, enabled = !acting, onClick = { vm.queue(item, true) }) { Text("Queue") }
+        if (item.column == Column.QUEUED) {
+            Column {
+                val position = item.queuePosition
+                val colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant)
+                IconButton(modifier = Modifier.size(48.dp), colors = colors, enabled = !acting && position != null && position > 0, onClick = { vm.move(item, -1) }) {
+                    Icon(painterResource(R.drawable.ic_arrow_up), contentDescription = "Move #${item.number} up")
+                }
+                IconButton(modifier = Modifier.size(48.dp), colors = colors, enabled = !acting && position != null && position < queueSize - 1, onClick = { vm.move(item, 1) }) {
+                    Icon(painterResource(R.drawable.ic_arrow_down), contentDescription = "Move #${item.number} down")
+                }
+            }
+        }
         Box {
             IconButton(onClick = { menu = true }) { Icon(painterResource(R.drawable.ic_more), contentDescription = "Options for #${item.number}") }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 @Composable fun entry(text: String, enabled: Boolean = true, action: () -> Unit) = DropdownMenuItem(text = { Text(text) }, enabled = enabled, onClick = { menu = false; action() })
                 if (item.column == Column.QUEUED) {
-                    if (!item.next) entry("Do next", !acting) { vm.queue(item, true, first = true) }
                     entry("Remove from the queue", !acting) { vm.queue(item, false) }
                 }
                 if (item.column != Column.MERGED) entry("Copy task…", !acting) { vm.prepareTask(item) }

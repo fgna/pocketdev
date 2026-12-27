@@ -76,8 +76,10 @@ def test_a_fault_of_the_change_is_never_merged(ruled):
 @pytest.mark.parametrize("browser", ["false", "no-such-browser"])
 def test_what_fails_on_main_too_is_only_noted(ruled, browser):
     world = ruled(browser)
-    row = world.run(claude=[{"shell": "echo ok, new > web/page"}], codex=[APPROVE])
+    seen = world.tmp / "seen"
+    row = world.run(claude=[{"shell": "echo ok, new > web/page"}], codex=[{"shell": f"cat web/page > {seen}", **APPROVE}])
     assert row["outcome"] == "merged" and row["corrections"] == 0
+    assert seen.read_text() == "ok, new\n"  # the review sees the change, although main was tested last
     assert row["notes"] == ["\u26a0 browser: fails on main without this change too, or cannot run on this machine."]
     world.gh.items[7].update(state="closed", state_reason="completed", closed_at="2026-12-02T00:00:00Z")
     assert Board(world.cfg, world.gh, world.data).state()["cards"][0]["note"] == row["notes"][0]
@@ -223,3 +225,24 @@ def test_setup_failure_on_retry_is_not_a_known_browser_failure(ruled, tmp_path):
     assert not world.gh.merged and row["code"] == "tests"
     assert "setup-broken" in world.calls[1]["prompt"]
     assert commands(world) == [UNIT["command"], browser]
+
+
+@pytest.mark.parametrize("domains, old, is_open", [(["a.example"], False, True), (["a.example"], True, False), ([], False, False)])
+def test_codex_reaches_only_the_named_hosts_and_only_while_it_writes(world, domains, old, is_open):
+    if old:
+        (world.state / "old-codex").touch()
+    world.repo += f"agent_domains = {json.dumps(domains)}\n"
+    world.settings += 'implementer = "codex"\n'
+    world.gh.add(7)
+    world.run(codex=[{"shell": "echo x > new"}], claude=[APPROVE])
+    argv = world.calls[0]["argv"]
+    assert world.calls[0]["name"] == "codex"
+    assert ("sandbox_workspace_write.network_access=true" in argv) == is_open
+    assert ('features.network_proxy={enabled = true, domains = {"a.example" = "allow"}}' in argv) == is_open
+
+
+def test_a_codex_review_gets_no_network(world):
+    world.repo += 'agent_domains = ["a.example"]\n'
+    world.gh.add(7)
+    assert world.run(claude=[{"shell": "echo x > new"}], codex=[APPROVE])["outcome"] == "merged"
+    assert "read-only" in world.calls[1]["argv"] and "network" not in " ".join(world.calls[1]["argv"])

@@ -1,6 +1,7 @@
 package de.fgna.pocketdev.overview
 
 import de.fgna.pocketdev.workflow.ApkEvidence
+import de.fgna.pocketdev.project.GodotApp
 import de.fgna.pocketdev.workflow.ApkWorkflowScripts
 import de.fgna.pocketdev.workflow.Revision
 import java.io.File
@@ -285,6 +286,26 @@ class ProjectOverviewTest {
         assertEquals(false, probe(android = true).androidPlugin)
         git("mkdir -p android/app; echo \"plugins { id 'com.android.application' }\" > android/app/build.gradle")
         assertEquals(true, probe(android = true).androidPlugin)
+    }
+
+    @Test fun aGodotGameWithAScriptForItsAppIsRecognized() {
+        prepare()
+        fun preset(platform: String, path: String) = "[preset.0]\n\nname=\"$platform\"\nplatform=\"$platform\"\nexport_path=\"$path\"\n\n[preset.0.options]\n\nversion/code=4\n"
+        File(app, "project.godot").writeText("config_version=5\n")
+        File(app, "export_presets.cfg").writeText(preset("Web", "build/web/index.html"))
+        File(app, "scripts").mkdirs()
+        File(app, "scripts/a-web.sh").writeText("godot --headless --export-release Web build/web/index.html\n")
+        File(app, "scripts/android.sh").writeText("godot --headless --export-release Android build/game.apk\n")
+        git("git add .")
+        assertNull("no Android preset", probe().godot)
+        File(app, "export_presets.cfg").appendText(preset("Android", "build/game.apk").replace("preset.0", "preset.1"))
+        assertEquals(GodotApp("scripts/android.sh", "", "build/game.apk"), probe().godot)
+        File(app, "scripts/test.sh").writeText("true\n")
+        assertEquals("scripts/test.sh", probe(android = true).godot!!.testScript)
+        git("git rm -q --cached scripts/android.sh")
+        assertNull("only the browser version is left", probe().godot)
+        git("mv scripts/android.sh build.sh; git add build.sh")
+        assertEquals(GodotApp("build.sh", "", "build/game.apk"), probe().godot)
     }
 
     @Test fun olderGitVersionsWorkToo() {

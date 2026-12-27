@@ -14,11 +14,11 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from nightshift import control
+from nightshift import control, queue as queue_mod
 from nightshift.agents import sandbox_problem
 from nightshift.config import SUBSCRIPTIONS
 from nightshift.control import run_active
-from nightshift.github import GitHubError
+from nightshift.github import GitHubError, has_label
 from nightshift.item import CLOSES, MARKER, WARNING, close_merged, leave_steps, own_steps, trusted
 from nightshift.quota import WEEK, Quota, choice, choose, choose_models, choose_reset
 from nightshift.records import record, records, results, share
@@ -63,7 +63,7 @@ def cards(cfg, slug: str, opened: list[dict], closed: list[dict], last: dict, ru
         elif cfg.label in names:
             column = "queued"
         elif f"{cfg.label}-stopped" in names:
-            column, note = "stopped", row.get("reason") or ""
+            column, note = "stopped", f"{row.get('reason') or ''}\n{row.get('why') or ''}".strip()
         elif is_pull and MARKER in (item.get("body") or ""):
             continue
         else:
@@ -82,7 +82,6 @@ def cards(cfg, slug: str, opened: list[dict], closed: list[dict], last: dict, ru
             "gap": gap(item, {i["number"] for i in opened}) if column == "open" and not is_pull else None,
             "ready": column == "stopped" and row.get("code") in READY and bool(pull),
             "question": column == "stopped" and row.get("code") == "question",
-            "next": column == "queued" and f"{cfg.label}-next" in names,
             "minutes": row.get("minutes") if column in ("stopped", "merged") else None,
             "model": (row.get("model") or row.get("implementer") or "") if column in ("stopped", "merged") else "",
             "used": share(row) if column in ("stopped", "merged") else None,
@@ -95,6 +94,7 @@ class Board:
         self.cfg, self.gh, self.data = cfg, gh, data
         self.quota = Quota(cfg, data)
         self.cache: dict[str, tuple[float, list, list]] = {}
+        self.known: dict[tuple, dict] = {}  # items as this board has just changed them
         self.lock = threading.Lock()
         self.problem: str | None = None  # of the sandbox
         self.looked = float("-inf")
@@ -103,7 +103,7 @@ class Board:
         with self.lock:
             cached = self.cache.get(slug)
         if cached and not fresh and time.monotonic() - cached[0] < CACHE_SECONDS:
-            return cached[1], cached[2]
+            return self.settled(slug, *cached[1:])
         opened, closed = self.gh.open_items(slug), []
         for label in (f"{self.cfg.label}-merged", f"{self.cfg.label}-stopped"):  # stopped: merged by the owner
             for item in self.gh.closed_items(slug, label):
@@ -113,16 +113,38 @@ class Board:
                     closed.append(item)
         with self.lock:
             self.cache[slug] = (time.monotonic(), opened, closed)
-        return opened, closed
+        return self.settled(slug, opened, closed)
 
-    def state(self, fresh: bool = False) -> dict:
-        rows = records(self.data)
-        last = {(r["repo"], r["number"]): r for r in rows if r["outcome"] in ("merged", "stopped", "error")}
+    def settled(self, slug: str, opened: list, closed: list) -> tuple[list, list]:
+        """GitHub's lists lag behind a change. An item that this board has changed is newer until the list has caught up."""
+        def newest(item: dict) -> dict:
+            known = self.known.get((slug, item["number"]))
+            return known if known and item["updated_at"] <= known["updated_at"] else item
+        found = {i["number"]: i for i in [newest(i) for i in opened] + closed}.values()
+        return [i for i in found if i["state"] == "open"], [i for i in found if i["state"] != "open"]
+
+    def running(self, rows=None) -> tuple[bool, set]:
+        rows = records(self.data) if rows is None else rows
         running, active = set(), run_active(self.data)
         if active:
             since = (self.data / "lock").read_text()
             current = {(r["repo"], r["number"]): r["outcome"] for r in rows if r["outcome"] != "queued" and r["at"] >= since}
             running = {key for key, outcome in current.items() if outcome == "started"}
+        return active, running
+
+    def pending(self, problem=lambda slug, exc: None) -> tuple[str, list, list]:
+        return queue_mod.pending(self.cfg, self.gh, problem, lambda slug: [
+            i for i in self.fetch(slug, False)[0] if has_label(i, self.cfg.label)])
+
+    def ordered(self, running: set, problem=lambda slug, exc: None) -> tuple[str, str, list, list]:
+        revision, order, items = self.pending(problem)
+        waiting = [key for slug, item in items if (key := (slug, item["number"])) not in running]
+        return revision, revision and queue_mod.token(revision, waiting), order, waiting
+
+    def state(self, fresh: bool = False) -> dict:
+        rows = records(self.data)
+        last = {(r["repo"], r["number"]): r for r in rows if r["outcome"] in ("merged", "stopped", "error")}
+        active, running = self.running(rows)
         if fresh or self.problem is None:
             self.problem = sandbox_problem(self.cfg)
         errors, left = [self.problem] if self.problem else [], []
@@ -141,11 +163,21 @@ class Board:
         with ThreadPoolExecutor(6) as pool:
             pool.submit(self.quota.refresh, 0 if fresh else 300)
             found = [card for batch in pool.map(load, self.cfg.repos) for card in batch]
+        _, revision, _, waiting = self.ordered(running, lambda slug, exc: errors.append(str(exc)))
+        positions = {key: i for i, key in enumerate(waiting)}
+        for card in found:
+            card["queue_position"] = positions.get((card["repo"], card["number"])) if card["column"] == "queued" else None
+        found.sort(key=lambda c: c["updated"] or "", reverse=True)
+        found.sort(key=lambda c: c["queue_position"] if c["queue_position"] is not None else -1)
         since = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat(timespec="seconds")
         recent = [r for r in last.values() if r["at"] >= since]
         failed = {(r["repo"], r["number"]) for r in recent if r["outcome"] == "error"}  # not again on the same day
         waiting = any(c["column"] == "queued" and (c["repo"], c["number"]) not in failed for c in found)
-        return {"version": PAGE.parents[1].name, "cards": sorted(found, key=lambda c: c["updated"] or "", reverse=True), "errors": errors,
+        with control.run_state(self.data) as state:
+            active = run_active(self.data)
+            run = {"active": active, "status": self.status(active, waiting), "id": state.get("id", ""),
+                   "stop_after_pr": active and state.get("stop_after_pr", False)}
+        return {"version": PAGE.parents[1].name, "cards": found, "errors": list(dict.fromkeys(errors)), "queue_revision": revision,
                 "steps": sorted(left, key=lambda s: s["repo"]),
                 "repos": list(self.cfg.repos), "quota": self.quota.overview(),
                 "roles": choice(self.cfg, self.data), "nightly": control.nightly(self.data),
@@ -157,7 +189,7 @@ class Board:
                                   "review_model": getattr(self.cfg, name).review_model,
                                   "models": getattr(self.cfg, name).models} for name in SUBSCRIPTIONS},
                 "results": results(last.values()),
-                "run": {"active": active, "status": self.status(active, waiting)},
+                "run": run,
                 "day": {name: sum(r["outcome"] == name for r in recent) for name in ("merged", "stopped")}}
 
     def spare(self, waiting: bool, active: bool) -> dict:
@@ -213,26 +245,41 @@ class Board:
             return ""
         return text.removeprefix("Run ended: ") if text.startswith(("Run ended: ", "Time limit")) else f"Ended unexpectedly at: {text}"
 
-    def queue(self, slug: str, number: int, wanted: bool, first: bool = False, answer: str = "") -> None:
+    def queue(self, slug: str, number: int, wanted: bool, answer: str = "") -> None:
         """Queue an item, with an answer to its question, or take it back. ValueError if a run would refuse it."""
         if slug not in self.cfg.repos:
             raise ValueError("This repository is not configured.")
         item = self.gh.issue(slug, number)
         if item["state"] != "open":
             raise ValueError("This item is closed.")
+        self.pending()  # what is queued already keeps its place
         if wanted:
             if not trusted(item, self.cfg.repos[slug]):
                 raise ValueError("The author is not allowed for this repository.")
             if answer.strip():
                 self.gh.comment(slug, number, answer.strip())  # agents read it like any other comment
-            if first:
-                self.gh.add_label(slug, number, f"{self.cfg.label}-next")
             self.gh.add_label(slug, number, self.cfg.label)
             self.gh.remove_label(slug, number, f"{self.cfg.label}-stopped")
         else:
             for label in (self.cfg.label, f"{self.cfg.label}-next"):
                 self.gh.remove_label(slug, number, label)
-        self.forget(slug)
+        self.changed(slug, number)
+        self.pending()
+
+    def move(self, slug: str, number: int, direction: int, expected: str) -> None:
+        revision, current, keys, waiting = self.ordered(self.running()[1])
+        if not expected or expected != current:
+            raise ValueError("The queue changed. Refresh the board and try again.")
+        key = (slug, number)
+        if direction not in (-1, 1) or key not in waiting:
+            raise ValueError("Choose a queued item and move it up or down.")
+        index = waiting.index(key)
+        if not 0 <= index + direction < len(waiting):
+            raise ValueError("This item is already at that end of the queue.")
+        other = waiting[index + direction]
+        a, b = keys.index(key), keys.index(other)
+        keys[a], keys[b] = keys[b], keys[a]
+        self.gh.write_order(next(iter(self.cfg.repos)), revision, keys)
 
     def dismiss(self, slug: str, number: int) -> None:
         if slug not in self.cfg.repos:
@@ -242,7 +289,7 @@ class Board:
         if item["state"] != "open" or self.cfg.label in labels or f"{self.cfg.label}-stopped" not in labels:
             raise ValueError("This item is no longer stopped. Refresh the board.")
         self.gh.remove_label(slug, number, f"{self.cfg.label}-stopped")
-        self.forget(slug)
+        self.changed(slug, number)
 
     def merge(self, slug: str, number: int) -> None:
         """Merge exactly the commit that a run has tested and that was approved."""
@@ -267,10 +314,11 @@ class Board:
             k: row[k] for k in ("pull", "head", "implementer", "reviewer", "model", "effort", "used", "short",
                                 "corrections", "minutes") if k in row})
         close_merged(self.gh, self.cfg.label, slug, number, pull["head"]["ref"])
-        self.forget(slug)
+        self.changed(slug, number)
         leave_steps(self.gh, slug, row["pull"], row.get("steps", []))
 
-    def forget(self, slug: str) -> None:
+    def changed(self, slug: str, number: int) -> None:
+        self.known[slug, number] = dict(self.gh.issue(slug, number))
         with self.lock:
             self.cache.pop(slug, None)
 
@@ -300,7 +348,10 @@ def server(cfg, gh, data: Path) -> ThreadingHTTPServer:
 
     def queue(body: dict) -> None:
         board.queue(get(body, "repo", str), get(body, "number", int), get(body, "queued", bool),
-                    get(body, "next", bool, False), get(body, "answer", str, ""))
+                    get(body, "answer", str, ""))
+
+    def move(body: dict) -> None:
+        board.move(get(body, "repo", str), get(body, "number", int), get(body, "direction", int), get(body, "revision", str))
 
     def dismiss(body: dict) -> None:
         board.dismiss(get(body, "repo", str), get(body, "number", int))
@@ -319,7 +370,10 @@ def server(cfg, gh, data: Path) -> ThreadingHTTPServer:
         choose_reset(data, get(body, "agent", str), get(body, "day", int), get(body, "at", str), get(body, "zone", str))
 
     def run(body: dict) -> None:
-        (control.start if get(body, "start", bool) else control.stop)(data)
+        if "stop_after_pr" in body:
+            control.stop_after(data, get(body, "id", str), get(body, "stop_after_pr", bool))
+        else:
+            (control.start if get(body, "start", bool) else control.stop)(data)
 
     def nightly(body: dict) -> None:
         control.set_nightly(data, get(body, "at", str))
@@ -369,7 +423,7 @@ def server(cfg, gh, data: Path) -> ThreadingHTTPServer:
                 if not 0 < size <= 20_000:
                     raise ValueError("Bad request")
                 body = json.loads(self.rfile.read(size))
-                action = {"/api/queue": queue, "/api/dismiss": dismiss, "/api/merge": merge, "/api/roles": roles, "/api/run": run,
+                action = {"/api/move": move, "/api/queue": queue, "/api/dismiss": dismiss, "/api/merge": merge, "/api/roles": roles, "/api/run": run,
                           "/api/nightly": nightly, "/api/spare": spare, "/api/models": models,
                           "/api/reset": reset}.get(self.path)
                 if not action or not isinstance(body, dict):

@@ -15,6 +15,7 @@ internal class TerminalCommandTranscript(username: String = "") {
     fun onActivity(activity: ShellActivity, screen: TerminalScreen) {
         when (activity) {
             ShellActivity.RUNNING -> {
+                screen.removeRedrawnCommand()
                 command = screen.echoedCommand()?.let { echoed ->
                     accountPrompt?.find(echoed)?.let { echoed.substring(it.range.last + 1) } ?: echoed
                 }?.trimEnd()?.takeIf(String::isNotBlank)

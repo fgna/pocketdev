@@ -1,5 +1,7 @@
 package de.fgna.pocketdev
 
+import androidx.compose.ui.test.ComposeTimeoutException
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.getOrNull
@@ -49,3 +51,12 @@ internal fun ComposeTestRule.toggleDetails() {
 
 @OptIn(ExperimentalTestApi::class)
 internal fun ComposeTestRule.waitForOverview() = waitUntilAtLeastOneExists(hasContentDescription("Sort projects"), 90_000)
+
+/** Waits like the function it uses, but a failure also tells what was on the screen instead. */
+@OptIn(ExperimentalTestApi::class)
+internal fun ComposeTestRule.waitForOnScreen(matcher: SemanticsMatcher) = try {
+    waitUntilAtLeastOneExists(matcher, 90_000)
+} catch (timeout: ComposeTimeoutException) {
+    val shown = onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text)).fetchSemanticsNodes().joinToString("\n") { it.config[SemanticsProperties.Text].joinToString(" ") }
+    throw AssertionError("Not on the screen: ${matcher.description}\nThe screen shows:\n$shown", timeout)
+}

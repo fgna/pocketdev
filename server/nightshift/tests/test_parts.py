@@ -51,6 +51,11 @@ def test_clean_text_cannot_mention_close_or_leak():
     assert "@someone" not in text and "#5" not in text and "</details>" not in text and "ghp_" not in text
 
 
+def test_text_for_github_does_not_name_the_account_on_the_server(monkeypatch):
+    monkeypatch.setenv("HOME", "/home/me")
+    assert clean("w: file:///home/me/logs/tree/A.kt:1 /home/meadow") == "w: file://~/logs/tree/A.kt:1 /home/meadow"
+
+
 def test_timeout_ends_the_whole_process_group():
     start = time.monotonic()
     result = proc.run(["bash", "-c", "sleep 30 & echo started; sleep 30"], timeout=1)
@@ -74,6 +79,13 @@ def test_android_sdk_is_found_without_local_properties(tmp_path, monkeypatch):
     assert "ANDROID_HOME" not in proc.child_env(tmp_path)
     (tmp_path / "Android/Sdk").mkdir(parents=True)
     assert proc.child_env(tmp_path)["ANDROID_HOME"] == str(tmp_path / "Android/Sdk")
+
+
+def test_a_repository_command_can_save_git_settings_of_its_own(tmp_path):
+    env = proc.child_env(tmp_path)
+    saved = proc.run(["git", "config", "--global", "user.name", "test"], env=env)
+    assert saved.ok and proc.run(["git", "config", "user.name"], cwd=tmp_path, env=env).out == "test\n"
+    assert proc.run(["git", "config", "--global", "user.name"]).out != "test\n"  # not those of the owner
 
 
 @pytest.mark.parametrize("pattern,path,fits", [
