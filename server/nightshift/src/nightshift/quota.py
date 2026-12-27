@@ -74,6 +74,10 @@ class Quota:
     def snapshot(self, provider: str) -> dict:
         return stored(self._path(provider), {})
 
+    def fresh(self, provider: str) -> bool:
+        seen = self.snapshot(provider)
+        return 0 <= time.time() - seen.get("at", 0) <= (900 if provider == "codex" else DAY)
+
     def save(self, provider: str, **values) -> None:
         self.data.mkdir(parents=True, exist_ok=True)
         path = self._path(provider)

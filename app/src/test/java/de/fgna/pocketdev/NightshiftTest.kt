@@ -88,6 +88,7 @@ class NightshiftTest {
         @Volatile var active = false
         var runId = "run-1"
         var stopAfterPr = false
+        @Volatile var capacity = false
         /** A run that ends at once, as without capacity. */
         var endsAtOnce = false
         var codexUsed = 0.0
@@ -137,7 +138,7 @@ class NightshiftTest {
             return JSONObject().put("queue_revision", queueRevision()).put("version", version).put("cards", JSONArray(cards)).put("repos", JSONArray(repositories.readLines())).put("errors", JSONArray())
                 .put("quota", JSONObject().put("claude", agent(windows).put("at", readAt ?: JSONObject.NULL)).put("codex", agent(if (codexUsed == 0.0) JSONArray() else JSONArray().put(JSONObject().put("name", "week").put("used", codexUsed).put("resets", monday).put("set", reset != null))).put("reset", reset ?: JSONObject.NULL)))
                 .put("roles", roles).put("models", models).put("nightly", nightly).put("spare", spare).put("results", results).put("day", JSONObject().put("merged", 2).put("stopped", 1))
-                .put("run", JSONObject().put("active", active).put("id", runId).put("stop_after_pr", active && stopAfterPr).put("status", if (active) "me/app issue #1: testing" else ended))
+                .put("run", JSONObject().put("active", active).put("id", runId).put("stop_after_pr", active && stopAfterPr).put("status", if (active) "me/app issue #1: testing" else ended)).put("capacity", capacity)
         }
 
         private fun queueRevision() = cards.filter { it.getString("column") == "queued" }.joinToString { "${it.getString("repo")}#${it.getInt("number")}" }
@@ -185,6 +186,33 @@ class NightshiftTest {
 
     private fun install(sshd: LocalSshd, script: String) = File(sshd.home, ".local/bin/nightshift").apply {
         parentFile!!.mkdirs(); writeText("#!/bin/sh\n$script\n"); setExecutable(true, false)
+    }
+
+    @Test fun overviewReadsNightshiftAndOpensTheRunOrQueue(): Unit = LocalSshd().use { sshd ->
+        FakeBoard().use { board ->
+            install(sshd, "echo '${board.url}'")
+            SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+            NightshiftWatch.preferences(app).edit().putBoolean("enabled", true).commit()
+            board.active = true
+            ActivityScenario.launch(InteractiveMainActivity::class.java).use {
+                fun click(text: String) {
+                    val button = hasText(text) and hasClickAction() and isEnabled()
+                    compose.waitUntilAtLeastOneExists(button, 90_000)
+                    compose.onNode(button).performClick()
+                }
+                click("Overview")
+                click("Nightshift: run active")
+                compose.waitUntilAtLeastOneExists(hasText("A run is active"), 90_000)
+                compose.onNodeWithText("Stop run").assertIsEnabled()
+                board.active = false
+                board.capacity = true
+                click("Overview")
+                click("Nightshift: capacity available — queue issues")
+                compose.waitUntilAtLeastOneExists(hasText("Select all"), 90_000)
+                compose.onNode(hasText("Queue") and hasClickAction()).assertIsNotEnabled()
+                assertTrue("Opening the queue does not choose or queue work", board.requests.isEmpty())
+            }
+        }
     }
 
     @Test fun gracefulStopIsShownAfterReconnectCanBeCancelledAndKeepsImmediateStop(): Unit = LocalSshd().use { sshd ->
@@ -1121,11 +1149,12 @@ class NightshiftTest {
     @Test fun aVersionFromBeforeTheMoveIsShownAndReplaced() {
         FakeBoard().use { fake ->
             val state = fake.state()
-            for (name in listOf("version", "models", "spare", "results")) state.remove(name)
+            for (name in listOf("version", "models", "spare", "results", "capacity")) state.remove(name)
             fake.cards[0].remove("gap")
             val old = NightshiftBoard.parse(state, "")
             assertEquals(3, old.items.size)
             assertEquals(emptyList<Any>(), old.candidates)
+            assertFalse(old.capacity)
             assertTrue(NightshiftState(board = old, version = "new").outdated)
             assertFalse(NightshiftState(board = NightshiftBoard.parse(fake.state(), ""), version = NightshiftPackage.of(app).version).outdated)
         }

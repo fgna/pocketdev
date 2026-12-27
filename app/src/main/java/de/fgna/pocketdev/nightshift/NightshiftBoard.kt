@@ -127,6 +127,8 @@ data class NightshiftBoard(
     /** Empty for older versions, which cannot stop after the current PR either. */
     val runId: String = "",
     val stopAfterPr: Boolean = false,
+    /** Idle with an empty queue and fresh, usable subscription capacity, as decided by the server. */
+    val capacity: Boolean = false,
 ) {
     /** Open issues that can be queued, each with what it lacks. */
     val candidates: List<BoardItem> = items.filter { it.column == Column.OPEN && it.canQueue && it.gap != null }
@@ -223,6 +225,7 @@ data class NightshiftBoard(
                 version = json.optString("version"),
                 queueRevision = json.optString("queue_revision"),
                 ownerSteps = json.optJSONArray("steps").objects().map { OwnerSteps(it.getString("repo"), it.getInt("number"), it.getInt("count")) },
+                capacity = json.optBoolean("capacity"),
                 spare = json.optJSONObject("spare")?.let { SpareStart(it.optBoolean("on"), it.optString("note"), (it.optDouble("at", 0.0) * 1000).toLong(), it.optString("prompt")) } ?: SpareStart(false, ""),
             )
         }
