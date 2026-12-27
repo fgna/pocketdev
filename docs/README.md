@@ -11,6 +11,7 @@ The [README](../README.md) gives the overview and shows the way [from an issue t
 | [Command input](command-input.md) | Terminal, keyboard and replies to running commands |
 | [Command favorites](command-favorites.md) | Commands you use often |
 | [Action profiles](action-profiles.md) | The buttons of a project |
+| [File Exchange](file-exchange.md) | Batch transfers, folders, Android drag-and-drop and sharing |
 | [Servers](servers.md) | Several SSH servers |
 | [Shell and output](shell-and-output.md) | Login shell, fish, `PATH` and how much output is kept |
 | [Reaching your server while away](remote-access.md) | VPN and server address |

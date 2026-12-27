@@ -8,6 +8,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import net.schmizz.sshj.SSHClient
 import java.io.File
+import java.util.UUID
+import net.schmizz.sshj.xfer.TransferListener
+import net.schmizz.sshj.common.StreamCopier
 
 data class RemoteTransferFile(
     val name: String,
@@ -49,6 +52,8 @@ class SshFileTransferClient {
         secret: String,
         configuredPath: String,
         files: List<File>,
+        onFileComplete: (File) -> Unit = {},
+        checkCancelled: () -> Unit = {},
         onProgress: (Int, Int, String) -> Unit,
     ): String = withContext(Dispatchers.IO) {
         SshConnectionFactory.withClient(profile, secret) { ssh ->
@@ -56,9 +61,26 @@ class SshFileTransferClient {
             ssh.newSFTPClient().use { sftp ->
                 files.forEachIndexed { index, file ->
                     require(file.isFile) { "Local transfer source is not a file: ${file.name}" }
-                    val name = safeName(file.name)
-                    onProgress(index + 1, files.size, name)
-                    sftp.put(file.absolutePath, "$path/$name")
+                    checkCancelled()
+                    val name = availableTransferName(file.name) { sftp.statExistence("$path/$it") != null }
+                    val temporary = "$path/.pocketdev-${UUID.randomUUID()}.part"
+                    sftp.fileTransfer.transferListener = progressListener(checkCancelled) { bytes, total ->
+                        onProgress(index + 1, files.size, "$name · $bytes/$total bytes")
+                    }
+                    try {
+                        onProgress(index + 1, files.size, name)
+                        sftp.put(file.absolutePath, temporary)
+                        checkCancelled()
+                        // SFTP's default rename refuses an existing destination, including a concurrent writer.
+                        sftp.rename(temporary, "$path/$name")
+                        onFileComplete(file)
+                    } finally {
+                        try {
+                            if (sftp.statExistence(temporary) != null) sftp.rm(temporary)
+                        } catch (cleanup: Exception) {
+                            throw java.io.IOException("Could not clean up ${temporary.substringAfterLast('/')}. Reconnect, refresh and remove this incomplete server file before retrying.", cleanup)
+                        }
+                    }
                 }
             }
             path
@@ -71,6 +93,7 @@ class SshFileTransferClient {
         configuredPath: String,
         names: List<String>,
         destinationDir: File,
+        checkCancelled: () -> Unit = {},
         onProgress: (Int, Int, String) -> Unit,
     ): List<File> = withContext(Dispatchers.IO) {
         SshConnectionFactory.withClient(profile, secret) { ssh ->
@@ -79,7 +102,11 @@ class SshFileTransferClient {
             destinationDir.mkdirs()
             ssh.newSFTPClient().use { sftp ->
                 names.mapIndexed { index, rawName ->
-                    val name = safeName(rawName)
+                    checkCancelled()
+                    val name = transferName(rawName)
+                    sftp.fileTransfer.transferListener = progressListener(checkCancelled) { bytes, total ->
+                        onProgress(index + 1, names.size, "$name · $bytes/$total bytes")
+                    }
                     onProgress(index + 1, names.size, name)
                     val target = File(destinationDir, name)
                     sftp.get("$path/$name", target.absolutePath)
@@ -98,7 +125,7 @@ class SshFileTransferClient {
     ): String = withContext(Dispatchers.IO) {
         SshConnectionFactory.withClient(profile, secret) { ssh ->
             val path = resolveDirectory(ssh, configuredPath)
-            val name = safeName(rawName)
+            val name = transferName(rawName)
             ssh.newSFTPClient().use { sftp ->
                 sftp.rm("$path/$name")
             }
@@ -123,12 +150,12 @@ class SshFileTransferClient {
         }
     }
 
-    private fun safeName(name: String): String {
-        val value = name.trim()
-        require(value.isNotBlank() && value != "." && value != ".." && '/' !in value && '\\' !in value) {
-            "Unsafe transfer filename: $name"
+    private fun progressListener(checkCancelled: () -> Unit, report: (Long, Long) -> Unit) = object : TransferListener {
+        override fun directory(name: String): TransferListener = this
+        override fun file(name: String, size: Long) = StreamCopier.Listener { bytes ->
+            checkCancelled()
+            report(bytes, size)
         }
-        return value
     }
 
     companion object {
