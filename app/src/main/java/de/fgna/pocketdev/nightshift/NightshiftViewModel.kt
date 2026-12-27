@@ -161,6 +161,8 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun dismiss(item: BoardItem) = act("/api/dismiss", item.json(), "#${item.number} is dismissed.")
+
     fun merge(item: BoardItem) = act("/api/merge", item.json(), "#${item.number} is merged.")
 
     fun prepareTask(item: BoardItem) = act("") {

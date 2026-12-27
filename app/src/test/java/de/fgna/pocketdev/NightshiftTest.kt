@@ -143,6 +143,7 @@ class NightshiftTest {
                 "/api/spare" -> spare = JSONObject().put("on", body.getBoolean("on")).put("note", if (body.getBoolean("on")) "Starts {at} to use up the week of Claude, if nothing else is used until then." else "").put("at", spareAt)
                 "/api/reset" -> reset = body.takeIf { it.getString("at").isNotEmpty() }
                 "/api/queue" -> if (body.getInt("number") == refused) return 400 to JSONObject().put("error", "This item is closed.") else cards.first { it.getInt("number") == body.getInt("number") }.put("column", if (body.getBoolean("queued")) "queued" else "open").put("question", false)
+                "/api/dismiss" -> if (body.getInt("number") == refused) return 400 to JSONObject().put("error", "Dismiss failed.") else cards.first { it.getInt("number") == body.getInt("number") }.put("column", "open").put("ready", false).put("question", false).put("note", "")
                 "/api/merge" -> cards.first { it.getInt("number") == body.getInt("number") }.put("column", "merged").put("ready", false)
             }
             return 200 to JSONObject()
@@ -472,6 +473,37 @@ class NightshiftTest {
             // A tap leads to the page.
             ActivityScenario.launch<InteractiveMainActivity>(Shadows.shadowOf(shown.contentIntent).savedIntent).use {
                 compose.waitUntilAtLeastOneExists(hasText("Last 24 h: 2 merged, 1 stopped"), 90_000)
+            }
+        }
+    }
+
+    @Test fun dismissKeepsOtherStoppedCardsAndShowsErrors(): Unit = LocalSshd().use { sshd ->
+        FakeBoard().use { board ->
+            install(sshd, "echo '${board.url}'")
+            SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+            board.refused = 2
+            ActivityScenario.launch(InteractiveMainActivity::class.java).use {
+                fun click(text: String) {
+                    val button = hasText(text) and hasClickAction() and isEnabled()
+                    compose.waitUntilAtLeastOneExists(button, 90_000)
+                    compose.onAllNodes(button).onFirst().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+                }
+                click("More"); click("Nightshift")
+                compose.onNode(hasText("Show Nightshift at the top")).performClick()
+                click("Nightshift")
+                compose.waitUntilAtLeastOneExists(hasText("Rename the button"), 90_000)
+                click("Dismiss")
+                compose.waitUntilAtLeastOneExists(hasText("Dismiss failed."), 90_000)
+                assertEquals("/api/dismiss", board.requests.single().first)
+                assertEquals(2, board.requests.single().second.getInt("number"))
+                compose.onNode(hasText("Rename the button")).assertExists()
+                board.refused = 0
+                click("Dismiss")
+                compose.waitUntilAtLeastOneExists(hasText("#2 is dismissed."), 90_000)
+                compose.waitUntilAtLeastOneExists(hasText("Update the parser"), 90_000)
+                compose.waitUntilDoesNotExist(hasText("Which \"name\" should it have?"), 90_000)
+                assertEquals("open", board.cards.first { it.getInt("number") == 2 }.getString("column"))
+                assertEquals("stopped", board.cards.first { it.getInt("number") == 3 }.getString("column"))
             }
         }
     }
