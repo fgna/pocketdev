@@ -45,6 +45,8 @@ section[hidden] { display: none; }
   overflow-wrap: anywhere; }
 .note { color: var(--note); font-size: 14px; margin: 6px 0; overflow-wrap: anywhere; white-space: pre-line; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 8px; }
+.reorder { display: flex; gap: 0; }
+.reorder button { width: 44px; padding: 0; border: 0; background: none; color: var(--soft); }
 .actions a { color: var(--accent); padding: 10px 0; }
 .primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
 textarea { width: 100%; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line);
@@ -226,14 +228,16 @@ async function queue(card, queued, button, more = {}) {
   button.disabled = true;
   try {
     await call("/api/queue", {repo: card.repo, number: card.number, queued, ...more});
-    card.column = queued ? "queued" : "open";
-    card.can_queue = !queued;
-    card.note = "";
-    card.ready = card.question = false;
-    card.next = queued && Boolean(more.next);
     say(queued ? `#${card.number} is queued for the next run.` : `#${card.number} is no longer queued.`);
-    draw();
+    await load(true);
   } catch (error) { say(error.message); button.disabled = false; }
+}
+async function move(card, direction, button) {
+  button.disabled = true;
+  try {
+    await call("/api/move", {repo: card.repo, number: card.number, direction, revision: state.queue_revision});
+    await load(true);
+  } catch (error) { say(error.message); await load(true); }
 }
 async function dismiss(card, button) {
   button.disabled = true;
@@ -254,7 +258,6 @@ async function merge(card, button) {
 function drawCard(card) {
   const node = make("article", "card");
   const facts = [card.repo.split("/")[1], `${card.kind} #${card.number}`, ...card.labels];
-  if (card.next) facts.push("next");
   if (card.minutes != null) facts.push(`${Math.round(card.minutes)} min`);
   if (card.model) facts.push(card.model);
   if (card.used != null) facts.push(`${card.used} % of the week`);
@@ -285,7 +288,17 @@ function drawCard(card) {
     });
     button("Dismiss", false, (b) => dismiss(card, b));
   }
-  if (card.column === "queued" && !card.next) button("Do next", false, (b) => queue(card, true, b, {next: true}));
+  if (card.column === "queued") {
+    const arrows = make("div", "reorder"), size = state.cards.filter((c) => c.column === "queued").length;
+    for (const [direction, text] of [[-1, "↑"], [1, "↓"]]) {
+      const b = make("button", "", text);
+      b.setAttribute("aria-label", `Move #${card.number} ${direction < 0 ? "up" : "down"}`);
+      b.disabled = card.queue_position == null || (direction < 0 ? card.queue_position === 0 : card.queue_position === size - 1);
+      b.onclick = () => move(card, direction, b);
+      arrows.append(b);
+    }
+    actions.append(arrows);
+  }
   if (card.column === "queued") button("Remove", false, (b) => queue(card, false, b));
   if (card.pull_url) {
     const link = make("a", "", "Pull request");

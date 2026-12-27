@@ -197,17 +197,17 @@ private fun ProjectRow(
             Column(modifier = Modifier.weight(1f).clickable(onClickLabel = "Open project") { onOpen(project.projectId) }.heightIn(min = 64.dp).padding(vertical = 8.dp), verticalArrangement = Arrangement.Center) {
                 Text(project.name, style = MaterialTheme.typography.titleMedium)
                 val text = when {
-                    project.checking -> "Checking…"
                     current -> project.mainAtMs?.let { "main changed ${age(it)}" }
                     else -> line.reason
                 }
                 val problem = !project.checking && (project.error != null || project.overall == OverviewStatus.BLOCKED)
-                if (work != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val going = work ?: "Checking…".takeIf { project.checking }
+                if (going != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     CircularProgressIndicator(modifier = Modifier.size(14.dp), color = quiet, strokeWidth = 2.dp)
-                    Text(work, style = MaterialTheme.typography.bodyMedium)
+                    Text(going, style = MaterialTheme.typography.bodyMedium, color = if (work != null) MaterialTheme.colorScheme.onSurface else quiet)
                 } else text?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = if (problem) MaterialTheme.colorScheme.error else quiet) }
                 // As long as something is left to do. A blocked project already says why.
-                if (work == null && !current && !problem) failure?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
+                if (going == null && !current && !problem) failure?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
                 // Otherwise the order would have no visible reason.
                 when (sort) {
                     OverviewSort.PULL_REQUESTS -> "Pull requests ${project.pullRequests ?: "?"}"

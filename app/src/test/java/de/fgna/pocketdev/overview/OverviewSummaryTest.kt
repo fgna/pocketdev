@@ -1,5 +1,6 @@
 package de.fgna.pocketdev.overview
 
+import androidx.compose.ui.semantics.SemanticsProperties
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
@@ -205,6 +206,25 @@ class OverviewSummaryTest {
         failures = mapOf("game" to "Update server failed: Run update")
         buttons(1)
         compose.onNodeWithText("Update server failed: Run update").assertExists()
+    }
+
+    /** #399 */
+    @Test fun anOldErrorIsHiddenWhileTheProjectIsCheckedAgain() {
+        var row by mutableStateOf(offline.copy(checking = true))
+        compose.mainClock.autoAdvance = false // the progress symbol never rests
+        compose.setContent { PocketDevTheme { OverviewContent(OverviewState(listOf(row, build)), {}, {}, { _, _ -> }, {}, {}, { _, _ -> }, {}, {}, failures = mapOf("offline" to "Get APK failed: Tests")) } }
+        compose.mainClock.advanceTimeBy(500)
+        compose.onNodeWithText("Checking…").assertExists()
+        compose.onNode(hasText("unreachable", substring = true)).assertDoesNotExist()
+        compose.onNodeWithText("Get APK failed: Tests").assertDoesNotExist()
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertCountEquals(1)
+        compose.onNodeWithText("Get APK").assertExists()
+        picture("overview-checking")
+        row = offline
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(500)
+        compose.onNode(hasText("unreachable", substring = true)).assertExists()
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertCountEquals(0)
     }
 
     /** #261: red is only for what needs a decision, and every open branch has its next step. */
