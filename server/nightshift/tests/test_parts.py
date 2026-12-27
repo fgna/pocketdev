@@ -51,6 +51,11 @@ def test_clean_text_cannot_mention_close_or_leak():
     assert "@someone" not in text and "#5" not in text and "</details>" not in text and "ghp_" not in text
 
 
+def test_text_for_github_does_not_name_the_account_on_the_server(monkeypatch):
+    monkeypatch.setenv("HOME", "/home/me")
+    assert clean("w: file:///home/me/logs/tree/A.kt:1 /home/meadow") == "w: file://~/logs/tree/A.kt:1 /home/meadow"
+
+
 def test_timeout_ends_the_whole_process_group():
     start = time.monotonic()
     result = proc.run(["bash", "-c", "sleep 30 & echo started; sleep 30"], timeout=1)
