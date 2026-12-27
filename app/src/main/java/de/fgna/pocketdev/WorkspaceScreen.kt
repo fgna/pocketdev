@@ -86,6 +86,7 @@ import de.fgna.pocketdev.workflow.StageStatus
 import java.io.File
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import de.fgna.pocketdev.ui.StaysOpen
 
 /** The output fills the page. What is used often stays at the bottom, the rest is in the menu. */
 @Composable
@@ -140,6 +141,7 @@ internal fun WorkspaceScreen(
     if (renamingTabId != null) {
         AlertDialog(
             onDismissRequest = { renamingTabId = null },
+            properties = StaysOpen,
             title = { Text("Rename tab") },
             text = {
                 OutlinedTextField(

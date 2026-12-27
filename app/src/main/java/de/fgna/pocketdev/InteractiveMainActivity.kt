@@ -86,6 +86,7 @@ import de.fgna.pocketdev.workflow.StageStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import de.fgna.pocketdev.ui.StaysOpen
 
 class InteractiveMainActivity : ComponentActivity() {
     private val overview: OverviewViewModel by viewModels()
@@ -517,6 +518,7 @@ private fun UnifiedInputDialog(
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = StaysOpen,
         title = { Text(if (sudo) "Input · sudo password" else "Command input") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

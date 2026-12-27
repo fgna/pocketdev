@@ -65,9 +65,16 @@ class GitHubKeysTest {
         File(home, "bin/ssh").apply {
             writeText("""
                 #!/bin/sh
-                case "$*" in *StrictHostKeyChecking=yes*git@github.com) ;; *) echo "unexpected: $*"; exit 99 ;; esac
+                case "$*" in *StrictHostKeyChecking=yes*git@github.com|*"git@github.com git-upload-pack "*) ;; *) echo "unexpected: $*"; exit 99 ;; esac
                 ssh-keygen -F github.com -f "${'$'}HOME/.ssh/known_hosts" >/dev/null 2>&1 || { echo "Host key verification failed." >&2; exit 255; }
-                ssh-add -L 2>/dev/null | cut -d' ' -f2 | grep -qF -f - "${'$'}HOME/account" 2>/dev/null && { echo "Hi octo-cat! You've successfully authenticated, but GitHub does not provide shell access." >&2; exit 1; }
+                ssh-add -L 2>/dev/null | cut -d' ' -f2 | grep -qF -f - "${'$'}HOME/account" 2>/dev/null && {
+                  case "$*" in *git-upload-pack*)
+                    for last; do :; done
+                    name=${'$'}{last#git-upload-pack \'}; name=${'$'}{name%\'}
+                    [ -d "${'$'}HOME/remotes/${'$'}name" ] || { echo "ERROR: Repository not found." >&2; exit 1; }
+                    exec git-upload-pack "${'$'}HOME/remotes/${'$'}name" ;;
+                  esac
+                  echo "Hi octo-cat! You've successfully authenticated, but GitHub does not provide shell access." >&2; exit 1; }
                 echo "git@github.com: Permission denied (publickey)." >&2; exit 255
             """.trimIndent() + "\n")
             setExecutable(true)
@@ -139,14 +146,7 @@ class GitHubKeysTest {
         ActivityScenario.launch(InteractiveMainActivity::class.java).use { scenario ->
             fun waitFor(matcher: SemanticsMatcher) = compose.waitUntilAtLeastOneExists(matcher, 60_000)
             fun press(text: String) { val button = hasText(text) and hasClickAction() and isEnabled(); waitFor(button); compose.onNode(button).performClick() }
-            fun picture(name: String) = System.getenv("POCKETDEV_SCREENSHOTS")?.let { folder ->
-                compose.waitForIdle()
-                scenario.onActivity { activity ->
-                    val view = activity.window.decorView
-                    val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { view.draw(Canvas(it)) }
-                    File(folder, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-                }
-            }
+            fun picture(name: String) = picture(scenario, name)
             press("More")
             waitFor(hasText("Git hosting"))
             compose.onNode(hasText("Git hosting") and hasClickAction()).performScrollTo().performClick()
@@ -166,6 +166,68 @@ class GitHubKeysTest {
             press("Check")
             waitFor(hasText("Signed in as octo-cat"))
             picture("github-3-ready")
+        }
+    }
+
+    private fun picture(scenario: ActivityScenario<InteractiveMainActivity>, name: String) = System.getenv("POCKETDEV_SCREENSHOTS")?.let { folder ->
+        compose.waitForIdle()
+        scenario.onActivity { activity ->
+            val view = (org.robolectric.shadows.ShadowDialog.getLatestDialog()?.takeIf { it.isShowing }?.window ?: activity.window).decorView
+            val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { view.draw(Canvas(it)) }
+            File(folder, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+    }
+
+    /** From a server without any key to the project, with a mistyped name, without leaving the dialog. */
+    @Config(sdk = [35], qualifiers = "w320dp-h891dp-xhdpi") // on a wider screen, Robolectric never finishes the layout of a dialog with a text field
+    @Test fun aFailedCloneIsSolvedInTheDialog(): Unit = LocalSshd().use { sshd ->
+        gitHub(sshd.home)
+        val origin = File(sshd.home, "remotes/me/weather-island.git").apply { mkdirs() }
+        listOf(listOf("init", "-q", "--bare", "-b", "main", "."), listOf("config", "--global", "--add", "safe.directory", "*")).forEach {
+            assertEquals(0, ProcessBuilder(listOf("git") + it).directory(origin).apply { environment()["HOME"] = sshd.home.path }.start().waitFor())
+        }
+        File(sshd.home, "bin/gh").apply {
+            writeText("#!/bin/sh\n[ \"$1 $2 $3\" = 'repo list me' ] && printf 'me/weather-island\\nme/cookbook\\n'\n")
+            setExecutable(true)
+        }
+        SshProfileRepository(app).save(sshd.profile.copy(name = "build-box", loginShell = true), sshd.clientKey)
+        ActivityScenario.launch(InteractiveMainActivity::class.java).use { scenario ->
+            fun waitFor(matcher: SemanticsMatcher) = compose.waitUntilAtLeastOneExists(matcher, 60_000)
+            fun press(text: String) { val button = hasText(text) and hasClickAction() and isEnabled(); waitFor(button); compose.onNode(button).performScrollTo().performClick() }
+            waitFor(hasText("More") and hasClickAction())
+            compose.onNode(hasText("More") and hasClickAction()).performClick()
+            waitFor(hasText("Projects") and hasClickAction())
+            compose.onNode(hasText("Projects") and hasClickAction()).performScrollTo().performClick()
+            waitFor(hasText("Add project") and hasClickAction())
+            compose.onNode(hasText("Add project") and hasClickAction()).performClick()
+            waitFor(hasText("GitHub repository") and hasSetTextAction())
+            compose.onNode(hasText("GitHub repository") and hasSetTextAction()).performTextInput("me/weather-iland")
+
+            // A stray touch next to the dialog keeps what was typed.
+            scenario.onActivity {
+                val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+                listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP).forEach { action ->
+                    dialog.onTouchEvent(android.view.MotionEvent.obtain(0, 0, action, -50f, -50f, 0))
+                }
+            }
+            compose.waitForIdle()
+            waitFor(hasText("me/weather-iland"))
+
+            compose.onNode(hasText("Add project") and hasClickAction() and isEnabled() and androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.isDialog())).performClick()
+            waitFor(hasText("This server could not sign in to GitHub."))
+            press("Set up GitHub key")
+            press("Create without passphrase")
+            waitFor(hasText("GitHub does not know this key yet", substring = true))
+            picture(scenario, "import-1-key")
+            press("Copy and open GitHub")
+            File(sshd.home, "account").writeText(File(sshd.home, ".ssh/id_ed25519.pub").readText().split(' ')[1] + "\n")
+            press("Check")
+            // Tries again on its own and now learns that the name is wrong.
+            waitFor(hasText("Add me/weather-island"))
+            picture(scenario, "import-2-name")
+            press("Add me/weather-island")
+            compose.waitUntil(60_000) { compose.onAllNodes(hasText("GitHub repository")).fetchSemanticsNodes().isEmpty() }
+            assertTrue(File(sshd.home, "Projects/weather-island/.git").isDirectory)
         }
     }
 }

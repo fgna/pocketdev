@@ -37,6 +37,7 @@ import de.fgna.pocketdev.project.ActionProfileTemplates
 import de.fgna.pocketdev.ui.PocketDevPage
 import de.fgna.pocketdev.ui.QuietButton
 import java.util.UUID
+import de.fgna.pocketdev.ui.StaysOpen
 
 @Composable
 internal fun ProjectEditorPage(
@@ -221,7 +222,7 @@ private fun ActionEditDialog(action: ActionDefinition, onDismiss: () -> Unit, on
     var edited by remember(action) { mutableStateOf(action) }
     val valid = runCatching { ActionProfileResolver.validate(edited) }.isSuccess
     AlertDialog(
-        onDismissRequest = onDismiss, title = { Text("Edit action") },
+        onDismissRequest = onDismiss, properties = StaysOpen, title = { Text("Edit action") },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(value = edited.label, onValueChange = { edited = edited.copy(label = it) }, label = { Text("Button label") }, singleLine = true)
