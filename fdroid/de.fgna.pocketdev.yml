@@ -1,0 +1,23 @@
+Categories:
+  - Development
+License: GPL-3.0-or-later
+AuthorName: fgna
+AuthorWebSite: https://github.com/fgna
+SourceCode: https://github.com/fgna/pocketdev
+IssueTracker: https://github.com/fgna/pocketdev/issues
+
+RepoType: git
+Repo: https://github.com/fgna/pocketdev.git
+
+Builds:
+  - versionName: 1.3.0
+    versionCode: 6
+    commit: v1.3.0
+    subdir: app
+    gradle:
+      - yes
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags ^v[0-9]+\.[0-9]+\.[0-9]+$
+CurrentVersion: 1.3.0
+CurrentVersionCode: 6

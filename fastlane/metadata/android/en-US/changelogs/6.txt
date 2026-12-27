@@ -1,0 +1,8 @@
+- Setup wizard, connection status and VPN hint
+- Projects and issue drafts on self-hosted Forgejo
+- SSH terminal for full-screen programs, with hidden password input
+- Ed25519 and ECDSA keys; SHA-256 host fingerprints
+- Input button for running commands; choose between several APKs
+- Pull main button; Stop reliably ends remote commands
+- Fixed crash on lost connections and altered indentation in multi-line commands
+- Only modern SSH encryption; no cloud backup of server data
