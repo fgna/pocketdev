@@ -207,7 +207,7 @@ class NightshiftTest {
             for (action in listOf("Try again", "Dismiss")) {
                 compose.onNodeWithText(action).assertIsEnabled().assertTouchHeightIsEqualTo(48.dp).assertWidthIsAtLeast(48.dp)
             }
-            compose.onNodeWithContentDescription("Options for #42").assertTouchHeightIsEqualTo(48.dp).assertWidthIsAtLeast(48.dp)
+            compose.onNodeWithContentDescription("Options for #42").assertTouchHeightIsEqualTo(48.dp).assertTouchWidthIsEqualTo(48.dp)
             compose.onNode(hasText("Try again") and hasClickAction()).assert(SemanticsMatcher.expectValue(SuggestedKey, false))
             compose.onNode(hasSetTextAction()).assertDoesNotExist()
             compose.onNodeWithText("Becomes a comment on GitHub.").assertDoesNotExist()
