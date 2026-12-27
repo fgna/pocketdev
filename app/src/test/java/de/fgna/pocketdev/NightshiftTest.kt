@@ -11,8 +11,19 @@ import com.sun.net.httpserver.HttpServer
 import de.fgna.pocketdev.data.ProjectConfigRepository
 import de.fgna.pocketdev.data.SshProfileRepository
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.dp
+import de.fgna.pocketdev.nightshift.InstallNightshift
+import de.fgna.pocketdev.nightshift.WaitingCard
 import de.fgna.pocketdev.nightshift.NightshiftPackage
 import de.fgna.pocketdev.nightshift.NightshiftScreen
 import de.fgna.pocketdev.nightshift.NightshiftScreenState
@@ -161,6 +172,171 @@ class NightshiftTest {
     }
 
     @Test
+    @Config(qualifiers = "w320dp-h914dp-night-420dpi")
+    fun stoppedCardsAreCompactWithExpandableRetryDetailsAndSecondaryActions() = FakeBoard().use { fake ->
+        val item = NightshiftBoard.parse(fake.state(), "").items[1].copy(
+            repository = "example/weather-app", number = 42, question = false,
+            title = "Keep a long issue title readable when the stopped card is shown on a narrow phone screen",
+            note = "Tests failed.\nThe parser rejected the input.\nThe full diagnostic remains available in the details.",
+            model = "test-model", minutes = 19, used = 4.0, labels = listOf("enhancement"), next = true,
+            url = "https://github.com/example/weather-app/issues/42", pullUrl = "https://github.com/example/weather-app/pull/43",
+        )
+        val metadata = "weather-app · Issue #42 · next · 19 min · test-model · about 4 % of the week · enhancement"
+        var acting by androidx.compose.runtime.mutableStateOf(false)
+        val model = NightshiftViewModel(app)
+        ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { it.setContent { de.fgna.pocketdev.ui.PocketDevTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Box(Modifier.testTag("stopped-card")) { WaitingCard(item, acting, false, model) {} }
+                }
+            } } }
+            fun menu() = compose.onNodeWithContentDescription("Options for #42").performScrollTo().performClick()
+            fun layout(text: String): TextLayoutResult {
+                val results = mutableListOf<TextLayoutResult>()
+                compose.onNodeWithText(text).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+                return results.single()
+            }
+            compose.onNodeWithText("example/weather-app #42").assertIsDisplayed()
+            assertTrue("Long titles must wrap", layout(item.title).lineCount > 1)
+            assertFalse("The whole title must remain readable", layout(item.title).hasVisualOverflow)
+            assertEquals(2, layout(item.note).lineCount)
+            assertTrue("Verbose failures are shortened until expanded", layout(item.note).isLineEllipsized(1))
+            val collapsedHeight = compose.onNodeWithTag("stopped-card").getUnclippedBoundsInRoot().height
+            assertTrue("The collapsed card should fit in 260 dp: $collapsedHeight", collapsedHeight <= 260.dp)
+            for (action in listOf("Try again", "Dismiss")) {
+                compose.onNodeWithText(action).assertIsEnabled().assertTouchHeightIsEqualTo(48.dp).assertWidthIsAtLeast(48.dp)
+            }
+            compose.onNodeWithContentDescription("Options for #42").assertTouchHeightIsEqualTo(48.dp).assertWidthIsAtLeast(48.dp)
+            compose.onNode(hasText("Try again") and hasClickAction()).assert(SemanticsMatcher.expectValue(SuggestedKey, false))
+            compose.onNode(hasSetTextAction()).assertDoesNotExist()
+            compose.onNodeWithText("Becomes a comment on GitHub.").assertDoesNotExist()
+            compose.onNodeWithText(metadata).assertDoesNotExist()
+            for (action in listOf("Copy task", "Open on GitHub", "Pull request")) compose.onNodeWithText(action).assertDoesNotExist()
+
+            menu()
+            compose.onNodeWithText("Retry details").performClick()
+            compose.onNodeWithText(metadata).assertIsDisplayed()
+            assertFalse("Details show the complete failure", layout(item.note).hasVisualOverflow)
+            compose.onNodeWithText("Becomes a comment on GitHub.").performScrollTo().assertIsDisplayed()
+            val hint = compose.onNode(hasSetTextAction() and hasText("Hint for the next attempt (optional)"))
+            hint.performTextReplacement("Please check the empty input case.")
+            menu()
+            compose.onNodeWithText("Hide details").performClick()
+            compose.onNode(hasSetTextAction()).assertDoesNotExist()
+            assertEquals(collapsedHeight, compose.onNodeWithTag("stopped-card").getUnclippedBoundsInRoot().height)
+            menu()
+            compose.onNodeWithText("Retry details").performClick()
+            hint.assertTextContains("Please check the empty input case.")
+            menu()
+            compose.onNodeWithText("Copy task").assertIsEnabled()
+            compose.onNodeWithText("Hide details").performClick()
+
+            acting = true
+            compose.onNode(hasText("Try again") and hasClickAction()).assertIsNotEnabled()
+            compose.onNode(hasText("Dismiss") and hasClickAction()).assertIsNotEnabled()
+            menu()
+            compose.onNodeWithText("Copy task").assertIsNotEnabled()
+            compose.onNodeWithText("Retry details").performClick()
+            hint.assertIsNotEnabled()
+            menu()
+            compose.onNodeWithText("Open on GitHub").assertIsEnabled().performClick()
+            assertEquals(item.url, Shadows.shadowOf(app).nextStartedActivity.dataString)
+            menu()
+            compose.onNodeWithText("Pull request").performClick()
+            assertEquals(item.pullUrl, Shadows.shadowOf(app).nextStartedActivity.dataString)
+        }
+    }
+
+    @Test fun mergeReadyCardsKeepDetailsAndMergeConfirmation() = FakeBoard().use { fake ->
+        val item = NightshiftBoard.parse(fake.state(), "").items[2]
+        val model = NightshiftViewModel(app)
+        ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { it.setContent { de.fgna.pocketdev.ui.PocketDevTheme {
+                WaitingCard(item, false, true, model) {}
+            } } }
+            compose.onNodeWithText("Merge").assert(SemanticsMatcher.expectValue(SuggestedKey, true))
+            compose.onNodeWithText("Try again").assertIsEnabled().assert(SemanticsMatcher.expectValue(SuggestedKey, false))
+            compose.onNodeWithText("Dismiss").assertIsEnabled()
+            compose.onNodeWithContentDescription("Options for #3").performClick()
+            compose.onNodeWithText("Details").performClick()
+            compose.onNodeWithText("app · Issue #3 · 12 min").assertIsDisplayed()
+            compose.onNode(hasSetTextAction()).assertDoesNotExist()
+            compose.onNodeWithText("Merge").performClick()
+            compose.onNodeWithText("Merge #3?").assertIsDisplayed()
+            assertTrue("Opening the confirmation must not merge", fake.requests.isEmpty())
+            compose.onNodeWithText("Cancel").performClick()
+            compose.onNodeWithText("Merge #3?").assertDoesNotExist()
+            assertTrue("Cancelling must not merge", fake.requests.isEmpty())
+        }
+    }
+
+    @Test fun stoppedCardsRetryWithAndWithoutAHint(): Unit = LocalSshd().use { sshd ->
+        FakeBoard().use { board ->
+            board.cards.removeAt(0)
+            board.cards.forEach { it.put("question", false).put("ready", false).put("note", "Tests failed.") }
+            install(sshd, "echo '${board.url}'")
+            SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+            app.getSharedPreferences("pocketdev-nightshift", Context.MODE_PRIVATE).edit().putBoolean("enabled", true).commit()
+            ActivityScenario.launch(InteractiveMainActivity::class.java).use {
+                fun click(text: String) {
+                    val button = hasText(text) and hasClickAction() and isEnabled()
+                    compose.waitUntilAtLeastOneExists(button, 90_000)
+                    compose.onAllNodes(button).onFirst().performSemanticsAction(SemanticsActions.OnClick)
+                }
+                click("Nightshift")
+                val list = compose.onNode(hasScrollToIndexAction())
+                compose.waitUntilAtLeastOneExists(hasText("Rename the button"), 90_000)
+                list.performScrollToNode(hasText("Try again") and hasClickAction())
+                click("Try again")
+                compose.waitUntilAtLeastOneExists(hasText("#2 is queued."), 90_000)
+                assertEquals(1, board.requests.size)
+                list.performScrollToNode(hasContentDescription("Options for #3"))
+                compose.onNodeWithContentDescription("Options for #3").performClick()
+                click("Retry details")
+                list.performScrollToNode(hasSetTextAction())
+                val hint = "Check \"empty\" input.\nKeep the existing API."
+                compose.onNode(hasSetTextAction()).performTextReplacement(hint)
+                compose.onNodeWithText("Becomes a comment on GitHub.").assertExists()
+                list.performScrollToNode(hasText("Try again") and hasClickAction())
+                click("Try again")
+                compose.waitUntilAtLeastOneExists(hasText("#3 is queued."), 90_000)
+                assertEquals(2, board.requests.size)
+                board.requests.forEachIndexed { index, (path, body) ->
+                    assertEquals("/api/queue", path)
+                    assertEquals("me/app", body.getString("repo"))
+                    assertEquals(index + 2, body.getInt("number"))
+                    assertTrue(body.getBoolean("queued"))
+                    assertFalse(body.getBoolean("next"))
+                    assertEquals(if (index == 0) "" else hint, body.getString("answer"))
+                }
+            }
+        }
+    }
+
+    @Test fun pendingUpdateIsCompactAndOnlyOfferedAfterTheRunEnds(): Unit = FakeBoard().use { fake ->
+        val board = NightshiftBoard.parse(fake.state(), "").copy(active = true, version = "old")
+        var state by androidx.compose.runtime.mutableStateOf(NightshiftState(board = board, version = "new"))
+        var updates = 0
+        ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { it.setContent { de.fgna.pocketdev.ui.PocketDevTheme {
+                Column { InstallNightshift(state) { updates++ } }
+            } } }
+            compose.onNodeWithText("Update available after this run").assertIsDisplayed()
+            compose.onNodeWithText("Update Nightshift").assertDoesNotExist()
+            compose.onAllNodes(hasClickAction()).assertCountEquals(0)
+            assertEquals(0, updates)
+            state = state.copy(board = board.copy(active = false), acting = true)
+            compose.onNodeWithText("Update Nightshift").assertIsNotEnabled()
+            state = state.copy(acting = false)
+            compose.onNodeWithText("Update Nightshift").assertIsEnabled().performClick()
+            assertEquals(1, updates)
+            state = state.copy(board = board.copy(active = false, version = "new"))
+            compose.onNodeWithText("Update Nightshift").assertDoesNotExist()
+            compose.onNodeWithText("Update available after this run").assertDoesNotExist()
+        }
+    }
+
+    @Test
     @Config(qualifiers = "w411dp-h2400dp-night-420dpi")
     fun runComesBeforeBoardItemsAndNeedsYouComesLast() = FakeBoard().use { fake ->
         val model = NightshiftViewModel(app)
@@ -215,7 +391,10 @@ class NightshiftTest {
                 list.performScrollToNode(hasText("Start now"))
                 compose.onNode(hasText("Start now")).assert(SemanticsMatcher.expectValue(SuggestedKey, false))
                 list.performScrollToNode(hasText("Answer") and hasClickAction())
+                compose.onNode(hasText("Your answer") and hasSetTextAction()).assertDoesNotExist()
+                click("Answer")
                 compose.onNode(hasText("Answer") and hasClickAction()).assertIsNotEnabled()
+                list.performScrollToNode(hasText("Your answer") and hasSetTextAction())
                 picture("n1")
                 val answer = "It's \"Save\" \\ 100 %s @me\n\$(touch pwned)"
                 compose.onNode(hasSetTextAction() and hasText("Your answer")).performTextReplacement(answer)
@@ -840,7 +1019,8 @@ class NightshiftTest {
                 }
                 click(hasText("Nightshift"))
                 compose.waitUntilAtLeastOneExists(hasText("Last 24 h: 2 merged, 1 stopped"), 90_000)
-                compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Copy task") and hasClickAction())
+                compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasContentDescription("Options for #2"))
+                compose.onNodeWithContentDescription("Options for #2").performClick()
                 click(hasText("Copy task"))
                 val field = hasSetTextAction() and hasText("Rename the button", substring = true)
                 compose.waitUntilAtLeastOneExists(field, 90_000)
