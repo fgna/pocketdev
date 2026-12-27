@@ -74,6 +74,7 @@ import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import de.fgna.pocketdev.ui.StaysOpen
 
 private const val FOLLOW_MS = 15_000L
 
@@ -305,6 +306,7 @@ private fun RunCard(board: NightshiftBoard, acting: Boolean, mayStandOut: Boolea
         val picker = rememberTimePickerState(time.getOrElse(0) { 23 }, time.getOrElse(1) { 0 }, is24Hour = true)
         AlertDialog(
             onDismissRequest = { choosingTime = false },
+            properties = StaysOpen,
             title = { Text("Start every night") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

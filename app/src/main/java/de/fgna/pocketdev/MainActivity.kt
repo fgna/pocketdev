@@ -62,6 +62,7 @@ import de.fgna.pocketdev.overview.ProjectOverview
 import de.fgna.pocketdev.overview.Suggestion
 import de.fgna.pocketdev.ui.PocketDevTheme
 import java.io.File
+import de.fgna.pocketdev.ui.StaysOpen
 
 @Composable
 fun PocketDevApp(
@@ -306,45 +307,19 @@ fun PocketDevApp(
         }
 
         if (state.quickImportOpen) {
-            var provider by rememberSaveable { mutableStateOf(state.repositories.defaultProvider) }
-            var repositoryInput by remember { mutableStateOf("") }
-            var serverId by rememberSaveable { mutableStateOf(state.profile?.id) }
-            AlertDialog(
-                onDismissRequest = vm::closeQuickImport,
-                title = { Text("Add from $provider") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ServerPicker(state.servers, serverId, !state.quickImportBusy) { serverId = it }
-                        ProviderPicker(state.repositories, provider, !state.quickImportBusy) { provider = it }
-                        OutlinedTextField(
-                            value = repositoryInput,
-                            onValueChange = { repositoryInput = it },
-                            label = { Text("$provider repository") },
-                            placeholder = { Text("example/app") },
-                            singleLine = true,
-                            enabled = !state.quickImportBusy,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Text("Checks ~/Projects on ${state.servers.firstOrNull { it.id == serverId }?.label ?: "the SSH server"}. Reuses a matching checkout or clones a missing one.", style = MaterialTheme.typography.bodySmall)
-                        state.quickImportError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                        if (state.quickImportBusy) Text("Checking server…")
-                    }
+            val access by vm.gitHubKeys.state.collectAsState()
+            AddProjectDialog(
+                state = state, access = access,
+                onAdd = vm::importRepository,
+                onAdvanced = { provider ->
+                    vm.closeQuickImport()
+                    vm.openNewProjectEditor(provider)
                 },
-                confirmButton = {
-                    TextButton(
-                        onClick = { vm.importRepository(repositoryInput, provider, serverId) },
-                        enabled = repositoryInput.isNotBlank() && !state.quickImportBusy,
-                    ) { Text("Add project") }
-                },
-                dismissButton = {
-                    Row {
-                        TextButton(onClick = {
-                            vm.closeQuickImport()
-                            vm.openNewProjectEditor(provider)
-                        }, enabled = !state.quickImportBusy) { Text("Advanced") }
-                        TextButton(onClick = vm::closeQuickImport, enabled = !state.quickImportBusy) { Text("Cancel") }
-                    }
-                },
+                onDismiss = vm::closeQuickImport,
+                onCheck = { withLanPermission { vm.gitHubKeys.check(it) } },
+                onCreateKey = { server, passphrase -> withLanPermission { vm.gitHubKeys.create(server, passphrase) } },
+                onTrust = { withLanPermission { vm.gitHubKeys.trustGitHub(it) } },
+                onUnlock = { vm.openGitKeyUnlock(it.id) },
             )
         }
 
@@ -461,6 +436,7 @@ internal fun GitKeyUnlockDialog(
     var revealed by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = StaysOpen,
         title = { Text("Unlock Git key") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -513,6 +489,7 @@ internal fun IssueDraftDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = StaysOpen,
         title = { Text("$provider issue draft") },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
