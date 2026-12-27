@@ -241,7 +241,8 @@ class NightshiftTest {
             menu()
             compose.onNodeWithText("Copy task").assertIsNotEnabled()
             compose.onNodeWithText("Retry details").performClick()
-            hint.assertIsNotEnabled()
+            // A disabled field offers no way to set its text, so `hint` does not find it.
+            compose.onNodeWithText("Hint for the next attempt (optional)").assertIsNotEnabled()
             menu()
             compose.onNodeWithText("Open on GitHub").assertIsEnabled().performClick()
             assertEquals(item.url, Shadows.shadowOf(app).nextStartedActivity.dataString)
