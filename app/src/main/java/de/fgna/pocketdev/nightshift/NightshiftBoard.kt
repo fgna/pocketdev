@@ -122,6 +122,8 @@ data class NightshiftBoard(
     /** PocketDev brings its own version along and only knows that one. Empty for older ones. */
     val version: String = "",
     val ownerSteps: List<OwnerSteps> = emptyList(),
+    val runId: String = "",
+    val stopAfterPr: Boolean = false,
 ) {
     /** Open issues that can be queued, each with what it lacks. */
     val candidates: List<BoardItem> = items.filter { it.column == Column.OPEN && it.canQueue && it.gap != null }
@@ -194,6 +196,8 @@ data class NightshiftBoard(
                 reviewer = roles.optString("reviewer", AUTOMATIC),
                 nightly = json.optString("nightly"),
                 active = run.optBoolean("active"),
+                runId = run.optString("id"),
+                stopAfterPr = run.optBoolean("active") && run.optBoolean("stop_after_pr"),
                 status = run.optString("status"),
                 mergedToday = day.optInt("merged"),
                 stoppedToday = day.optInt("stopped"),

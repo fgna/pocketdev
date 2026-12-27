@@ -67,6 +67,8 @@ While the tests of an item run, an agent already implements the next one that fi
 
 Tests and an agent at the same time need more memory. If Linux ends the tests for lack of it, they are repeated after the agent has finished, and this run works on one item at a time from then on.
 
+**Stop after this PR**, in PocketDev or on the board, finishes the current item with its normal tests, independent review and merge gates. A blocked or failed item ends normally without waiting beyond the configured merge timeout. Nothing else is claimed after the request; an overlapping writer that already started saves its work and stays queued. With no current item, the run ends immediately, including while waiting for capacity. The board remembers **Stopping after current PR** after a refresh or reconnect. You can cancel the request until the runner commits to ending at the item boundary, or use **Stop** to interrupt immediately. The planned stop is recorded as the run's end reason, separately from item failures. Remaining queue labels, logs and PRs stay intact. Like Stop, it pauses starts with spare capacity for twelve hours; an explicitly started new run clears the request.
+
 ## Tests that fit the change
 
 A repository can say itself which tests belong to which files. Put `.pocketdev/checks.json` on the default branch. PocketDev reads the same file:
