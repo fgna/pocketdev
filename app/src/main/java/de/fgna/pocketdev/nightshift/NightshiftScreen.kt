@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.AlertDialog
@@ -148,17 +149,23 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, p
         // At most one action stands out: a reply that is being written, then what can be merged, then the run.
         val next = (waiting.firstOrNull { it.question && it.key == answering } ?: waiting.firstOrNull { it.ready })?.key
         val needsModel = state.error?.let { "review_model" in it || "second model" in it } == true
+        // Not part of the list: the card whose button was tapped may be far down.
+        if (state.error != null || state.message != null) Column(
+            modifier = Modifier.fillMaxWidth().heightIn(max = 200.dp).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            // An agent needs a second model to review its own work.
+            if (needsModel) TextButton(onClick = { onNavigate(SettingsPage.NIGHTSHIFT.title) }) { Text("Choose models") }
+            if (state.error != null && board != null) Quiet("The values below are older.")
+            state.message?.let { Quiet(it) }
+        }
         LazyColumn(
             modifier = Modifier.fillMaxSize().navigationBarsPadding().padding(horizontal = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             item {
                 Column(modifier = Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    // An agent needs a second model to review its own work.
-                    if (needsModel) TextButton(onClick = { onNavigate(SettingsPage.NIGHTSHIFT.title) }) { Text("Choose models") }
-                    if (state.error != null && board != null) Quiet("The values below are older.")
-                    state.message?.let { Quiet(it) }
                     state.hints.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
                     InstallNightshift(state, vm::install)
                     if (state.setup == NightshiftSetup.EMPTY) {

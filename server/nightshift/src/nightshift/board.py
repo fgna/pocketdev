@@ -63,7 +63,7 @@ def cards(cfg, slug: str, opened: list[dict], closed: list[dict], last: dict, ru
         elif cfg.label in names:
             column = "queued"
         elif f"{cfg.label}-stopped" in names:
-            column, note = "stopped", row.get("reason") or ""
+            column, note = "stopped", f"{row.get('reason') or ''}\n{row.get('why') or ''}".strip()
         elif is_pull and MARKER in (item.get("body") or ""):
             continue
         else:
@@ -95,6 +95,7 @@ class Board:
         self.cfg, self.gh, self.data = cfg, gh, data
         self.quota = Quota(cfg, data)
         self.cache: dict[str, tuple[float, list, list]] = {}
+        self.known: dict[tuple, dict] = {}  # items as this board has just changed them
         self.lock = threading.Lock()
         self.problem: str | None = None  # of the sandbox
         self.looked = float("-inf")
@@ -103,7 +104,7 @@ class Board:
         with self.lock:
             cached = self.cache.get(slug)
         if cached and not fresh and time.monotonic() - cached[0] < CACHE_SECONDS:
-            return cached[1], cached[2]
+            return self.settled(slug, *cached[1:])
         opened, closed = self.gh.open_items(slug), []
         for label in (f"{self.cfg.label}-merged", f"{self.cfg.label}-stopped"):  # stopped: merged by the owner
             for item in self.gh.closed_items(slug, label):
@@ -113,7 +114,15 @@ class Board:
                     closed.append(item)
         with self.lock:
             self.cache[slug] = (time.monotonic(), opened, closed)
-        return opened, closed
+        return self.settled(slug, opened, closed)
+
+    def settled(self, slug: str, opened: list, closed: list) -> tuple[list, list]:
+        """GitHub's lists lag behind a change. An item that this board has changed is newer until the list has caught up."""
+        def newest(item: dict) -> dict:
+            known = self.known.get((slug, item["number"]))
+            return known if known and item["updated_at"] <= known["updated_at"] else item
+        found = {i["number"]: i for i in [newest(i) for i in opened] + closed}.values()
+        return [i for i in found if i["state"] == "open"], [i for i in found if i["state"] != "open"]
 
     def state(self, fresh: bool = False) -> dict:
         rows = records(self.data)
@@ -230,7 +239,7 @@ class Board:
         else:
             for label in (self.cfg.label, f"{self.cfg.label}-next"):
                 self.gh.remove_label(slug, number, label)
-        self.forget(slug)
+        self.changed(slug, number)
 
     def dismiss(self, slug: str, number: int) -> None:
         if slug not in self.cfg.repos:
@@ -240,7 +249,7 @@ class Board:
         if item["state"] != "open" or self.cfg.label in labels or f"{self.cfg.label}-stopped" not in labels:
             raise ValueError("This item is no longer stopped. Refresh the board.")
         self.gh.remove_label(slug, number, f"{self.cfg.label}-stopped")
-        self.forget(slug)
+        self.changed(slug, number)
 
     def merge(self, slug: str, number: int) -> None:
         """Merge exactly the commit that a run has tested and that was approved."""
@@ -265,10 +274,11 @@ class Board:
             k: row[k] for k in ("pull", "head", "implementer", "reviewer", "model", "effort", "used", "short",
                                 "corrections", "minutes") if k in row})
         close_merged(self.gh, self.cfg.label, slug, number, pull["head"]["ref"])
-        self.forget(slug)
+        self.changed(slug, number)
         leave_steps(self.gh, slug, row["pull"], row.get("steps", []))
 
-    def forget(self, slug: str) -> None:
+    def changed(self, slug: str, number: int) -> None:
+        self.known[slug, number] = dict(self.gh.issue(slug, number))
         with self.lock:
             self.cache.pop(slug, None)
 

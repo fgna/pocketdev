@@ -70,7 +70,7 @@ def sh(command, cwd):
 class FakeGitHub:
     def __init__(self, remote):
         self.remote, self.items, self.prs, self.said, self.extra_reviews = remote, {}, {}, [], []
-        self.merge_state, self.merged = "clean", []
+        self.merge_state, self.merged, self.changes = "clean", [], 0
 
     def add(self, number, title="Task", body="", pull=None, login="owner", association="OWNER"):
         self.items[number] = {"number": number, "title": title, "body": body, "state": "open", "updated_at": f"2026-12-01T00:00:{number:02d}Z",
@@ -102,7 +102,13 @@ class FakeGitHub:
             self.items[n]["labels"] = []
         self.items[n].update(title=title, body=body)
 
-    def add_label(self, slug, n, label): self.items[n]["labels"].append({"name": label})
+    def touch(self, n):
+        self.changes += 1
+        self.items[n]["updated_at"] = f"2026-12-02T00:00:00.{self.changes:06d}Z"
+
+    def add_label(self, slug, n, label):
+        self.items[n]["labels"] = self.items[n]["labels"] + [{"name": label}]
+        self.touch(n)
 
     def open_items(self, slug): return [i for i in self.items.values() if i["state"] == "open"]
 
@@ -115,6 +121,7 @@ class FakeGitHub:
 
     def remove_label(self, slug, n, label):
         self.items[n]["labels"] = [x for x in self.items[n]["labels"] if x["name"] != label]
+        self.touch(n)
 
     def pull(self, slug, n):
         pr = self.prs[n]

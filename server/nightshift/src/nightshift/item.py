@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import textwrap
 import time
 from dataclasses import dataclass, field, replace
 from fnmatch import fnmatch
@@ -26,12 +27,18 @@ REPAIRS = 5  # corrections for failing tests, as long as they change something
 REFRESHES = 2  # how often a base branch that moved may be merged in without counting as a correction
 
 
+def brief(said: str, output: str = "") -> str:
+    """For the board: the first failed test of the output, and what an agent said."""
+    failed = [line for line in output.splitlines() if failures(line)][:1]
+    return "\n".join(textwrap.shorten(proc.redact(text), 400, placeholder=" …") for text in (*failed, said) if text)
+
+
 class Stop(Exception):
     """The item ends here, with a short code for the report and one reason for the owner."""
 
-    def __init__(self, code: str, reason: str, details: str = ""):
+    def __init__(self, code: str, reason: str, details: str = "", why: str = ""):
         super().__init__(reason)
-        self.code, self.reason, self.details = code, reason, details
+        self.code, self.reason, self.details, self.why = code, reason, details, why  # why: for the board, in short
 
 
 def clean(text: str) -> str:
@@ -292,7 +299,7 @@ class Item:
         if self.head == before or not self.git.changed(base, self.head):
             if (question := self.summary.rpartition("QUESTION:")[2].strip()) != self.summary.strip():
                 raise Stop("question", f"Question: {clean(' '.join(question.split())[:600])}")
-            raise Stop("no-change", f"{name} changed nothing.", self.summary)
+            raise Stop("no-change", f"{name} changed nothing.", self.summary, brief(f"{name}: {self.summary}"))
         if not self.git.contains(self.head, before) or not self.git.contains(self.head, base):
             raise Stop("agent", f"{name} rewrote the branch history.")
 
@@ -338,7 +345,7 @@ class Item:
             same, over = self.objections, self.objections >= self.config.corrections
             self.objections += not over
         if over:
-            raise Stop(code, f"{reason} after {self.corrections} correction(s).", details)
+            raise Stop(code, f"{reason} after {self.corrections} correction(s).", details, brief("", details if code == "tests" else ""))
         self.corrections += 1
         self.stronger = max(self.stronger, same)
 
@@ -353,7 +360,8 @@ class Item:
         except Stop as stop:
             if stop.code == "no-change":
                 raise Stop(code, f"{reason}, and {self.writer} changed nothing in response.",
-                           f"{problem}\n\nAnswer:\n{self.summary}") from None
+                           f"{problem}\n\nAnswer:\n{self.summary}",
+                           brief(f"{self.writer}: {self.summary}", problem if code == "tests" else "")) from None
             raise
         self.publish(base)
 
