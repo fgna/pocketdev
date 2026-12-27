@@ -28,7 +28,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -43,7 +46,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import de.fgna.pocketdev.artifact.ApkInstaller
@@ -446,11 +452,12 @@ private fun ProjectCreateDialog(
 }
 
 @Composable
-private fun GitKeyUnlockDialog(
+internal fun GitKeyUnlockDialog(
     onDismiss: () -> Unit,
     onUnlock: (String) -> Unit,
 ) {
     var passphrase by remember { mutableStateOf("") }
+    var revealed by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Unlock Git key") },
@@ -462,7 +469,16 @@ private fun GitKeyUnlockDialog(
                     onValueChange = { passphrase = it },
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text("Passphrase") },
-                    visualTransformation = PasswordVisualTransformation(),
+                    visualTransformation = if (revealed) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
+                    trailingIcon = {
+                        IconButton(onClick = { revealed = !revealed }) {
+                            Icon(
+                                painter = painterResource(if (revealed) R.drawable.ic_visibility_off else R.drawable.ic_visibility),
+                                contentDescription = if (revealed) "Hide passphrase" else "Show passphrase",
+                            )
+                        }
+                    },
                     singleLine = true,
                 )
             }
@@ -472,6 +488,7 @@ private fun GitKeyUnlockDialog(
                 onClick = {
                     val value = passphrase
                     passphrase = ""
+                    revealed = false
                     onUnlock(value)
                 },
                 enabled = passphrase.isNotBlank(),
