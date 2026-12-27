@@ -26,7 +26,9 @@ args = []
 model = ""
 args = []
 
-[local]                    # a local model through opencode, defined in ~/.config/opencode/opencode.json
+[local]                    # OpenCode. Leave empty to disable, or use a configured provider/model below.
+# For llama.cpp set llama_url and replace the empty model with the server alias, e.g. "qwen".
+# llama_url = "http://127.0.0.1:8080/v1"
 model = ""                 # e.g. "ollama/qwen3.6:35b-a3b"; empty: not available
 
 [openrouter]               # runs through opencode; log in once with: opencode auth login

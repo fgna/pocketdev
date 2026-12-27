@@ -126,6 +126,38 @@ models = { instant = "haiku", medium = "sonnet", high = "opus" }
 
 If a correction does not help, the next one uses the stronger model. Without a label, `model` counts. If an effort is missing here, the next higher one is used. A `review_model` must not be one of these. PocketDev sets these models under **More → Nightshift** too. `nightshift report` shows for each model how many items were merged, how many corrections they needed and about how much of the weekly limit they took. Your own use at the same time is included in that. It also compares the weeks, so you can see whether items become cheaper. PocketDev shows the same on its Nightshift page.
 
+### Qwen on llama.cpp
+
+Install [OpenCode](https://opencode.ai) on the development server and put it on the Nightshift service's PATH.
+Start a tool-capable Qwen GGUF with its matching chat template, for example:
+
+```sh
+llama-server -m "$QWEN_GGUF" --alias qwen --host 127.0.0.1 --port 8080 --jinja
+```
+
+Edit the existing section of `~/.config/nightshift/config.toml` on that server. Use your actual port and alias.
+Only a loopback URL is accepted. Do not put credentials in the URL. No separate OpenCode provider file is required.
+
+```toml
+[local]
+llama_url = "http://127.0.0.1:8080/v1"
+model = "qwen"
+```
+
+Run `nightshift check-local`. It asks OpenCode to read a random value from a temporary file with no project attached.
+If this fails, check the alias, server and tool template. After it passes, restart the idle board with
+`systemctl --user restart nightshift-board` and refresh PocketDev.
+
+Leave the automatic role lists unchanged. In **Nightshift**, expand the roles, choose **OpenCode (local)** to
+implement and explicitly choose a different reviewer. That review uses the selected provider's quota.
+The selection applies to the whole queue and persists. For a first run, leave just one small issue queued,
+disable scheduled starts and use `merge = false` for that repository before restarting the board.
+Tap **Start now**, follow the status and use **Stop run** to cancel. Inspect the PR and checks.
+If the local agent fails, choose another writer explicitly before requeuing. Restore the previous roles
+and schedule when finished. Nightshift runs the repository tests separately from the model.
+
+### Other OpenCode providers
+
 A local model, for example Qwen in Ollama, also runs through [opencode](https://opencode.ai). Define its provider in `~/.config/opencode/opencode.json` and set its name:
 
 ```toml

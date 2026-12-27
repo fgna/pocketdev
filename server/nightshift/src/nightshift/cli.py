@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 
 from nightshift import board as board_mod, config as config_mod, proc
-from nightshift.agents import Unavailable, sandbox_problem
+from nightshift.agents import Agent, AgentError, Unavailable, sandbox_problem
 from nightshift.config import OPENCODE
 from nightshift.control import watch_clock
 from nightshift.git import Git, GitError
@@ -138,6 +138,9 @@ def run(cfg, gh, data: Path, only: str = "", echo=print, spare: bool = False) ->
 def work(cfg, gh, data: Path, only: str, echo, spare: bool = False) -> int:
     """Take the next item until nothing is left. Items queued during the run are included. With `spare`, every item
     needs capacity that would expire otherwise, and the run ends instead of waiting for more."""
+    if "local" in config_mod.stored(data / "roles.json", {}).values() and not cfg.local.model:
+        echo("OpenCode is no longer configured. Restore local.model or choose another agent on the board.")
+        return 1
     deadline, quota = time.time() + cfg.max_hours * 3600, Quota(cfg, data, spare)
     quota.new_run()
     if problem := sandbox_problem(cfg):
@@ -229,6 +232,26 @@ def report(data: Path, since: str = "", echo=print) -> None:
             echo(f"  {slug}#{number}: merged. " + " ".join(row["notes"]))
 
 
+def check_local(cfg) -> int:
+    """Prove that the selected model can use a tool without exposing a project."""
+    if not cfg.local.llama_url:
+        raise config_mod.ConfigError("Set local.llama_url and local.model first.")
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        marker = os.urandom(12).hex()
+        (root / "probe.txt").write_text(marker)
+        agent = Agent("local", cfg.local, config_mod.RepoConfig(test=""), proc.child_env(root), 120)
+        try:
+            answer = agent.run("Read probe.txt with the read tool. Reply with only its contents.",
+                               root, write=False, log=root / "result.log")
+        except (AgentError, Unavailable):
+            raise config_mod.ConfigError("Check opencode on PATH, llama-server, the port and model alias.") from None
+        if marker not in answer:
+            raise config_mod.ConfigError("OpenCode did not read probe.txt. Check the model's tool support and chat template.")
+    print("ok  OpenCode read a temporary file through llama.cpp")
+    return 0
+
+
 def check(cfg, gh, echo=print) -> int:
     problems = 0
 
@@ -313,6 +336,7 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("--repo", default="", metavar="OWNER/NAME")
         if name == "run":
             command.add_argument("--spare", action="store_true", help="only with capacity that would expire otherwise")
+    commands.add_parser("check-local", help="test OpenCode and llama.cpp with a temporary file")
     commands.add_parser("quota", help="what is left of each subscription")
     commands.add_parser("report", help="merge rate and reasons").add_argument(
         "--since", default="", metavar="YYYY-MM-DD")
@@ -349,6 +373,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "quota":
             show_quota(cfg, data)
             return 0
+        if args.command == "check-local":
+            return check_local(cfg)
         if args.command == "check":
             return check(cfg, gh)
         if args.repo and args.repo not in cfg.repos:

@@ -120,7 +120,7 @@ async function call(path, body) {
   if (!answer.ok) throw new Error(data.error);
   return data;
 }
-const NAMES = {claude: "Claude", codex: "Codex", local: "Local model", openrouter: "OpenRouter"};
+const NAMES = {claude: "Claude", codex: "Codex", local: "OpenCode (local)", openrouter: "OpenRouter"};
 function drawAgents() {
   const parts = [], rows = [];
   for (const [name, quota] of Object.entries(state.quota)) {

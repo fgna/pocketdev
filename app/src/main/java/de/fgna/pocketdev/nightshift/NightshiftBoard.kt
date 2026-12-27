@@ -63,7 +63,7 @@ data class WeeklyReset(val day: DayOfWeek, val at: String, val zone: String = Zo
 
 /** [maxUsd] is only set for an agent that is paid per use. */
 data class Agent(val id: String, val windows: List<QuotaWindow>, val usd: Double, val maxUsd: Double?, val readAtMs: Long? = null, val reset: WeeklyReset? = null) {
-    val label = when (id) { "claude" -> "Claude"; "codex" -> "Codex"; "local" -> "Local model"; "openrouter" -> "OpenRouter"; else -> id }
+    val label = when (id) { "claude" -> "Claude"; "codex" -> "Codex"; "local" -> "OpenCode (local)"; "openrouter" -> "OpenRouter"; else -> id }
 
     /** The limits that are used up. One that has been reset since the board was read counts no more. */
     fun usedUp(now: Long): List<QuotaWindow> = windows.filter { it.used > 99 && (it.resetsAtMs == null || it.resetsAtMs > now) }
