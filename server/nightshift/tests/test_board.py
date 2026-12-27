@@ -48,6 +48,30 @@ def test_stopped_item_shows_reason_and_pull_request_and_can_be_retried(world):
     assert world.gh.labels(7) == ["nightshift"]
 
 
+def test_dismiss_stopped_only_and_preserve_history(world):
+    for number in (7, 8):
+        untagged(world, number)
+        world.gh.add_label("o/r", number, "nightshift-stopped")
+    world.gh.add_label("o/r", 7, "bug")
+    cfg, found = make(world)
+    record(world.data, "o/r", {"number": 7}, "stopped", reason="Needs a decision", code="question", pull=100)
+    world.gh.comment("o/r", 7, "Needs a decision")
+    before = found.state()["day"]
+    assert columns(found) == {7: "stopped", 8: "stopped"}
+    found.dismiss("o/r", 7)
+    assert world.gh.labels(7) == ["bug"]
+    assert world.gh.items[7]["state"] == "open" and world.gh.said == [(7, "Needs a decision")]
+    assert columns(found) == columns(board.Board(cfg, world.gh, world.data)) == {7: "open", 8: "stopped"}
+    assert found.state()["day"] == before
+    found.queue("o/r", 7, True)
+    with pytest.raises(ValueError, match="no longer stopped"):
+        found.dismiss("o/r", 7)
+    assert world.gh.labels(7) == ["bug", "nightshift"]
+    world.gh.remove_label("o/r", 7, "nightshift")
+    world.gh.add_label("o/r", 7, "nightshift-stopped")
+    assert columns(found)[7] == "stopped"
+
+
 def test_merged_by_nightshift_or_by_the_owner(world):
     world.gh.add(7)
     world.run(claude=[{"shell": "echo x > new"}], codex=[APPROVE])
@@ -112,6 +136,15 @@ def test_http_needs_the_key_and_validates_input(world):
         for bad in (b"[]", b"no", b'{"repo": "o/r", "number": "7", "queued": true}', b"x" * 2000):
             assert call("/api/queue", key, bad)[0] == 400
         assert call("/api/queue", key, good)[0] == 200 and world.gh.labels(7) == ["nightshift"]
+        dismiss = b'{"repo": "o/r", "number": 7}'
+        assert call("/api/dismiss", "wrong", dismiss)[0] == 403
+        assert call("/api/dismiss", key, dismiss)[0] == 400
+        assert world.gh.labels(7) == ["nightshift"]
+        world.gh.remove_label("o/r", 7, "nightshift")
+        world.gh.add_label("o/r", 7, "nightshift-stopped")
+        assert call("/api/dismiss", key, dismiss)[0] == 200
+        assert world.gh.labels(7) == []
+        assert json.loads(call("/api/board", key)[1])["cards"][0]["column"] == "open"
         assert call("/api/reset", key, b'{"agent": "codex", "day": 1, "at": "09:00", "zone": "Europe/Berlin"}')[0] == 200
         assert json.loads((world.data / "weeks.json").read_text())["codex"]["at"] == "09:00"
         assert call("/api/reset", key, b'{"agent": "codex", "day": true, "at": "09:00", "zone": "UTC"}')[0] == 400

@@ -231,6 +231,16 @@ class Board:
                 self.gh.remove_label(slug, number, label)
         self.forget(slug)
 
+    def dismiss(self, slug: str, number: int) -> None:
+        if slug not in self.cfg.repos:
+            raise ValueError("This repository is not configured.")
+        item = self.gh.issue(slug, number)
+        labels = {label["name"] for label in item["labels"]}
+        if item["state"] != "open" or self.cfg.label in labels or f"{self.cfg.label}-stopped" not in labels:
+            raise ValueError("This item is no longer stopped. Refresh the board.")
+        self.gh.remove_label(slug, number, f"{self.cfg.label}-stopped")
+        self.forget(slug)
+
     def merge(self, slug: str, number: int) -> None:
         """Merge exactly the commit that a run has tested and that was approved."""
         rows = [r for r in records(self.data) if (r["repo"], r["number"]) == (slug, number) and "head" in r]
@@ -288,6 +298,9 @@ def server(cfg, gh, data: Path) -> ThreadingHTTPServer:
     def queue(body: dict) -> None:
         board.queue(get(body, "repo", str), get(body, "number", int), get(body, "queued", bool),
                     get(body, "next", bool, False), get(body, "answer", str, ""))
+
+    def dismiss(body: dict) -> None:
+        board.dismiss(get(body, "repo", str), get(body, "number", int))
 
     def merge(body: dict) -> None:
         board.merge(get(body, "repo", str), get(body, "number", int))
@@ -353,7 +366,7 @@ def server(cfg, gh, data: Path) -> ThreadingHTTPServer:
                 if not 0 < size <= 20_000:
                     raise ValueError("Bad request")
                 body = json.loads(self.rfile.read(size))
-                action = {"/api/queue": queue, "/api/merge": merge, "/api/roles": roles, "/api/run": run,
+                action = {"/api/queue": queue, "/api/dismiss": dismiss, "/api/merge": merge, "/api/roles": roles, "/api/run": run,
                           "/api/nightly": nightly, "/api/spare": spare, "/api/models": models,
                           "/api/reset": reset}.get(self.path)
                 if not action or not isinstance(body, dict):

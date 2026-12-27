@@ -225,6 +225,14 @@ async function queue(card, queued, button, more = {}) {
     draw();
   } catch (error) { say(error.message); button.disabled = false; }
 }
+async function dismiss(card, button) {
+  button.disabled = true;
+  try {
+    await call("/api/dismiss", {repo: card.repo, number: card.number});
+    say(`#${card.number} is dismissed.`);
+    load(true);
+  } catch (error) { say(error.message); button.disabled = false; }
+}
 async function merge(card, button) {
   button.disabled = true;
   try {
@@ -265,6 +273,7 @@ function drawCard(card) {
       if (card.question && !answer.value.trim()) { say("Please write an answer first."); return; }
       queue(card, true, b, {answer: answer.value});
     });
+    button("Dismiss", false, (b) => dismiss(card, b));
   }
   if (card.column === "queued" && !card.next) button("Do next", false, (b) => queue(card, true, b, {next: true}));
   if (card.column === "queued") button("Remove", false, (b) => queue(card, false, b));

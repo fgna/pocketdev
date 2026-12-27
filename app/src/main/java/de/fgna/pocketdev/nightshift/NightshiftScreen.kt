@@ -393,6 +393,7 @@ private fun WaitingCard(item: BoardItem, acting: Boolean, suggested: Boolean, vm
         SuggestedButton(suggested && item.question && answer.isNotBlank(), enabled = !acting && (!item.question || answer.isNotBlank()), onClick = { vm.queue(item, true, answer = answer) }) {
             Text(if (item.question) "Answer" else "Try again")
         }
+        QuietButton(onClick = { vm.dismiss(item) }, enabled = !acting) { Text("Dismiss") }
         QuietButton(onClick = { vm.prepareTask(item) }, enabled = !acting) { Text("Copy task") }
         QuietButton(onClick = { open(context, item.url) }) { Text("Open on GitHub") }
         if (item.pullUrl.isNotEmpty()) QuietButton(onClick = { open(context, item.pullUrl) }) { Text("Pull request") }
