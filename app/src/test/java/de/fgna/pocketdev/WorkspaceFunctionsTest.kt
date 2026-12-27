@@ -10,6 +10,7 @@ import de.fgna.pocketdev.diagnostics.DiagnosticDraftBuilder
 import de.fgna.pocketdev.project.ActionDefinition
 import de.fgna.pocketdev.project.ActionProfileTemplates
 import de.fgna.pocketdev.project.GitProvider
+import de.fgna.pocketdev.project.GodotApp
 import de.fgna.pocketdev.project.ProjectCommandBuilder
 import de.fgna.pocketdev.project.ProjectConfig
 import de.fgna.pocketdev.ssh.LocalSshd
@@ -281,6 +282,34 @@ class WorkspaceFunctionsTest {
         assertTrue(apk.delete())
         assertEquals(StageStatus.FAILED, vm.fetch().first())
         assertTrue(vm.state.value.gradleMissing)
+    }
+
+    @Test fun aGodotGameGetsItsAppWithItsOwnScripts() = LocalSshd().use { sshd ->
+        val project = folder(sshd, "game/scripts").parentFile!!
+        File(project, "scripts/test.sh").writeText("echo tested\n")
+        // Not executable, and the APK is not in the usual folder.
+        File(project, "scripts/android.sh").writeText("mkdir -p build; echo game > build/game.apk\n")
+        val vm = connect(sshd, ProjectConfig("game", project.path, "", "", actionProfileId = ActionProfileTemplates.generic.id,
+            customActions = listOf(ActionDefinition("photos", "Photos", "ls"))))
+        val found = GodotApp("scripts/android.sh", "scripts/test.sh", "build/game.apk")
+        assertEquals(vm.state.value.project!!.id, vm.setUpGodot(found))
+        assertFalse("nothing runs by itself", File(project, "build").exists())
+        val saved = ProjectConfigRepository(app).load().projects.single()
+        assertEquals(ActionProfileTemplates.android.id, saved.actionProfileId)
+        assertEquals("build/game.apk", saved.apkPath)
+        assertEquals(listOf("git-status", "test", "build", "photos"), ProjectCommandBuilder.availableActions(saved).map { it.id })
+        assertEquals(vm.state.value.workflow.toString(), List(4) { StageStatus.PASSED }, vm.fetch())
+        assertEquals("game\n", File(vm.state.value.artifact.localPath!!).readText())
+        // From now on it has its own Build command, which is never replaced.
+        assertNull(vm.setUpGodot(found.copy(buildScript = "other.sh")))
+        assertEquals(saved, ProjectConfigRepository(app).load().projects.single())
+    }
+
+    @Test fun aGodotGameWithoutTestsAndInTheUsualFolder() {
+        val project = GodotApp("my scripts/build it.sh", "", "build/outputs/apk/release/game.apk").configure(ProjectConfig("game", "/game", "", ""))
+        assertEquals("", project.apkPath)
+        assertEquals("bash './my scripts/build it.sh'", ProjectCommandBuilder.command(project, "build"))
+        assertEquals(listOf("git-status", "build"), ProjectCommandBuilder.availableActions(project).map { it.id })
     }
 
     @Test fun testAndBuildReceiveTheAndroidSdk() = LocalSshd().use { sshd ->
