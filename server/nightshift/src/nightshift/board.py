@@ -20,7 +20,7 @@ from nightshift.config import SUBSCRIPTIONS
 from nightshift.control import run_active
 from nightshift.github import GitHubError
 from nightshift.item import CLOSES, MARKER, WARNING, close_merged, leave_steps, own_steps, trusted
-from nightshift.quota import Quota, choice, choose, choose_models, choose_reset
+from nightshift.quota import WEEK, Quota, choice, choose, choose_models, choose_reset
 from nightshift.records import record, records, results, share
 
 PAGE = Path(__file__).with_name("board.html")
@@ -163,19 +163,27 @@ class Board:
         found = {"on": chosen["on"], "ready": False, "note": "", "at": 0}
         if not chosen["on"] or active:
             return found
-        times = Quota(self.cfg, self.data, spare=True).times(set())
+        quota = Quota(self.cfg, self.data, spare=True)
+        times = quota.times(set())
+        if not times or min(times.values()) == float("inf"):
+            return {**found, "note": "Weekly limits are not known yet or no eligible reviewer is available."}
         pair = min(times, key=times.get)
-        if not waiting:
-            note = "Nothing is queued that could start by itself."
-        elif times[pair] == float("inf"):
-            note = "The weekly limits are not known yet. Start one run yourself."
-        elif max(times[pair], chosen["after"]) <= now:
-            found["ready"], name = True, pair[0].capitalize()
-            note = f"Starts within {SPARE_SECONDS // 60} minutes, because the week of {name} ends soon."
-        elif chosen["after"] > times[pair]:
+        writer, name = pair[0], pair[0].capitalize()
+        if chosen["after"] > max(now, times[pair]):
             note, found["at"] = "Pauses until {at}.", chosen["after"]
+        elif times[pair] > now:
+            action = "Starts" if waiting else "Queue work by"
+            note, found["at"] = f"{action} {{at}} to use up the week of {name}, if nothing else is used until then.", times[pair]
+        elif waiting:
+            found["ready"] = True
+            note = f"Starts within {SPARE_SECONDS // 60} minutes, because the week of {name} ends soon."
         else:
-            note, found["at"] = f"Starts {{at}} to use up the week of {pair[0].capitalize()}, if nothing else is used until then.", times[pair]
+            if any(now - quota.snapshot(p).get("at", 0) > (900 if p == "codex" else 86400)
+                   for p in pair if p in SUBSCRIPTIONS):
+                return {**found, "note": "Refresh the agent limits to check spare capacity."}
+            week = next(w for w in quota.windows(writer) if w["minutes"] == WEEK)
+            found.update(prompt=writer, at=week["resets"])
+            note = f"{name} has {100 - week['used']:.0f}% of its week left. Resets {{at}}."
         return {**found, "note": note}
 
     def start_spare(self) -> None:

@@ -91,7 +91,7 @@ data class AgentModels(
 }
 
 /** Runs that start by themselves before capacity expires. [note] says when and why the next one does, with [atMs] in place of {at}. */
-data class SpareStart(val on: Boolean, val note: String, val atMs: Long = 0)
+data class SpareStart(val on: Boolean, val note: String, val atMs: Long = 0, val prompt: String = "")
 
 /** What only the owner can do after merges in [repository]. It is collected in issue [number] and blocks nothing. */
 data class OwnerSteps(val repository: String, val number: Int, val count: Int) {
@@ -125,6 +125,10 @@ data class NightshiftBoard(
 ) {
     /** Open issues that can be queued, each with what it lacks. */
     val candidates: List<BoardItem> = items.filter { it.column == Column.OPEN && it.canQueue && it.gap != null }
+
+    val readyCount get() = candidates.count { it.gap.isNullOrEmpty() }
+    val needsWork get() = spare.on && !active && spare.prompt.isNotEmpty()
+    val queueAction get() = if (readyCount > 0) "Queue issues: $readyCount ready" else "Add or prepare issues"
 
     /** What the lists show: everything but open issues that are for the owner. */
     val listed: List<BoardItem> = items.filter { it.column != Column.OPEN || !it.forOwner }
@@ -211,7 +215,7 @@ data class NightshiftBoard(
                 byRepository = json.optJSONObject("results")?.optJSONArray("repos")?.objects()?.map { results(it, it.optString("repo").substringAfter('/')) }.orEmpty(),
                 version = json.optString("version"),
                 ownerSteps = json.optJSONArray("steps").objects().map { OwnerSteps(it.getString("repo"), it.getInt("number"), it.getInt("count")) },
-                spare = json.optJSONObject("spare")?.let { SpareStart(it.optBoolean("on"), it.optString("note"), (it.optDouble("at", 0.0) * 1000).toLong()) } ?: SpareStart(false, ""),
+                spare = json.optJSONObject("spare")?.let { SpareStart(it.optBoolean("on"), it.optString("note"), (it.optDouble("at", 0.0) * 1000).toLong(), it.optString("prompt")) } ?: SpareStart(false, ""),
             )
         }
 

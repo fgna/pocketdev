@@ -116,7 +116,7 @@ def test_it_needs_work_and_known_limits(found, world):
     assert look(found) == 0 and "not known yet" in found.state()["spare"]["note"]
     found.quota.save("claude", windows=[week(20, 1)])
     cli.record(found.data, "o/r", {"number": 7}, "error")  # tried today and still queued
-    assert look(found) == 0 and "Nothing is queued" in found.state()["spare"]["note"]
+    assert look(found) == 0 and found.state()["spare"]["prompt"] == "claude"
     world.gh.add(8)
     assert look(found) == 1
 
@@ -185,3 +185,26 @@ def test_an_old_value_of_claude_is_tried_on_the_last_day(tmp_path):
     for age, days in ((0.5, 0.9), (2, 1.5)):
         with pytest.raises(Unavailable):
             run(age, days, spare=True).pick(set())
+
+
+def test_empty_queue_prompts_without_starting_or_selecting_work(found, world, monkeypatch):
+    now = 1798352880  # Sunday 07:28 in Berlin
+    monkeypatch.setattr(time, "time", lambda: now)
+    world.gh.remove_label("o/r", 7, "nightshift")
+    control.set_spare(found.data, True)
+    (found.data / "roles.json").write_text('{"implementer":"codex","reviewer":"claude"}')
+    reset = now + 31 * 3600 + 60
+    found.quota.save("codex", windows=[week(37, 275 / 1440, 300), week(6, (reset - now) / DAY)])
+    found.quota.save("claude", windows=[week(70, 2)])
+    assert look(found) == 0
+    spare = found.state()["spare"]
+    assert spare["prompt"] == "codex" and spare["at"] == reset and "94%" in spare["note"]
+    assert not spare["ready"] and not world.gh.labels(7)
+    found.quota.save("claude", windows=[week(99, 2)])
+    assert "prompt" not in found.state()["spare"]
+    found.quota.save("claude", windows=[week(70, 2)])
+    monkeypatch.setattr(time, "time", lambda: now + 901)
+    assert "prompt" not in found.state()["spare"]
+    monkeypatch.setattr(time, "time", lambda: now)
+    world.gh.add_label("o/r", 7, "nightshift")
+    assert look(found) == 1 and "prompt" not in found.state()["spare"]

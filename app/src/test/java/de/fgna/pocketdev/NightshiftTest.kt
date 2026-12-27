@@ -359,6 +359,40 @@ class NightshiftTest {
         assertEquals("Limits: Claude, 5 h 14 %, Codex, 5 h 0 % left", board("auto", "auto", agent("claude", 86f), agent("codex", 100f, 3f)).limitsInWords)
     }
 
+    @Test fun spareCapacityOpensTheQueueOncePerWindow(): Unit = LocalSshd().use { sshd ->
+        FakeBoard().use { board ->
+            install(sshd, "echo '${board.url}'")
+            SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+            NightshiftWatch.preferences(app).edit().putBoolean("enabled", true).putBoolean("notify", true).commit()
+            val notices = Shadows.shadowOf(app.getSystemService(android.app.NotificationManager::class.java))
+            val reset = System.currentTimeMillis() / 1000 + 86400
+            board.cards.clear()
+            for (i in 1..16) board.cards += card(i, "open", "Small task $i")
+            board.spare = JSONObject().put("on", true).put("prompt", "codex").put("at", reset)
+                .put("note", "Codex has 94% of its week left. Resets {at}.")
+            fun seen() = NightshiftWatch.seen(app, NightshiftBoard.parse(board.state(), ""), false)
+            seen()
+            val shown = notices.getNotification(NightshiftWatch.CAPACITY)
+            assertEquals("Queue issues: 16 ready", shown.extras.getString(android.app.Notification.EXTRA_TITLE))
+            val intent = Shadows.shadowOf(shown.contentIntent).savedIntent
+            assertTrue(intent.getBooleanExtra(NightshiftWatch.EXTRA_QUEUE, false))
+            NightshiftWatch.dismiss(app)
+            seen()
+            assertEquals(0, notices.size())
+            board.spare!!.put("at", reset + 604800)
+            seen()
+            assertEquals(1, notices.size())
+            board.spare!!.remove("prompt")
+            seen()
+            assertEquals(0, notices.size())
+            ActivityScenario.launch<InteractiveMainActivity>(intent).use {
+                compose.waitUntilAtLeastOneExists(hasText("Select all"), 90_000)
+                compose.onNode(hasText("Queue") and hasClickAction()).assertIsNotEnabled()
+                assertTrue(board.requests.isEmpty())
+            }
+        }
+    }
+
     /** #295: Android looks from time to time, also while PocketDev is closed. */
     @Test fun aNotificationSaysOnceThatARunHasEnded(): Unit = LocalSshd().use { sshd ->
         FakeBoard().use { board ->

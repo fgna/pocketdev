@@ -104,6 +104,13 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, p
     var choosing by rememberSaveable { mutableStateOf(false) }
     var queueing by rememberSaveable { mutableStateOf(false) }
     var answering by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(state.openQueue) {
+        if (state.openQueue) {
+            choosing = false
+            queueing = true
+            vm.requestQueue(false)
+        }
+    }
     if (choosing && (state.board != null || state.setup == NightshiftSetup.EMPTY)) {
         NightshiftRepositories(state.board?.repositories.orEmpty(), projects, state, vm::addRepository, vm::removeRepository) { choosing = false }
         return
@@ -225,11 +232,15 @@ private fun RunCard(board: NightshiftBoard, acting: Boolean, mayStandOut: Boolea
             else Quiet(if (queued == 0) "Nothing is queued" else "$queued queued")
             board.spare.note.takeIf { it.isNotEmpty() }?.let { Quiet(it.replace("{at}", weekdayAndTime(board.spare.atMs))) }
         }
-        // Queued work without a planned start waits for the owner.
-        SuggestedButton(
+        if (!board.needsWork) SuggestedButton(
             mayStandOut && shortage == null && !board.active && board.nightly.isEmpty() && !board.spare.on && queued > 0,
             enabled = !acting, onClick = { vm.start(!board.active) },
         ) { Text(if (board.active) "Stop run" else "Start now") }
+    }
+    if (board.needsWork) {
+        SuggestedButton(mayStandOut, modifier = Modifier.fillMaxWidth(), enabled = !acting, onClick = onQueue) {
+            Text(board.queueAction)
+        }
     }
     if (shortage != null) {
         val until = shortage.untilMs?.let { " until ${weekdayAndTime(it)}" }.orEmpty()
@@ -255,7 +266,7 @@ private fun RunCard(board: NightshiftBoard, acting: Boolean, mayStandOut: Boolea
         QuietButton(onClick = { onNavigate("Terminal") }) { Text("Open terminal") }
     } else if (shortage == null) board.whyEnded?.let { Quiet("Last run: $it") }
     board.ownerSteps.forEach { steps -> Line(steps.inWords) { onOwnerSteps(steps) } }
-    board.candidates.takeIf { it.isNotEmpty() }?.let { found -> Line("Queue issues: ${found.count { it.gap.isNullOrEmpty() }} ready", onClick = onQueue) }
+    if (!board.needsWork && board.candidates.isNotEmpty()) Line("Queue issues: ${board.readyCount} ready", onClick = onQueue)
     Line(board.rolesInWords, showAgents, onClick = { showAgents = !showAgents })
     if (showAgents) Roles(board, acting, vm::choose)
     if (board.agents.isNotEmpty()) {
