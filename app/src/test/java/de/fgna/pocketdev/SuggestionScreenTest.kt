@@ -70,7 +70,7 @@ class SuggestionScreenTest {
                     File(folder, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
                 }
             }
-            fun waitFor(matcher: SemanticsMatcher) = compose.waitUntilAtLeastOneExists(matcher, 90_000)
+            fun waitFor(matcher: SemanticsMatcher) = compose.waitForOnScreen(matcher)
             fun button(text: String, suggested: Boolean) = hasText(text) and isEnabled() and SemanticsMatcher.expectValue(SuggestedKey, suggested)
             fun refresh() {
                 compose.toggleDetails()
@@ -176,7 +176,7 @@ class SuggestionScreenTest {
         )).projects.single()
         ActivityScenario.launch(InteractiveMainActivity::class.java).use {
             fun button(text: String) = hasText(text) and isEnabled() and SemanticsMatcher.expectValue(SuggestedKey, true)
-            fun waitFor(matcher: SemanticsMatcher) = compose.waitUntilAtLeastOneExists(matcher, 90_000)
+            fun waitFor(matcher: SemanticsMatcher) = compose.waitForOnScreen(matcher)
             fun overview() {
                 compose.onNode(hasText("Overview") and hasClickAction()).performClick()
                 compose.waitForOverview()
@@ -259,7 +259,7 @@ class SuggestionScreenTest {
         SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
         ProjectConfigRepository(app).upsert(ProjectConfig("game", File(sshd.home, "game").path, "", "", id = "game", actionProfileId = "generic", serverUpdate = command))
         ActivityScenario.launch(InteractiveMainActivity::class.java).use {
-            fun waitFor(matcher: SemanticsMatcher) = compose.waitUntilAtLeastOneExists(matcher, 90_000)
+            fun waitFor(matcher: SemanticsMatcher) = compose.waitForOnScreen(matcher)
             waitFor(hasText("Update server") and hasClickAction())
             compose.onNodeWithContentDescription("Details of game").performClick()
             waitFor(hasText("Not updated with PocketDev yet", substring = true))

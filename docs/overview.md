@@ -45,7 +45,7 @@ Only conflicts, an unfinished merge, own commits directly on main and local edit
 
 If local edits touch files that new commits of main change differently, a pull would overwrite them. The overview then names the files and offers **Resolve** instead of **Get APK**. **Set edits aside and pull** prepares a command in a new terminal that moves all local edits into the Git stash and gets the new commits. `git stash pop` brings the edits back. You can also ask an agent. Edits in other files stay where they are.
 
-If the last **Get APK** in an open project failed, the overview says at which stage.
+While **Get APK** or **Update server** runs, the overview shows its current step instead of a button. The next button appears once the project has been checked again. If the last run in an open project failed, the overview says at which step.
 
 ## Projects with a part on the server
 

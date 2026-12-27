@@ -114,16 +114,18 @@ internal fun workInWords(command: CommandUiState, artifact: ArtifactDownloadStat
     val stage = workflow?.stages?.firstOrNull { it.status == StageStatus.RUNNING }
     return when {
         artifact.downloading -> "Downloading APK"
-        stage != null && workflow.stages.any { it.stage == ApkStage.UPDATE } -> "Updating server"
+        stage != null && workflow.stages.any { it.stage == ApkStage.UPDATE } -> "Updating server: ${stage.label}"
         stage != null -> if (workflow.testsOnly) "Running tests" else "Getting APK: ${stage.label}"
         command.running -> "Running command"
         else -> null
     }
 }
 
-/** At which stage the last Get APK ended, for the overview. */
-internal fun failureInWords(workflow: ApkWorkflow?): String? = workflow?.takeUnless { it.running || it.testsOnly }?.stages
-    ?.firstOrNull { it.status == StageStatus.FAILED && it.stage != ApkStage.UPDATE }?.let { "Get APK failed: ${it.label}" }
+/** At which stage the last Get APK or server update ended, for the overview. */
+internal fun failureInWords(workflow: ApkWorkflow?): String? = workflow?.takeUnless { it.running }?.let { ended ->
+    val action = if (ended.stages.any { it.stage == ApkStage.UPDATE }) "Update server" else if (ended.testsOnly) return null else "Get APK"
+    ended.stages.firstOrNull { it.status == StageStatus.FAILED }?.let { "$action failed: ${it.label}" }
+}
 
 data class ProjectSessionState(
     val command: CommandUiState = CommandUiState(command = ""),
