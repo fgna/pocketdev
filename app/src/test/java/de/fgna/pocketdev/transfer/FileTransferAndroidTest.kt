@@ -161,6 +161,47 @@ class FileTransferAndroidTest {
 
     @Test
     @Config(shadows = [RecordingDragView::class, RecordingDragViewGroup::class])
+    fun phoneFileRowTapsToggleAndLongPressDragsTheSelectedBatch() {
+        val app = RuntimeEnvironment.getApplication()
+        de.fgna.pocketdev.FakeAndroidKeyStore.install()
+        Robolectric.setupContentProvider(FolderProvider::class.java, FolderProvider.AUTHORITY)
+        java.io.File(FolderProvider.folder(app), "one.txt").writeText("one")
+        java.io.File(FolderProvider.folder(app), "two.txt").writeText("two")
+        val vm = FileTransferViewModel(app)
+        vm.setPhoneTree(android.provider.DocumentsContract.buildTreeDocumentUri(FolderProvider.AUTHORITY, "root"))
+        compose.setContent { PocketDevTheme { FileTransferScreen({}, vm) } }
+        compose.waitUntil(10_000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            !vm.state.value.busy && vm.state.value.phoneFiles.size == 2
+        }
+        val one = compose.onNodeWithText("one.txt · 3 B")
+        val two = compose.onNodeWithText("two.txt · 3 B")
+        // Inject real touches: a semantics click would bypass the competing gesture detectors.
+        one.performScrollTo().performTouchInput { click() }
+        one.assertIsOn()
+        one.performScrollTo().performTouchInput { click() }
+        one.assertIsOff()
+        one.performScrollTo().performTouchInput { click() }
+        two.performScrollTo().performTouchInput { click() }
+        two.assertIsOn()
+        val selected = vm.state.value.selectedPhoneFiles.toSet()
+        assertEquals(2, selected.size)
+        RecordingDragView.clip = null
+        RecordingDragView.dragFlags = 0
+        one.performScrollTo().performTouchInput { longClick() }
+        assertEquals(selected, RecordingDragView.clip.fileUris().map { it.toString() }.toSet())
+        assertEquals(View.DRAG_FLAG_GLOBAL or View.DRAG_FLAG_GLOBAL_URI_READ, RecordingDragView.dragFlags)
+        assertEquals(selected, vm.state.value.selectedPhoneFiles)
+        one.assertIsOn()
+        RecordingDragView.clip = null
+        one.performScrollTo().performTouchInput { click() }
+        one.assertIsOff()
+        two.assertIsOn()
+        assertNull(RecordingDragView.clip)
+    }
+
+    @Test
+    @Config(shadows = [RecordingDragView::class, RecordingDragViewGroup::class])
     fun longPressStartsAnOutgoingBatchDragWithReadGrant() {
         RecordingDragView.clip = null
         Robolectric.setupContentProvider(FolderProvider::class.java, FolderProvider.AUTHORITY)

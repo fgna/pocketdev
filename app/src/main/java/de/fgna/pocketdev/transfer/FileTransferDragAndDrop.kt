@@ -7,6 +7,10 @@ import android.net.Uri
 import android.view.View
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.draganddrop.dragAndDropSource
 import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.layout.Column
@@ -27,6 +31,7 @@ import androidx.compose.ui.draganddrop.DragAndDropTarget
 import androidx.compose.ui.draganddrop.DragAndDropTransferData
 import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.unit.dp
 
 internal fun fileClip(context: Context, uris: List<Uri>): ClipData {
@@ -46,11 +51,26 @@ internal fun fileShareIntent(context: Context, uris: List<Uri>): Intent =
     }
 
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
+@Suppress("DEPRECATION") // The callback overload only offers the default, competing tap detector.
 internal fun Modifier.phoneFileDrag(uris: List<Uri>, enabled: Boolean): Modifier {
     val context = LocalContext.current
-    return if (!enabled || uris.isEmpty()) this else dragAndDropSource { _ ->
-        DragAndDropTransferData(fileClip(context, uris), flags = View.DRAG_FLAG_GLOBAL or View.DRAG_FLAG_GLOBAL_URI_READ)
-    }
+    val currentUris by rememberUpdatedState(uris)
+    return if (!enabled || uris.isEmpty()) this else dragAndDropSource(block = {
+        awaitEachGesture {
+            // Toggleable owns taps and consumes down. Observe that press without stealing it.
+            val down = awaitFirstDown(requireUnconsumed = false)
+            if (awaitLongPressOrCancellation(down.id) != null) {
+                startTransfer(DragAndDropTransferData(fileClip(context, currentUris),
+                    flags = View.DRAG_FLAG_GLOBAL or View.DRAG_FLAG_GLOBAL_URI_READ))
+                // A long press must not also toggle the row when the finger is released.
+                do {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    event.changes.forEach { it.consume() }
+                } while (event.changes.any { it.pressed })
+            }
+        }
+    })
 }
 
 @Composable
