@@ -536,7 +536,7 @@ internal fun copyText(context: Context, text: String) {
 }
 
 /** Hashing and copying a large APK takes seconds, so only the short status messages run on the main thread. */
-private suspend fun openApk(context: Context, path: String) {
+internal suspend fun openApk(context: Context, path: String) {
     val problem = withContext(Dispatchers.IO) {
         runCatching {
             val file = File(path)

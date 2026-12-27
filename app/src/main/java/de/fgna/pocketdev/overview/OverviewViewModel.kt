@@ -10,6 +10,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import de.fgna.pocketdev.artifact.InstallFailures
+import de.fgna.pocketdev.artifact.SshArtifactRetriever
 import de.fgna.pocketdev.data.ActionProfileRepository
 import de.fgna.pocketdev.data.ApkEvidenceStore
 import de.fgna.pocketdev.data.ServerUpdateStore
@@ -17,6 +18,7 @@ import de.fgna.pocketdev.data.ProjectConfigRepository
 import de.fgna.pocketdev.data.RepositorySettingsStore
 import de.fgna.pocketdev.data.SshProfileRepository
 import de.fgna.pocketdev.project.ApkApps
+import de.fgna.pocketdev.project.ApkArtifactPath
 import de.fgna.pocketdev.project.ForgejoApi
 import de.fgna.pocketdev.project.GitProvider
 import de.fgna.pocketdev.project.GradleWrapper
@@ -39,6 +41,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.File
 
 data class OverviewState(
     val projects: List<ProjectOverview> = emptyList(),
@@ -252,6 +255,12 @@ class OverviewViewModel(application: Application) : AndroidViewModel(application
         val probe = check?.let { ProjectProbeScript.probe(it.report) }
         val hasApp = probe?.let(entry::hasApp) ?: entry.android
         val known = entry.server?.let { server -> evidence.load(server, project) }
+        val localApks = localApks(probe?.apks?.values.orEmpty().toSet())
+        fun localApk(path: String): String? {
+            val selected = runCatching { ApkArtifactPath.select(path, probe?.apks?.keys.orEmpty().toList()) }.getOrNull() ?: return null
+            val hash = probe?.apks?.get(selected) ?: return null
+            return localApks[hash]
+        }
         val apps = if (!hasApp || probe == null || known == null) emptyList() else
             ApkApps.of(probe.apks.keys, project.apkPath, project.name).takeIf { it.size > 1 }.orEmpty()
         val steps = probe?.let {
@@ -262,12 +271,25 @@ class OverviewViewModel(application: Application) : AndroidViewModel(application
         val web = entry.endpoint?.let { runCatching { it.web(project.githubRepository) }.getOrNull() }
         return ProjectOverview(
             projectId = project.id, name = project.name, server = entry.server?.label ?: "No server", android = hasApp,
-            steps = steps, apps = if (apps.isEmpty()) emptyList() else ProjectSteps.apps(probe!!, apps, known!!) { InstalledPackage.read(getApplication(), it) },
+            steps = steps, apps = if (apps.isEmpty()) emptyList() else ProjectSteps.apps(probe!!, apps, known!!) { InstalledPackage.read(getApplication(), it) }
+                .map { it.copy(localApk = it.app.path?.let(::localApk)) },
+            localApk = localApk(project.apkPath),
             mainAtMs = probe?.upstreamAtMs,
             pullRequests = check?.pullRequests, issues = check?.issues,
             pullRequestsUrl = web?.let { "$it/pulls" }, issuesUrl = web?.let { "$it/issues" },
             checkedAtMs = check?.atMs, error = problem,
         )
+    }
+
+    /** The probe and build evidence decide freshness; a download is usable only with matching verified bytes. */
+    private fun localApks(hashes: Set<String>): Map<String, String> {
+        if (hashes.isEmpty()) return emptyMap()
+        return File(getApplication<Application>().cacheDir, "artifacts").walkTopDown()
+            .filter { it.isFile && it.extension == "apk" }
+            .mapNotNull { file -> runCatching {
+                val hash = File(file.path + SshArtifactRetriever.VERIFIED_SUFFIX).readText().trim()
+                if (hash in hashes && SshArtifactRetriever.localSha256(file) == hash) hash to file.path else null
+            }.getOrNull() }.toMap()
     }
 
     private fun check(entry: Entry): Check? = runCatching {

@@ -65,13 +65,14 @@ fun OverviewScreen(
     onUpdateServer: (String) -> Unit,
     onChecks: (projectId: String) -> Unit,
     onBranch: (projectId: String, OwnBranch) -> Unit,
+    onOpenApk: (projectId: String, path: String) -> Unit,
     vm: OverviewViewModel = viewModel(),
     onPrepare: (String, String) -> Unit = { _, _ -> },
     failures: Map<String, String> = emptyMap(),
 ) {
     val state by vm.state.collectAsState()
     LaunchedEffect(Unit) { vm.refresh() }
-    OverviewContent(state, onNavigate, onOpen, onGetApk, onUpdateServer, onChecks, onBranch, vm::sortBy, vm::refresh, work, onPrepare, failures)
+    OverviewContent(state, onNavigate, onOpen, onGetApk, onUpdateServer, onChecks, onBranch, vm::sortBy, vm::refresh, work, onPrepare, failures, onOpenApk)
 }
 
 @Composable
@@ -90,6 +91,7 @@ internal fun OverviewContent(
     onPrepare: (String, String) -> Unit = { _, _ -> },
     /** What failed last in a project, by its id. */
     failures: Map<String, String> = emptyMap(),
+    onOpenApk: (projectId: String, path: String) -> Unit = { _, _ -> },
 ) {
     val summary = OverviewSummary.of(state.projects)
     val (working, current) = summary.current.partition { it.projectId in work }
@@ -128,7 +130,7 @@ internal fun OverviewContent(
                     }
                 }
                 fun rows(projects: List<ProjectOverview>) = items(projects, key = { it.projectId }) {
-                    ProjectRow(it, work[it.projectId], failures[it.projectId], state.sort, onOpen, onGetApk, onUpdateServer, onChecks, onBranch, onPrepare)
+                    ProjectRow(it, work[it.projectId], failures[it.projectId], state.sort, onOpen, onGetApk, onUpdateServer, onChecks, onBranch, onPrepare, onOpenApk)
                 }
                 rows(summary.new)
                 rows(summary.unclear)
@@ -184,6 +186,7 @@ private fun ProjectRow(
     onOpen: (String) -> Unit, onGetApk: (projectId: String, app: ApkApp?) -> Unit, onUpdateServer: (String) -> Unit, onChecks: (String) -> Unit,
     onBranch: (String, OwnBranch) -> Unit,
     onPrepare: (String, String) -> Unit,
+    onOpenApk: (projectId: String, path: String) -> Unit,
 ) {
     var details by rememberSaveable { mutableStateOf(false) }
     val line = project.line
@@ -220,6 +223,8 @@ private fun ProjectRow(
                 project.status == OverviewStatus.BLOCKED -> ResolveBranch(project, onPrepare)
                 branch != null -> SuggestedButton(true, onClick = { onBranch(project.projectId, branch) }) { Text(branch.next.branchLabel) }
                 line.action == Suggestion.UPDATE_SERVER -> SuggestedButton(true, onClick = { onUpdateServer(project.projectId) }) { Text("Update server") }
+                project.android && line.action == Suggestion.INSTALL && line.localApk != null ->
+                    SuggestedButton(true, onClick = { onOpenApk(project.projectId, line.localApk) }) { Text("Open APK") }
                 project.android && (line.action == Suggestion.GET_APK || line.action == Suggestion.INSTALL) ->
                     SuggestedButton(true, onClick = { onGetApk(project.projectId, line.app) }) { Text("Get APK") }
             }
