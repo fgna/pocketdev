@@ -160,6 +160,28 @@ class NightshiftTest {
         parentFile!!.mkdirs(); writeText("#!/bin/sh\n$script\n"); setExecutable(true, false)
     }
 
+    @Test
+    @Config(qualifiers = "w411dp-h2400dp-night-420dpi")
+    fun runComesBeforeBoardItemsAndNeedsYouComesLast() = FakeBoard().use { fake ->
+        val model = NightshiftViewModel(app)
+        fake.active = true
+        var state by androidx.compose.runtime.mutableStateOf(NightshiftState(enabled = true, board = NightshiftBoard.parse(fake.state(), "")))
+        ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { it.setContent { de.fgna.pocketdev.ui.PocketDevTheme { NightshiftScreen(model, state, emptyList(), {}, {}) } } }
+            fun assertOrder(vararg labels: String) {
+                val bounds = labels.map { compose.onNodeWithText(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot }
+                labels.toList().zipWithNext().forEachIndexed { index, (before, after) ->
+                    assertTrue("$before must appear above $after", bounds[index].bottom <= bounds[index + 1].top)
+                }
+            }
+            assertOrder("Run", "A run is active", "me/app issue #1: testing", "Open 1", "Add a dark theme", "Needs you", "Rename the button", "Update the parser")
+            compose.onNodeWithText("Stop run").assertIsEnabled()
+            fake.active = false
+            state = state.copy(board = NightshiftBoard.parse(fake.state(), ""))
+            assertOrder("Run", "No run is active", "Nothing is queued", "Open 1", "Add a dark theme", "Needs you", "Rename the button", "Update the parser")
+        }
+    }
+
     @Test fun nightshiftIsShownOnRequestAndControlled(): Unit = LocalSshd().use { sshd ->
         FakeBoard().use { board ->
             install(sshd, "echo '${board.url}'")
@@ -181,15 +203,19 @@ class NightshiftTest {
                 compose.onNode(hasText("Show Nightshift at the top")).performClick()
                 click("Nightshift")
 
-                // What needs the owner comes first.
-                waitFor("Which \"name\" should it have?")
+                // The run comes first; owner actions are below the operational board.
+                waitFor("No run is active")
                 waitFor("Last 24 h: 2 merged, 1 stopped")
                 click("Limits: enough left")
                 waitFor("Claude, 5 h · 60 % left")
                 click("Limits: enough left")
-                compose.onNode(hasText("Answer") and hasClickAction()).assertIsNotEnabled()
+                val list = compose.onNode(hasScrollToIndexAction())
+                list.performScrollToNode(hasText("Merge") and hasClickAction())
                 compose.onNode(hasText("Merge") and hasClickAction()).assert(SemanticsMatcher.expectValue(SuggestedKey, true))
+                list.performScrollToNode(hasText("Start now"))
                 compose.onNode(hasText("Start now")).assert(SemanticsMatcher.expectValue(SuggestedKey, false))
+                list.performScrollToNode(hasText("Answer") and hasClickAction())
+                compose.onNode(hasText("Answer") and hasClickAction()).assertIsNotEnabled()
                 picture("n1")
                 val answer = "It's \"Save\" \\ 100 %s @me\n\$(touch pwned)"
                 compose.onNode(hasSetTextAction() and hasText("Your answer")).performTextReplacement(answer)
@@ -199,12 +225,15 @@ class NightshiftTest {
                 click("Answer"); sent(1)
                 assertEquals("/api/queue", board.requests[0].first)
                 assertEquals(answer, board.requests[0].second.getString("answer"))
+                list.performScrollToIndex(0)
                 waitFor("#2 is queued.")
 
+                list.performScrollToNode(hasText("Merge") and hasClickAction())
                 click("Merge")
                 waitFor("Merge #3?")
                 assertEquals("Merging needs a confirmation", 1, board.requests.size)
                 click("Merge"); sent(2)
+                list.performScrollToIndex(0)
                 waitFor("#3 is merged.")
 
                 click("Agents are chosen automatically")
@@ -491,15 +520,21 @@ class NightshiftTest {
                 click("More"); click("Nightshift")
                 compose.onNode(hasText("Show Nightshift at the top")).performClick()
                 click("Nightshift")
-                compose.waitUntilAtLeastOneExists(hasText("Rename the button"), 90_000)
+                compose.waitUntilAtLeastOneExists(hasText("Last 24 h: 2 merged, 1 stopped"), 90_000)
+                val list = compose.onNode(hasScrollToIndexAction())
+                list.performScrollToNode(hasText("Rename the button"))
                 click("Dismiss")
+                list.performScrollToIndex(0)
                 compose.waitUntilAtLeastOneExists(hasText("Dismiss failed."), 90_000)
                 assertEquals("/api/dismiss", board.requests.single().first)
                 assertEquals(2, board.requests.single().second.getInt("number"))
+                list.performScrollToNode(hasText("Rename the button"))
                 compose.onNode(hasText("Rename the button")).assertExists()
                 board.refused = 0
                 click("Dismiss")
+                list.performScrollToIndex(0)
                 compose.waitUntilAtLeastOneExists(hasText("#2 is dismissed."), 90_000)
+                list.performScrollToNode(hasText("Update the parser"))
                 compose.waitUntilAtLeastOneExists(hasText("Update the parser"), 90_000)
                 compose.waitUntilDoesNotExist(hasText("Which \"name\" should it have?"), 90_000)
                 assertEquals("open", board.cards.first { it.getInt("number") == 2 }.getString("column"))
@@ -801,7 +836,10 @@ class NightshiftTest {
                     compose.waitUntilAtLeastOneExists(button, 90_000)
                     compose.onAllNodes(button).onFirst().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
                 }
-                click(hasText("Nightshift")); click(hasText("Copy task"))
+                click(hasText("Nightshift"))
+                compose.waitUntilAtLeastOneExists(hasText("Last 24 h: 2 merged, 1 stopped"), 90_000)
+                compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Copy task") and hasClickAction())
+                click(hasText("Copy task"))
                 val field = hasSetTextAction() and hasText("Rename the button", substring = true)
                 compose.waitUntilAtLeastOneExists(field, 90_000)
                 picture(scenario, "nightshift-task")

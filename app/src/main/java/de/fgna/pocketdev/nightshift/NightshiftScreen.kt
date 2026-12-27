@@ -166,11 +166,7 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, p
                         SuggestedButton(true, enabled = !state.acting, onClick = { choosing = true }) { Text("Choose repositories") }
                     }
                     board?.problems?.forEach { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                    if (waiting.isNotEmpty()) Section(Column.STOPPED.label)
                 }
-            }
-            items(waiting, key = { it.key }) { item ->
-                WaitingCard(item, state.acting, suggested = next == item.key, vm) { typed -> if (typed) answering = item.key else if (answering == item.key) answering = null }
             }
             if (board != null) {
                 item(key = "run") {
@@ -188,6 +184,10 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, p
                     }
                 }
                 items(shown.filter { it.column == selected }, key = { it.key }) { ItemRow(it, state.acting, vm) }
+            }
+            if (waiting.isNotEmpty()) item { Section(Column.STOPPED.label) }
+            items(waiting, key = { it.key }) { item ->
+                WaitingCard(item, state.acting, suggested = next == item.key, vm) { typed -> if (typed) answering = item.key else if (answering == item.key) answering = null }
             }
         }
     }
