@@ -57,6 +57,10 @@ The test command is detected for Android, Node and Python projects; otherwise ad
 
 [config.example.toml](config.example.toml) explains all settings. Run `nightshift test` once before the first real run: if the tests fail there, no agent can succeed.
 
+## Issues solved another way
+
+Nightshift skips closed issues in the queue. It also looks before each correction, each review and the merge. If the issue was closed meanwhile, it ends the work without a merge. A pull request it has already opened stays open, with a comment.
+
 ## Tests that fit the change
 
 A repository can say itself which tests belong to which files. Put `.pocketdev/checks.json` on the default branch. PocketDev reads the same file:
@@ -209,7 +213,7 @@ board_host = "192.168.1.2"
 
 ## When this project counts as a success
 
-The goal is to merge at least 80 % of 20 or more items across several repositories without help. `nightshift report` gives two rates. The first includes all merges, even those finished by the owner on the board. The second counts merges without a recorded stop. A stop before `--since` still counts. Automatic corrections and quota waits do not count as stops. Both rates exclude withdrawn items. Items without a result, for example from an interrupted run, are named separately and not counted. The log cannot tell whether someone helped outside Nightshift.
+The goal is to merge at least 80 % of 20 or more items across several repositories without help. `nightshift report` gives two rates. The first includes all merges, even those finished by the owner on the board. The second counts merges without a recorded stop. A stop before `--since` still counts. Automatic corrections and quota waits do not count as stops. Both rates exclude withdrawn items, such as those closed while Nightshift worked on them. Items without a result, for example from an interrupted run, are named separately and not counted. The log cannot tell whether someone helped outside Nightshift.
 
 No new features are added before that. If the goal is missed, the project ends.
 
