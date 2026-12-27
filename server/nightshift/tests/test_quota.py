@@ -100,7 +100,13 @@ def test_run_ends_if_the_reset_comes_too_late(world):
     assert world.code == 1 and world.gh.labels(7) == ["nightshift"]
 
 
-def test_codex_limits_are_read_without_a_model_call(world):
+@pytest.mark.parametrize("known", [True, False])  # False: a version of Codex that cannot list its models
+def test_codex_limits_are_read_without_a_model_call(world, known):
+    if known:
+        (world.state / "codex-models.json").write_text(json.dumps([
+            {"model": "big-1", "displayName": "Big 1", "hidden": False, "upgrade": None},
+            {"model": "old-1", "displayName": "Old 1", "hidden": False, "upgrade": "big-1"},
+            {"model": "secret-1", "displayName": "Secret 1", "hidden": True, "upgrade": None}]))
     reset = int(time.time()) + 90_000
     (world.state / "codex-limits.json").write_text(json.dumps({
         "primary": {"usedPercent": 12, "windowDurationMins": 300, "resetsAt": reset},
@@ -110,6 +116,8 @@ def test_codex_limits_are_read_without_a_model_call(world):
     assert world.code == 1 and not world.calls
     windows = Quota(config.parse(REPO), world.data).windows("codex")
     assert [(w["name"], w["used"]) for w in windows] == [("5 h", 12), ("week", 95)]
+    choices = board.Board(config.parse(REPO), world.gh, world.data).state()["models"]["codex"]["choices"]
+    assert choices == ([{"id": "big-1", "name": "Big 1"}] if known else [])
 
 
 def test_paid_model_stops_at_its_budget_and_a_new_run_starts_at_zero(world):
@@ -189,8 +197,8 @@ def test_board_chooses_the_models(world, monkeypatch, tmp_path):
     choose_models(cfg, world.data, "claude", "opus", "sonnet")
     choose(cfg, world.data, "claude", "claude")
     state = board.Board(cfg, world.gh, world.data).state()
-    assert state["models"] == {"claude": {"model": "opus", "review_model": "sonnet", "models": {}},
-                               "codex": {"model": "", "review_model": "", "models": {}}}
+    assert state["models"] == {"claude": {"model": "opus", "review_model": "sonnet", "models": {}, "choices": []},
+                               "codex": {"model": "", "review_model": "", "models": {}, "choices": []}}
     assert config.load().claude == cfg.claude  # the next run reads the same
     for bad in (("claude", "opus", ""), ("claude", "opus", "opus"), ("claude", "", "sonnet"), ("claude", "--settings", "sonnet"),
                 ("claude", "a b", "sonnet"), ("local", "x", "")):

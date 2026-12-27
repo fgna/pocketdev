@@ -369,7 +369,7 @@ private fun NightshiftModels(nightshift: NightshiftState, onModels: (AgentModels
 @Composable
 private fun ModelsOf(chosen: AgentModels, enabled: Boolean, onModels: (AgentModels) -> Unit) {
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
-    val names = if (chosen.agent.id == "claude") CLAUDE_MODELS else emptyList()
+    val names = if (chosen.agent.id == "claude") CLAUDE_MODELS else chosen.choices
     val other = null to "Other…"
     fun label(model: String) = names.toMap()[model] ?: model.ifEmpty { "Default" }
     fun withEffort(effort: String, model: String) =
@@ -395,7 +395,7 @@ private fun ModelsOf(chosen: AgentModels, enabled: Boolean, onModels: (AgentMode
                 chosen.copy(model = it, review = if (it.isEmpty()) "" else chosen.review)
             }
             if (chosen.model.isEmpty()) Text(
-                "Name a model to let ${chosen.agent.label} review its own work with a second one.",
+                "Choose a model to let ${chosen.agent.label} review its own work with a second one.",
                 modifier = Modifier.padding(end = 10.dp), style = MaterialTheme.typography.bodySmall, color = quiet,
             ) else line(
                 "Reviews its own work with", if (chosen.review.isEmpty()) "Never" else label(chosen.review),
