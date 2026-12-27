@@ -123,6 +123,8 @@ def has_secret(text: str) -> bool:
 
 
 def redact(text: str) -> str:
+    """For logs and GitHub: no secrets, and no path that names the account on this machine."""
+    text = text.replace(f"{Path.home()}/", "~/")
     for pattern in SECRETS:
         text = pattern.sub("[REDACTED]", text)
     return text

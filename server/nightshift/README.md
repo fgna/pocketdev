@@ -213,7 +213,7 @@ board_host = "192.168.1.2"
 ## Limits
 
 - Agents and tests receive no GitHub token and no `gh` login through their environment. Global Git settings that they save stay in the folder of the item. Claude also runs in its sandbox. **Your test and setup commands, and Codex when reading files, are not isolated from the rest of your account.** Use a separate host user if that matters to you.
-- Claude's sandbox blocks the network and writes outside the worktree. Use `setup` for downloads, and `agent_write` or `agent_domains` where the agent needs more.
+- The sandboxes of Claude and Codex block the network and writes outside the worktree. Use `setup` for downloads, and `agent_write` or `agent_domains` where the agent needs more. Codex also needs `agent_domains` to run Gradle, because only then its commands may open local connections. This uses the network filter of Codex, which is still experimental. A Codex version without it keeps the network closed.
 - If an agent reaches its limit in the middle of an issue, or you stop the run, the unfinished edits are pushed to its branch and the next attempt continues there. In other pull requests they are discarded.
 - Tests, reviews and merges run one after another. An agent works ahead on at most one more item. There is no dependency handling, except that an item whose text names the current one waits for it.
 

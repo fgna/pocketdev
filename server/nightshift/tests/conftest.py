@@ -20,6 +20,9 @@ if sys.argv[1:] == ["app-server"]:
             print(json.dumps({{"id": 2, "result": {{"rateLimits": json.loads(limits.read_text())}}}} if limits.exists()
                              else {{"id": 2, "error": {{}}}}), flush=True)
     sys.exit()
+if sys.argv[1:] == ["features", "list"]:
+    print("" if (state / "old-codex").exists() else "network_proxy  experimental  false")
+    sys.exit()
 prompt = sys.stdin.read()
 guard = open(state / "guard", "w")
 fcntl.flock(guard, fcntl.LOCK_EX)  # two agents may work at the same time
