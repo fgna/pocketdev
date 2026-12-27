@@ -6,6 +6,7 @@ import pytest
 from conftest import APPROVE, reject
 from nightshift import cli, config, control
 from nightshift.board import Board
+from test_quota import ROUTER, limits
 
 
 def request(world, wanted=True):
@@ -142,6 +143,71 @@ def test_an_already_started_next_item_is_saved_and_stays_queued(world, monkeypat
     assert (world.data / "status").read_text() == "Run ended: Stopped after current PR."
 
 
+@pytest.mark.parametrize("pull", [False, True])
+@pytest.mark.parametrize("when", ["implementing", "retrying"])
+def test_graceful_stop_allows_a_free_agent_to_finish_only_the_current_item(world, monkeypatch, pull, when):
+    world.settings += 'implementer = ["claude", "codex"]\nreviewer = ["codex", "openrouter"]\n' + ROUTER
+    if pull:
+        world.push("feature", "echo bad > value; echo original > new")
+    world.gh.add(7, pull="feature" if pull else None)
+    world.gh.add(8, body="Depends on #7")  # Keep the retry race separate from already-started overlapping work.
+
+    def stop():
+        if not control.stopping(world.data):
+            request(world)
+            world.gh.add_label("o/r", 8, "nightshift-next")
+
+    if when == "implementing":
+        on_stage(world, monkeypatch, "begin", stop)
+    else:
+        queue = world.gh.queue
+
+        def stop_during_retry(*args):
+            if any(r["outcome"] == "unavailable" for r in cli.records(world.data)):
+                stop()
+            return queue(*args)
+
+        monkeypatch.setattr(world.gh, "queue", stop_during_retry)
+    monkeypatch.setattr(cli, "wait", lambda *a, **k: pytest.fail("a free fallback must need no quota wait"))
+    saved = '' if pull else 'test "$(cat new)" = half; '
+    row = world.run(claude=[{"shell": "echo bad > value; echo half > new", "limits": limits(1, status="rejected")}],
+                    codex=[{"shell": saved + "echo good > value; echo whole > new"}], opencode=[APPROVE])
+    assert (row["number"], row["outcome"], row["implementer"], row["reviewer"]) == (7, "merged", "codex", "openrouter")
+    assert [c["name"] for c in world.calls] == ["claude", "codex", "opencode"]
+    assert world.show("main:value") == "good" and world.show("main:new") == "whole"
+    assert len(world.gh.merged) == 1 and world.gh.merged[0][1] == row["head"]
+    assert world.gh.labels(8) == ["nightshift", "nightshift-next"]
+    assert not any(r["number"] == 8 and r["outcome"] == "started" for r in cli.records(world.data))
+    assert world.code == 0 and world.out[-1] == "Run ended: Stopped after current PR."
+
+
+def test_fallback_finishes_current_pr_before_saving_the_overlapping_item(world, monkeypatch, tmp_path):
+    world.settings += 'implementer = ["claude", "codex"]\nreviewer = ["codex", "openrouter"]\n' + ROUTER
+    started = tmp_path / "started"
+    world.repo = (f"test = '''for i in $(seq 100); do [ -e {started} ] && break; sleep 0.1; done; "
+                  f"test -e {started} && grep -qx good value'''\n")
+    world.gh.add(7)
+    world.gh.add(8)
+    write = cli.Item.write
+
+    def stop_before_correction(item, *args):
+        if item.number == 7 and item.corrections:
+            request(world)
+        return write(item, *args)
+
+    monkeypatch.setattr(cli.Item, "write", stop_before_correction)
+    row = world.run(claude=[{"shell": "echo bad > value; echo first > new"},
+                            {"shell": f"echo half > later; touch {started}; sleep 60"},
+                            {"fail": "You've hit your usage limit"}],
+                    codex=[{"shell": "echo good > value; echo whole > new"}], opencode=[APPROVE])
+    assert (row["number"], row["outcome"], row["implementer"], row["reviewer"]) == (7, "merged", "codex", "openrouter")
+    assert world.show("main:new") == "whole" and world.show("nightshift/issue-8:later") == "half"
+    assert len(world.gh.merged) == 1 and world.gh.labels(8) == ["nightshift"]
+    assert [c["name"] for c in world.calls] == ["claude", "claude", "claude", "codex", "opencode"]
+    assert not list((world.data / "logs").glob("*/tree"))
+    assert world.code == 0 and world.out[-1] == "Run ended: Stopped after current PR."
+
+
 def test_no_capacity_wait_after_a_stop_request(world, monkeypatch):
     world.settings = "max_hours = 1\n"
     world.gh.add(7)
@@ -150,6 +216,8 @@ def test_no_capacity_wait_after_a_stop_request(world, monkeypatch):
     monkeypatch.setattr(cli, "wait", lambda *a, **k: pytest.fail("must not wait for quota"))
     row = world.run(claude=[{"fail": "You've hit your usage limit"}])
     assert row["outcome"] == "unavailable" and world.code == 0
+    assert row["reason"].startswith("Not available now:")
+    assert [c["name"] for c in world.calls] == ["claude"]
     assert world.gh.labels(7) == world.gh.labels(8) == ["nightshift"]
 
 

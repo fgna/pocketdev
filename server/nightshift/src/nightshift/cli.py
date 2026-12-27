@@ -218,6 +218,7 @@ def work(cfg, gh, data: Path, only: str, echo, spare: bool, ahead: Ahead) -> int
         echo(f"{WARNING}{problem}")
     known: dict[tuple, dict] = {}  # recorded before any result is known, so the report cannot cherry-pick
     finished: dict[tuple, str] = {}
+    retry: tuple[str, int] | None = None  # an interrupted item may still use a free fallback after a stop request
 
     def ended() -> bool:
         with control.run_state(data) as state:
@@ -262,7 +263,7 @@ def work(cfg, gh, data: Path, only: str, echo, spare: bool, ahead: Ahead) -> int
                 return
 
     while True:
-        if ended():
+        if not retry and ended():
             return 0
         items = queued()
         if not items:
@@ -286,18 +287,25 @@ def work(cfg, gh, data: Path, only: str, echo, spare: bool, ahead: Ahead) -> int
         try:
             with control.run_state(data) as state:
                 if state["stop_after_pr"]:
-                    continue
-                item, begun = ahead.take() if ahead.item else (prepare(cfg, gh, data, quota, slug, entry, echo), None)
+                    found = next((i for i in items if (i[0], i[1]["number"]) == retry), None)
+                    if not found:
+                        retry = None
+                        continue
+                    slug, entry = found
+                taking = ahead.item and (ahead.item.slug, ahead.item.number) == (slug, entry["number"])
+                item, begun = ahead.take() if taking else (prepare(cfg, gh, data, quota, slug, entry, echo), None)
+                retry = None
             if begun:
                 echo(f"{slug} #{entry['number']}: {entry['title']}")
             item.echo, item.testing, item.alone = echo, partial(begin_next, item), ahead.alone
             finished[slug, entry["number"]] = process(cfg, gh, data, quota, item, begun, echo)
         except Unavailable as exc:  # the same item again, with other agents or once the limit has reset
             echo(f"  {exc}")
-            if ended():
-                return 0
             if exc.provider:
                 quota.block(exc.provider, exc.until)
+                retry = (slug, entry["number"])
+            elif ended():
+                return 0
             elif exc.until < deadline:
                 echo(f"  waiting until {datetime.fromtimestamp(exc.until).astimezone():%H:%M %Z}")
                 wait(exc.until + 60, partial(control.stopping, data))
