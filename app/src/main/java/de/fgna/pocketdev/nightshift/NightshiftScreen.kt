@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -431,10 +432,10 @@ private fun ItemRow(item: BoardItem, acting: Boolean, vm: NightshiftViewModel, q
             Column {
                 val position = item.queuePosition
                 val colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant)
-                IconButton(colors = colors, enabled = !acting && position != null && position > 0, onClick = { vm.move(item, -1) }) {
+                IconButton(modifier = Modifier.size(48.dp), colors = colors, enabled = !acting && position != null && position > 0, onClick = { vm.move(item, -1) }) {
                     Icon(painterResource(R.drawable.ic_arrow_up), contentDescription = "Move #${item.number} up")
                 }
-                IconButton(colors = colors, enabled = !acting && position != null && position < queueSize - 1, onClick = { vm.move(item, 1) }) {
+                IconButton(modifier = Modifier.size(48.dp), colors = colors, enabled = !acting && position != null && position < queueSize - 1, onClick = { vm.move(item, 1) }) {
                     Icon(painterResource(R.drawable.ic_arrow_down), contentDescription = "Move #${item.number} down")
                 }
             }

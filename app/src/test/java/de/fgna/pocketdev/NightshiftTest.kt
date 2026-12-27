@@ -549,7 +549,7 @@ class NightshiftTest {
                     return compose.onNode(target)
                 }
                 arrow(1, "up").assertIsNotEnabled()
-                arrow(3, "down").assertIsNotEnabled()
+                arrow(3, "down").assertIsNotEnabled().assertHeightIsAtLeast(androidx.compose.ui.unit.Dp(48f)).assertWidthIsAtLeast(androidx.compose.ui.unit.Dp(48f))
                 arrow(3, "up").assertHeightIsAtLeast(androidx.compose.ui.unit.Dp(48f)).assertWidthIsAtLeast(androidx.compose.ui.unit.Dp(48f))
                 // Filtering does not supply a shorter order to the API.
                 list.performScrollToIndex(0)
