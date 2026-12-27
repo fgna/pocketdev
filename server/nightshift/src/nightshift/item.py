@@ -243,9 +243,10 @@ class Item:
         self.wrote(name, self.branch)
         try:
             agent, counted = self.agent(name, self.model), self.session[3]
-            self.summary = self.resume(agent, again) if again else None
-            if self.summary is None:
-                self.summary, counted = agent.run(prompt, self.git.tree, write=True, log=self.log(name)), 0
+            summary = self.resume(agent, again) if again else None
+            if summary is None:
+                summary, counted = agent.run(prompt, self.git.tree, write=True, log=self.log(name)), 0
+            self.summary = summary
             self.count_tokens("corrections" if self.corrections else "implementation", agent, counted)
             self.session = (name, self.model, agent.session, agent.tokens if name == "codex" else 0)
             self.blocked = f"{WARNING}{name} could not run any command, so it tested nothing itself." * agent.blocked

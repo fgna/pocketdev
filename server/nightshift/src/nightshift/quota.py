@@ -212,7 +212,10 @@ class Quota:
         """Every possible implementer and reviewer, and when they may start: 0 for now."""
         writers, reviewers = roles(self.cfg, self.data)
         pairs: list[tuple[str, str]] = []
-        for first, second in ((writers, reviewers), (reviewers, writers)):  # swapped only if necessary
+        options = [(writers, reviewers)]
+        if writers != ["local"] or not self.cfg.local.llama_url:
+            options.append((reviewers, writers))  # never silently replace an explicitly chosen llama.cpp writer
+        for first, second in options:
             pairs = pairs or [(w, r) for w in first for r in second if self.cfg.can_review(r, {w, *authors})]
         if self.only_spare:
             return {p: float("inf") if {*p} & {*PAID} else

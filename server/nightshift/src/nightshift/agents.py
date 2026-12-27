@@ -70,6 +70,8 @@ class Agent:
             return [*argv, *self.settings.args, *(["resume", resume] if resume else []), "-"]
         if self.name in OPENCODE:
             name = self.settings.model
+            if self.name == "local" and self.settings.llama_url:
+                name = f"llamacpp/{name}"
             if self.name == "openrouter":
                 name = f"openrouter/{name.removeprefix('openrouter/')}"
             # A fixed title: opencode would otherwise pay a second model to invent one.
@@ -106,6 +108,13 @@ class Agent:
         config = {"autoupdate": False, "share": "disabled", "permission": rules,
                   "agent": {"build": {"permission": rules}}}
         key = {k: v for k, v in os.environ.items() if k == "OPENROUTER_API_KEY" and self.name == "openrouter"}
+        if self.name == "local" and self.settings.llama_url:
+            alias = self.settings.model
+            config.update(enabled_providers=["llamacpp"], small_model=f"llamacpp/{alias}",
+                          provider={"llamacpp": {"npm": "@ai-sdk/openai-compatible", "name": "llama.cpp",
+                                    "options": {"baseURL": self.settings.llama_url},
+                                    "models": {alias: {"name": alias, "tool_call": True}}}})
+            key = {"NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1", "OPENCODE_DISABLE_MODELS_FETCH": "1"}
         return {**self.env, **key, "OPENCODE_CONFIG_CONTENT": json.dumps(config),
                 "OPENCODE_PERMISSION": json.dumps(rules),
                 "OPENCODE_DISABLE_PROJECT_CONFIG": "1", "OPENCODE_DISABLE_AUTOUPDATE": "1"}
@@ -129,6 +138,8 @@ class Agent:
                 (read_claude if self.name == "claude" else read_opencode)(events(result.out), seen)
         self.blocked, self.session, self.tokens = seen.blocked, seen.session, seen.tokens
         self.learn(self.name, seen.windows, seen.usd)
+        if self.name == "local" and self.settings.llama_url and (seen.failed or not result.ok):
+            raise AgentError("Local OpenCode failed. Run nightshift check-local to check llama.cpp and the model.")
         if result.timed_out:
             if write:
                 return "The agent reached its time limit."

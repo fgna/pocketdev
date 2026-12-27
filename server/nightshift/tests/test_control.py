@@ -35,9 +35,12 @@ def test_unfinished_work_with_a_credential_stays_local(world):
     assert "issue-7" not in sh("git branch", world.remote)
 
 
-def test_stopping_a_run_saves_the_work_and_removes_the_worktree(world, tmp_path):
+@pytest.mark.parametrize("program", ["claude", "opencode"])
+def test_stopping_a_run_saves_the_work_and_removes_the_worktree(world, tmp_path, program):
+    if program == "opencode":
+        world.settings += 'implementer = "local"\nreviewer = "codex"\n[local]\nmodel = "qwen"\nllama_url = "http://127.0.0.1:8080/v1"\n'
     world.gh.add(7)
-    (world.state / "claude.json").write_text(json.dumps([{"shell": "echo half > new; touch ../started; sleep 60"}]))
+    (world.state / f"{program}.json").write_text(json.dumps([{"shell": "echo half > new; touch ../started; sleep 60"}]))
     script = tmp_path / "go.py"
     script.write_text(f"""
 import signal, sys
