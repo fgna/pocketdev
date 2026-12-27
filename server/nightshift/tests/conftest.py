@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from nightshift import cli, config
+from nightshift.github import GitHub, GitHubError
 
 AGENT = '''#!{python}
 import fcntl, json, os, pathlib, subprocess, sys
@@ -70,7 +71,7 @@ def sh(command, cwd):
     return subprocess.run(["bash", "-c", command], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
 
-class FakeGitHub:
+class FakeGitHub(GitHub):
     def __init__(self, remote):
         self.remote, self.items, self.prs, self.said, self.extra_reviews = remote, {}, {}, [], []
         self.merge_state, self.merged, self.changes = "clean", [], 0
@@ -84,6 +85,34 @@ class FakeGitHub:
             self.prs[number] = {"number": number, "body": body, "state": "open", "draft": False,
                                 "base": {"ref": "main"}, "user": {"login": login}, "author_association": association,
                                 "head": {"ref": pull, "repo": {"full_name": "o/r"}}}
+
+    def api(self, method, path, body=None):
+        """Git data endpoints use the real bare remote, including atomic fast-forward checks."""
+        kind, _, tail = path.split("/git/", 1)[1].partition("/")
+        def git(*args, stdin=None):
+            result = subprocess.run(["git", *args], cwd=self.remote, input=stdin, text=True, capture_output=True)
+            if result.returncode:
+                raise GitHubError("HTTP 422: " + result.stderr)
+            return result.stdout.strip()
+        if method == "GET" and kind == "matching-refs":
+            return [{"ref": ref, "object": {"sha": git("rev-parse", ref)}}
+                    for ref in git("for-each-ref", "--format=%(refname)", "refs/" + tail).splitlines()]
+        if kind == "trees":
+            return {"sha": git("rev-parse", tail + "^{tree}")}
+        if kind == "commits":
+            if method == "GET":
+                return {"message": git("show", "-s", "--format=%B", tail), "tree": {"sha": git("rev-parse", tail + "^{tree}")}}
+            return {"sha": git("commit-tree", body["tree"], *[a for p in body["parents"] for a in ("-p", p)],
+                               stdin=body["message"])}
+        if kind == "refs":
+            ref = "refs/" + tail if method == "PATCH" else body["ref"]
+            old = git("rev-parse", ref) if method == "PATCH" else "0" * 40
+            if method == "PATCH":
+                assert body["force"] is False
+                git("merge-base", "--is-ancestor", old, body["sha"])
+            git("update-ref", ref, body["sha"], old)
+            return {}
+        raise AssertionError((method, path, body))
 
     def url(self, slug): return str(self.remote)
     def repo(self, slug): return {"default_branch": "main", "permissions": {"push": True}}
@@ -119,8 +148,8 @@ class FakeGitHub:
         return [i for n, i in self.items.items() if i["state"] == "closed" and label in self.labels(n)]
 
     def queue(self, slug, label):
-        found = [i for n, i in self.items.items() if i["state"] == "open" and label in self.labels(n)]
-        return sorted(found, key=lambda i: ("pull_request" not in i, i["number"]))
+        found = [i for i in self.open_items(slug) if label in self.labels(i["number"])]
+        return sorted(found, key=lambda i: (f"{label}-next" not in self.labels(i["number"]), "pull_request" not in i, i["number"]))
 
     def remove_label(self, slug, n, label):
         self.items[n]["labels"] = [x for x in self.items[n]["labels"] if x["name"] != label]
