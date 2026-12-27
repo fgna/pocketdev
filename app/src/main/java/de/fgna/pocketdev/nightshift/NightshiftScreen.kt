@@ -233,9 +233,15 @@ private fun RunCard(board: NightshiftBoard, acting: Boolean, mayStandOut: Boolea
     var showLimits by rememberSaveable { mutableStateOf(false) }
     val queued = board.count(Column.QUEUED)
     val shortage = if (board.active || queued == 0) null else board.shortage(System.currentTimeMillis())
+    val runTitle = when {
+        board.active && board.stopAfterPr -> "Stopping after current PR"
+        board.active -> "A run is active"
+        board.nightly.isEmpty() -> "No run is active"
+        else -> "Next run at ${board.nightly}"
+    }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(if (board.active) "A run is active" else if (board.nightly.isEmpty()) "No run is active" else "Next run at ${board.nightly}", style = MaterialTheme.typography.titleMedium)
+            Text(runTitle, style = MaterialTheme.typography.titleMedium)
             if (board.active) Text(board.status.ifBlank { "Starting…" }, style = MaterialTheme.typography.bodyMedium)
             else Quiet(if (queued == 0) "Nothing is queued" else "$queued queued")
             board.spare.note.takeIf { it.isNotEmpty() }?.let { Quiet(it.replace("{at}", weekdayAndTime(board.spare.atMs))) }
@@ -244,6 +250,11 @@ private fun RunCard(board: NightshiftBoard, acting: Boolean, mayStandOut: Boolea
             mayStandOut && shortage == null && !board.active && board.nightly.isEmpty() && !board.spare.on && queued > 0,
             enabled = !acting, onClick = { vm.start(!board.active) },
         ) { Text(if (board.active) "Stop run" else "Start now") }
+    }
+    if (board.active) {
+        QuietButton(enabled = !acting, onClick = { vm.stopAfterPr(!board.stopAfterPr) }) {
+            Text(if (board.stopAfterPr) "Cancel stop after this PR" else "Stop after this PR")
+        }
     }
     if (board.needsWork) {
         SuggestedButton(mayStandOut, modifier = Modifier.fillMaxWidth(), enabled = !acting, onClick = onQueue) {
