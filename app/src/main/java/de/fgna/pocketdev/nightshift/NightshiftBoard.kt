@@ -81,6 +81,8 @@ data class AgentModels(
     val agent: Agent, val model: String, val review: String,
     /** The model that writes for a label `effort: …`. */
     val byEffort: Map<String, String> = emptyMap(),
+    /** The models the agent offers, by the name it understands. Empty if it does not tell. */
+    val choices: List<Pair<String, String>> = emptyList(),
 ) {
     /** The effort whose model is used, which is the next higher one if [effort] has none. Null means [model]. */
     fun source(effort: String): String? = EFFORTS.dropWhile { it != effort }.firstOrNull { it in byEffort }
@@ -213,6 +215,7 @@ data class NightshiftBoard(
                         AgentModels(
                             Agent(id, emptyList(), 0.0, null), chosen.optString("model"), chosen.optString("review_model"),
                             chosen.optJSONObject("models")?.let { all -> all.keys().asSequence().associateWith(all::getString) }.orEmpty(),
+                            chosen.optJSONArray("choices")?.objects()?.map { it.getString("id") to it.getString("name") }.orEmpty(),
                         )
                     }.toList()
                 }.orEmpty(),

@@ -20,6 +20,10 @@ if sys.argv[1:] == ["app-server"]:
         if json.loads(line).get("id") == 2:
             print(json.dumps({{"id": 2, "result": {{"rateLimits": json.loads(limits.read_text())}}}} if limits.exists()
                              else {{"id": 2, "error": {{}}}}), flush=True)
+        if json.loads(line).get("id") == 3:
+            models = state / "codex-models.json"
+            print(json.dumps({{"id": 3, "result": {{"data": json.loads(models.read_text())}}}} if models.exists()
+                             else {{"id": 3, "error": {{}}}}), flush=True)
     sys.exit()
 if sys.argv[1:] == ["features", "list"]:
     print("" if (state / "old-codex").exists() else "network_proxy  experimental  false")

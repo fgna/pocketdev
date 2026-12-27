@@ -127,7 +127,7 @@ model = "opus"
 review_model = "sonnet"
 ```
 
-PocketDev sets the same under **More → Nightshift**. A model chosen there counts instead of the one in the file. This happens only if no other subscription is free. It comes before OpenRouter. Models of one provider tend to miss the same mistakes, so it is a weaker check.
+PocketDev sets the same under **More → Nightshift** and lists the models Codex names. A model chosen there counts instead of the one in the file. This happens only if no other subscription is free. It comes before OpenRouter. Models of one provider tend to miss the same mistakes, so it is a weaker check.
 
 The model can also fit the task. The label `effort: instant`, `effort: medium` or `effort: high` of the issue then decides who writes:
 
