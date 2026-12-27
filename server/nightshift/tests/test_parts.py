@@ -76,6 +76,13 @@ def test_android_sdk_is_found_without_local_properties(tmp_path, monkeypatch):
     assert proc.child_env(tmp_path)["ANDROID_HOME"] == str(tmp_path / "Android/Sdk")
 
 
+def test_a_repository_command_can_save_git_settings_of_its_own(tmp_path):
+    env = proc.child_env(tmp_path)
+    saved = proc.run(["git", "config", "--global", "user.name", "test"], env=env)
+    assert saved.ok and proc.run(["git", "config", "user.name"], cwd=tmp_path, env=env).out == "test\n"
+    assert proc.run(["git", "config", "--global", "user.name"]).out != "test\n"  # not those of the owner
+
+
 @pytest.mark.parametrize("pattern,path,fits", [
     ("*.md", "docs/a.md", True), ("docs/*", "docs/a/b", False), ("docs/**", "docs/a/b", True), ("docs/", "docs/a/b", True),
     ("**/x.js", "x.js", True), ("web/**/x.js", "web/a/b/x.js", True), ("/a.js", "a.js", True), ("a.js", "aXjs", False),
