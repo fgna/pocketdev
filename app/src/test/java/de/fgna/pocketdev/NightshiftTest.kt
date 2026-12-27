@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import de.fgna.pocketdev.nightshift.InstallNightshift
 import de.fgna.pocketdev.nightshift.WaitingCard
 import de.fgna.pocketdev.nightshift.NightshiftPackage
