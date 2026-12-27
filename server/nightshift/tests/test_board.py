@@ -239,3 +239,35 @@ def test_move_http_route_validates_and_rejects_stale_requests_without_a_socket(w
     cards = call("/api/board")[1]["cards"]
     assert [c["number"] for c in cards] == [8, 7]
     assert [c["queue_position"] for c in cards] == [0, 1]
+
+
+def test_what_the_board_changed_is_shown_although_the_lists_of_github_lag(world, monkeypatch):
+    for number in (7, 8):
+        untagged(world, number)
+        world.gh.add_label("o/r", number, "nightshift-stopped")
+    _, found = make(world)
+    old = [dict(i) for i in world.gh.open_items("o/r")]
+    monkeypatch.setattr(world.gh, "open_items", lambda slug: old)
+    found.dismiss("o/r", 7)
+    found.queue("o/r", 8, True)
+    assert columns(found) == {7: "open", 8: "queued"}
+    world.gh.add_label("o/r", 7, "nightshift-stopped")  # a later change counts as soon as it is listed
+    old[:] = [dict(i) for i in world.gh.items.values()]
+    assert columns(found) == {7: "stopped", 8: "queued"}
+    world.gh.items[8].update(state="closed", state_reason="completed", closed_at="2026-12-03T00:00:00Z")
+    found.changed("o/r", 8)
+    assert columns(found) == {7: "stopped", 8: "merged"}
+
+
+def test_a_stopped_item_says_what_failed_and_what_the_agent_answered(world):
+    world.gh.add(7)
+    world.run(claude=[{"answer": "Already exists\n\nsince #234."}])
+    _, found = make(world)
+    assert found.state()["cards"][0]["note"] == "claude changed nothing.\nclaude: Already exists since #234."
+    world.repo = 'test = "bash ci"\n'
+    world.push("main", "echo true > ci")
+    world.gh.remove_label("o/r", 7, "nightshift-stopped")
+    world.gh.add_label("o/r", 7, "nightshift")
+    world.run(claude=[{"shell": "echo 'echo LoginTest \\> works FAILED; exit 1' > ci"}, {"answer": "Not my change."}])
+    note = found.state(fresh=True)["cards"][0]["note"]
+    assert note == "The tests fail, and claude changed nothing in response.\nLoginTest > works FAILED\nclaude: Not my change."

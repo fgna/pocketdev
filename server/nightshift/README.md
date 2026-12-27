@@ -63,7 +63,7 @@ Nightshift skips closed issues in the queue. It also looks before each correctio
 
 ## The next item during the tests
 
-While the tests of an item run, an agent already implements the next one that fits, in queue order. It skips an issue that names the current item, because it probably builds on it. This one is tested only when the current item is done. It first takes in what was merged meanwhile, so it is tested and reviewed once. If both are from the same repository and change the same lines, the agent has to solve the conflict, which costs one more call. So write `Depends on #12` into an issue that builds on another one.
+While the tests of an item run, an agent already implements the next one that fits. It takes the first one of another repository, because there the changes cannot conflict, and otherwise the next one of the same repository. It skips an issue that names the current item, because it probably builds on it. This one is tested only when the current item is done. It first takes in what was merged meanwhile, so it is tested and reviewed once. If both are from the same repository and change the same lines, the agent has to solve the conflict, which costs one more call. So write `Depends on #12` into an issue that builds on another one.
 
 Tests and an agent at the same time need more memory. If Linux ends the tests for lack of it, they are repeated after the agent has finished, and this run works on one item at a time from then on.
 
@@ -200,7 +200,7 @@ The board is a systemd user service. By default it only listens on the host itse
 board_host = "192.168.1.2"
 ```
 
-Queue membership stays in GitHub labels. The shared order is stored in commit messages at `refs/nightshift/queue` in the first configured repository, without a queue file. Keep that repository first to keep using its order. Refreshes, server restarts and updates read it again. Concurrent GitHub ref updates must fast-forward; a conflicting change is reported so you can refresh and try again. On first use, the previous `nightshift-next`, PR and repository priorities are preserved; newly discovered items then append at the bottom.
+Queue membership stays in GitHub labels. The shared order is stored in commit messages at `refs/nightshift/queue` in the first configured repository, without a queue file. Keep that repository first to keep using its order. Refreshes, server restarts and updates read it again. Concurrent GitHub ref updates must fast-forward; a conflicting change is reported so you can refresh and try again. On first use, the previous `nightshift-next`, PR and repository priorities are preserved; newly discovered items then append at the bottom. A repository that cannot be read keeps its places. If the order itself cannot be read, a run goes on without it.
 
 `nightshift board --url` prints the private link. Open it once in the phone's browser, which then remembers the key. The link contains the key, and whoever has it can queue, start and merge work. The connection is plain HTTP, so use this only in your own network or VPN and never expose the board to the internet.
 

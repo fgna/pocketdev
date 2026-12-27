@@ -85,11 +85,11 @@ def process(cfg, gh, data: Path, quota: Quota, item: Item, begun: Future | None 
     """`begun` is the work of an agent that has started on this item already."""
     slug, entry, logs = item.slug, item.entry, item.logs
     number, start, before = entry["number"], time.monotonic(), quota.state()
-    outcome, code, reason, details = "merged", "", "", ""
+    outcome, code, reason, details, why = "merged", "", "", "", ""
     try:
         item.deliver(begun and begun.result)
     except Stop as stop:
-        outcome, code, reason, details = "stopped", stop.code, stop.reason, stop.details
+        outcome, code, reason, details, why = "stopped", stop.code, stop.reason, stop.details, stop.why
         if code == "withdrawn":
             outcome = code
     except (GitHubError, GitError) as exc:
@@ -104,7 +104,7 @@ def process(cfg, gh, data: Path, quota: Quota, item: Item, begun: Future | None 
     notes = "".join(f"\n- {clean(note)}" for note in item.notes)
     used, short = quota.taken(before, WEEK), quota.taken(before, SHORT)  # whatever else was used meanwhile counts too
     steps = item.owner_steps()
-    record(data, slug, entry, outcome, code=code, reason=reason, pull=pull, head=item.head, steps=steps,
+    record(data, slug, entry, outcome, code=code, reason=reason, why=why, pull=pull, head=item.head, steps=steps,
            notes=item.notes, model=item.model, effort=item.effort, used=used, short=short, implementer=item.writer, reviewer=item.reviewer,
            corrections=item.corrections, tokens=item.tokens, minutes=round((time.monotonic() - start) / 60, 1))
     echo(f"  {outcome}{': ' + reason if reason else ''}")
@@ -135,7 +135,7 @@ def process(cfg, gh, data: Path, quota: Quota, item: Item, begun: Future | None 
 
 def queue(cfg, gh, only: str = "", echo=print) -> list[tuple[str, dict]]:
     """The persisted global order, filtered only after all repositories have been read."""
-    _, found = queue_mod.pending(cfg, gh)
+    _, _, found = queue_mod.pending(cfg, gh, lambda slug, exc: echo(f"{slug}: {exc}"))
     return [(slug, entry) for slug, entry in found if not only or slug == only]
 
 
@@ -219,11 +219,12 @@ def work(cfg, gh, data: Path, only: str, echo, spare: bool, ahead: Ahead) -> int
         return bool(entry.get("pull_request")) or quota.fits(effort_of(entry))
 
     def begin_next(current: Item) -> None:
-        """Begin the first eligible queued item. Whatever names the current item probably builds on it."""
+        """Called when the tests of the current item start. Another repository goes first, because there the changes
+        cannot conflict. Whatever names the current item probably builds on it."""
         if ahead.item or not ahead.allowed or time.time() >= deadline:
             return
         quota.refresh(60)
-        for slug, entry in queued():
+        for slug, entry in sorted(queued(), key=lambda pair: pair[0] == current.slug):
             named = f"#{entry['number']} {entry.get('body')}"
             if (slug != current.slug or not re.search(rf"#{current.number}\b", named)) and fits(entry):
                 ahead.start(prepare(cfg, gh, data, quota, slug, entry,

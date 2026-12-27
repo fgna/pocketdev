@@ -76,8 +76,10 @@ def test_a_fault_of_the_change_is_never_merged(ruled):
 @pytest.mark.parametrize("browser", ["false", "no-such-browser"])
 def test_what_fails_on_main_too_is_only_noted(ruled, browser):
     world = ruled(browser)
-    row = world.run(claude=[{"shell": "echo ok, new > web/page"}], codex=[APPROVE])
+    seen = world.tmp / "seen"
+    row = world.run(claude=[{"shell": "echo ok, new > web/page"}], codex=[{"shell": f"cat web/page > {seen}", **APPROVE}])
     assert row["outcome"] == "merged" and row["corrections"] == 0
+    assert seen.read_text() == "ok, new\n"  # the review sees the change, although main was tested last
     assert row["notes"] == ["\u26a0 browser: fails on main without this change too, or cannot run on this machine."]
     world.gh.items[7].update(state="closed", state_reason="completed", closed_at="2026-12-02T00:00:00Z")
     assert Board(world.cfg, world.gh, world.data).state()["cards"][0]["note"] == row["notes"][0]

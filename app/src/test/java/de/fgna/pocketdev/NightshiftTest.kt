@@ -546,7 +546,7 @@ class NightshiftTest {
                 fun arrow(number: Int, direction: String): SemanticsNodeInteraction {
                     val target = hasContentDescription("Move #$number $direction")
                     list.performScrollToNode(target)
-                    return compose.onNode(target)
+                    return compose.onNode(target).performScrollTo()
                 }
                 arrow(1, "up").assertIsNotEnabled()
                 arrow(3, "down").assertIsNotEnabled().assertHeightIsAtLeast(androidx.compose.ui.unit.Dp(48f)).assertWidthIsAtLeast(androidx.compose.ui.unit.Dp(48f))
@@ -556,9 +556,9 @@ class NightshiftTest {
                 click("All repositories ▾"); click("app")
                 compose.onAllNodes(hasText("Hidden task")).assertCountEquals(0)
                 arrow(3, "up").performClick()
-                compose.waitUntil(90_000) { board.requests.size == 1 }
-                list.performScrollToIndex(0)
+                // Waiting for the message keeps the app going, waiting for the request alone does not.
                 compose.waitUntilAtLeastOneExists(hasText("#3 moved up."), 90_000)
+                compose.waitUntilAtLeastOneExists(hasContentDescription("Move #3 down") and isEnabled(), 90_000)
                 val request = board.requests.single()
                 assertEquals("/api/move", request.first)
                 assertEquals(3, request.second.getInt("number"))
@@ -566,10 +566,10 @@ class NightshiftTest {
                 assertEquals("me/app#1, example/other#2, me/app#3", request.second.getString("revision"))
                 assertEquals(listOf(1, 3, 2), NightshiftBoard.parse(board.state(), "").items.map { it.number })
                 arrow(3, "down").assertIsEnabled().performClick()
-                compose.waitUntil(90_000) { board.requests.size == 2 }
-                list.performScrollToIndex(0)
                 compose.waitUntilAtLeastOneExists(hasText("#3 moved down."), 90_000)
+                compose.waitUntilAtLeastOneExists(hasContentDescription("Move #3 up") and isEnabled(), 90_000)
                 arrow(3, "down").assertIsNotEnabled()
+                assertEquals(2, board.requests.size)
                 assertEquals(listOf(1, 2, 3), NightshiftBoard.parse(board.state(), "").items.map { it.number })
             }
         }
@@ -604,16 +604,18 @@ class NightshiftTest {
                 val list = compose.onNode(hasScrollToIndexAction())
                 list.performScrollToNode(hasText("Rename the button"))
                 click("Dismiss")
-                list.performScrollToIndex(0)
                 compose.waitUntilAtLeastOneExists(hasText("Dismiss failed."), 90_000)
+                // The list is still at the card.
+                compose.onNode(hasText("Dismiss failed.")).assertIsDisplayed()
+                compose.onNode(hasText("Rename the button")).assertIsDisplayed()
                 assertEquals("/api/dismiss", board.requests.single().first)
                 assertEquals(2, board.requests.single().second.getInt("number"))
                 list.performScrollToNode(hasText("Rename the button"))
                 compose.onNode(hasText("Rename the button")).assertExists()
                 board.refused = 0
                 click("Dismiss")
-                list.performScrollToIndex(0)
                 compose.waitUntilAtLeastOneExists(hasText("#2 is dismissed."), 90_000)
+                compose.onNode(hasText("#2 is dismissed.")).assertIsDisplayed()
                 list.performScrollToNode(hasText("Update the parser"))
                 compose.waitUntilAtLeastOneExists(hasText("Update the parser"), 90_000)
                 compose.waitUntilDoesNotExist(hasText("Which \"name\" should it have?"), 90_000)

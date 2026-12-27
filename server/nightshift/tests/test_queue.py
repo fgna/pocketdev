@@ -135,9 +135,23 @@ def test_partial_repository_failure_cannot_discard_hidden_entries(world, monkeyp
         return queue(slug, label)
 
     monkeypatch.setattr(world.gh, "queue", unavailable)
-    with pytest.raises(GitHubError):
-        cli.queue(cfg, world.gh, only="o/r")
-    assert world.gh.read_order("o/r") == before
+    said = []
+    assert [i["number"] for _, i in cli.queue(cfg, world.gh, echo=said.append)] == [7]
+    assert said == ["o/other: HTTP 503"] and world.gh.read_order("o/r") == before
+
+
+def test_a_run_goes_on_if_the_order_cannot_be_read_or_saved(world, monkeypatch):
+    world.gh.add(7)
+    cfg, found = make(world)
+
+    def refused(*_):
+        raise GitHubError("HTTP 403")
+
+    for call in ("write_order", "read_order"):
+        monkeypatch.setattr(world.gh, call, refused)
+        said = []
+        assert [i["number"] for _, i in cli.queue(cfg, world.gh, echo=said.append)] == [7] and said == ["o/r: HTTP 403"]
+        assert "HTTP 403" in found.state(fresh=True)["errors"]
 
 
 def test_initial_ref_creation_conflict_does_not_replace_the_winner(world):
