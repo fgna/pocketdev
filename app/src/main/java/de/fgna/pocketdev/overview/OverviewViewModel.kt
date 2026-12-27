@@ -149,13 +149,17 @@ class OverviewViewModel(application: Application) : AndroidViewModel(application
     /** Checks one project again, for example after a command that may have changed it. */
     fun refresh(projectId: String) {
         if (!waiting.add(projectId)) return
+        markChecking(projectId)
         viewModelScope.launch { checking.withLock {
             waiting -= projectId
             val entry = withContext(Dispatchers.IO) { entries().firstOrNull { it.project.id == projectId } } ?: return@withLock
-            _state.update { it.copy(projects = it.projects.map { row -> if (row.projectId == projectId) row.copy(checking = true) else row }) }
+            markChecking(projectId) // an older check may have ended while this one waited
             refresh(entry.server, listOf(entry))
         } }
     }
+
+    private fun markChecking(projectId: String) =
+        _state.update { it.copy(projects = it.projects.map { row -> if (row.projectId == projectId) row.copy(checking = true) else row }) }
 
     /** Compares the last check with the app that is installed now, without asking the server. */
     fun rereadInstalled(projectId: String) {
