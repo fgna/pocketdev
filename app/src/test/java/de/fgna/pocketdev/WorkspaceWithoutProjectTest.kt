@@ -55,7 +55,7 @@ class WorkspaceWithoutProjectTest {
                 state = state, onTestSsh = {}, onTestForgejo = {}, onConfigure = {}, onNavigate = { visited += it }, tabsWithNews = emptyList(),
                 onChecks = {}, onAcceptance = {}, onSelectProject = {}, onOpenTab = { visited += it }, onCloseTab = {}, onRenameTab = { _, _ -> },
                 onProjectAction = {}, onGetApk = {}, onUpdateServer = {}, onTests = {}, overview = emptyList(), onRefreshStatus = {},
-                onSelectApp = { _, _ -> }, onUseWithoutAndroid = {}, onFixWrapper = { visited += "fix" }, onDownloadArtifact = {}, onOpenArtifact = {}, onCommandChange = {},
+                onSelectApp = { _, _ -> }, onUseWithoutAndroid = {}, onSetUpGodot = {}, onFixWrapper = { visited += "fix" }, onDownloadArtifact = {}, onOpenArtifact = {}, onCommandChange = {},
                 onCommandFavoriteChange = { _, _, _ -> }, onLoadCommandFavorite = { _, _ -> }, onRun = {}, onStop = {}, onProjectHome = {},
                 onPullMain = {}, onBranch = { _, _ -> }, onCopy = {}, onUnlockGitKey = {}, onBranches = {}, onRefreshGitKey = {}, onIssueDraft = {},
             )
