@@ -153,7 +153,7 @@ internal fun OverviewContent(
                 }
                 val board = nightshift.board
                 if (nightshift.enabled && nightshift.setup == null && nightshift.error == null && board != null && board.repositories.isNotEmpty() &&
-                    (board.active || board.capacity && !nightshift.loading && !nightshift.acting)) item(key = "nightshift") {
+                    (board.active || board.capacity && !nightshift.acting)) item(key = "nightshift") {
                     if (board.active) {
                         Column(modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Open Nightshift") { onNightshift(false) }
                             .heightIn(min = 64.dp).padding(vertical = 8.dp), verticalArrangement = Arrangement.Center) {

@@ -110,10 +110,17 @@ class OverviewSummaryTest {
         compose.onNodeWithText(notice).assertExists().performClick()
         assertEquals(listOf(true), opened)
         compose.onAllNodes(SemanticsMatcher.expectValue(SuggestedKey, true)).assertCountEquals(1)
+        val projectBounds = compose.onNodeWithText(current[0].name).fetchSemanticsNode().boundsInRoot
+        state = available.copy(loading = true)
+        compose.onNodeWithText(notice).assertIsDisplayed().assertIsEnabled().performClick()
+        assertEquals(listOf(true, true), opened)
+        assertEquals(projectBounds, compose.onNodeWithText(current[0].name).fetchSemanticsNode().boundsInRoot)
+        state = available
+        assertEquals(projectBounds, compose.onNodeWithText(current[0].name).fetchSemanticsNode().boundsInRoot)
         for (hidden in listOf(
-            nightshift(), available.copy(enabled = false), available.copy(board = null),
+            nightshift(), available.copy(enabled = false), available.copy(board = null), available.copy(board = null, loading = true),
             available.copy(setup = NightshiftSetup.MISSING), available.copy(setup = NightshiftSetup.EMPTY),
-            available.copy(error = "Server unavailable"), available.copy(loading = true), available.copy(acting = true),
+            available.copy(error = "Server unavailable"), available.copy(acting = true),
             available.copy(board = available.board!!.copy(repositories = emptyList())),
         )) {
             state = hidden
