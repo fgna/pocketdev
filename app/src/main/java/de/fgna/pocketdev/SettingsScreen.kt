@@ -56,6 +56,7 @@ import java.time.DayOfWeek
 import java.time.ZoneId
 import java.time.format.TextStyle
 import java.util.Locale
+import de.fgna.pocketdev.ui.StaysOpen
 
 /** What is not needed all the time: files, the terminal and the settings. The titles are also the destinations used for navigation. */
 enum class SettingsPage(val title: String) {
@@ -332,6 +333,7 @@ private fun ResetDialog(agent: Agent, onDismiss: () -> Unit, onSave: (WeeklyRese
     val picker = rememberTimePickerState(time.getOrElse(0) { 9 }, time.getOrElse(1) { 0 }, is24Hour = true)
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = StaysOpen,
         title = { Text("Weekly reset of ${agent.label}") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

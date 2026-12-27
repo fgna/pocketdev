@@ -46,6 +46,7 @@ import de.fgna.pocketdev.data.RepositorySettingsStore
 import de.fgna.pocketdev.project.GitProvider
 import de.fgna.pocketdev.project.AndroidSdk
 import de.fgna.pocketdev.project.GradleWrapper
+import de.fgna.pocketdev.project.ImportProblem
 import de.fgna.pocketdev.project.QuickImport
 import de.fgna.pocketdev.project.RepositorySettings
 import de.fgna.pocketdev.project.ActionProfile
@@ -209,7 +210,7 @@ data class PocketDevState(
     val repositories: RepositorySettings = RepositorySettings(),
     val quickImportOpen: Boolean = false,
     val quickImportBusy: Boolean = false,
-    val quickImportError: String? = null,
+    val quickImportProblem: ImportProblem? = null,
     val forgejoStatus: ServiceStatus = ServiceStatus(),
     val hasForgejoToken: Boolean = false,
     val setupOpen: Boolean = false,
@@ -267,6 +268,7 @@ data class PocketDevState(
 
     val workflow: ApkWorkflow?
         get() = activeTabId?.let { sessions[it]?.workflow }
+    val quickImportError: String? get() = quickImportProblem?.message
     val gradleMissing: Boolean
         get() = activeTabId?.let { sessions[it]?.gradleMissing } == true
     val blockedWrapper: String?
@@ -732,10 +734,10 @@ class PocketDevViewModel(
     }
 
 
-    fun openQuickImport() = updateState { it.copy(quickImportOpen = true, quickImportError = null) }
+    fun openQuickImport() = updateState { it.copy(quickImportOpen = true, quickImportProblem = null) }
 
     fun closeQuickImport() {
-        if (!_state.value.quickImportBusy) updateState { it.copy(quickImportOpen = false, quickImportError = null) }
+        if (!_state.value.quickImportBusy) updateState { it.copy(quickImportOpen = false, quickImportProblem = null) }
     }
 
     fun saveRepositories(settings: RepositorySettings, token: String? = null) {
@@ -759,25 +761,26 @@ class PocketDevViewModel(
             val name = endpoint.parse(input)
             name to QuickImport.command(endpoint, name)
         }.getOrElse { error ->
-            updateState { it.copy(quickImportError = error.message) }
+            updateState { it.copy(quickImportProblem = ImportProblem(error.message.orEmpty())) }
             return
         }
         val profile = _state.value.server(serverId)
         val secret = profile?.let { repository.loadSecret(it.id) }
         if (profile == null || secret.isNullOrBlank()) {
-            updateState { it.copy(quickImportError = "Configure an SSH server first.") }
+            updateState { it.copy(quickImportProblem = ImportProblem("Configure an SSH server first.")) }
             return
         }
-        updateState { it.copy(quickImportBusy = true, quickImportError = null) }
+        updateState { it.copy(quickImportBusy = true, quickImportProblem = null) }
         viewModelScope.launch {
             var output = ""
+            var errors = ""
             var exitCode: Int? = null
             var failure: String? = null
             val commandId = "quick-import"
             try {
                 executor.execute(profile = profile, secret = secret, command = GitSshAgent.wrap(command), commandId = commandId).trackConnection(profile).collect { event ->
                     when (event) {
-                        is CommandEvent.Output -> if (event.stream == OutputStreamKind.STDOUT) output += event.text
+                        is CommandEvent.Output -> if (event.stream == OutputStreamKind.STDOUT) output += event.text else errors += event.text
                         is CommandEvent.Completed -> exitCode = event.exitCode
                         is CommandEvent.ConnectionFailed -> failure = event.message
                         is CommandEvent.HostKeyTrustRequired -> failure = "Check the server under Servers and confirm its host key first."
@@ -792,7 +795,7 @@ class PocketDevViewModel(
                     }
                     if (existing != null) {
                         selectProject(existing.id)
-                        updateState { it.copy(quickImportOpen = false, quickImportBusy = false, quickImportError = null) }
+                        updateState { it.copy(quickImportOpen = false, quickImportBusy = false, quickImportProblem = null) }
                         return@launch
                     }
                     val project = ProjectConfig(
@@ -810,21 +813,21 @@ class PocketDevViewModel(
                         it.copy(projects = collection.projects, tabSelection = tabs,
                             project = displayProject(collection.activeProject, sessions, tabs.activeTabId),
                             sessions = sessions, quickImportOpen = false,
-                            quickImportBusy = false, quickImportError = null)
+                            quickImportBusy = false, quickImportProblem = null)
                     }
                     persistTabs(tabs)
                     tabs.activeTabId?.let(::refreshGitBranch)
                 } else {
-                    val message = when {
-                        output.contains("POCKETDEV_IMPORT_CONFLICT") -> "The Projects folder already contains a different checkout. Use Advanced to select another location."
-                        failure != null -> failure!!
-                        exitCode == 23 -> "Git clone failed. Verify the $provider SSH host key and Git key on the server."
-                        else -> "Could not import repository (exit $exitCode). Check origin and server access."
+                    val problem = when {
+                        output.contains("POCKETDEV_IMPORT_CONFLICT") -> ImportProblem("The Projects folder already contains a different checkout. Use Advanced to select another location.")
+                        failure != null -> ImportProblem(failure!!)
+                        exitCode == 23 -> QuickImport.problem(provider, repo, output, errors)
+                        else -> ImportProblem("Could not import repository (exit $exitCode). Check origin and server access.")
                     }
-                    updateState { it.copy(quickImportBusy = false, quickImportError = message) }
+                    updateState { it.copy(quickImportBusy = false, quickImportProblem = problem) }
                 }
             } catch (error: Exception) {
-                updateState { it.copy(quickImportBusy = false, quickImportError = error.message ?: "Import failed.") }
+                updateState { it.copy(quickImportBusy = false, quickImportProblem = ImportProblem(error.message ?: "Import failed.")) }
             }
         }
     }

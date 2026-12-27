@@ -605,7 +605,7 @@ class WorkspaceFunctionsTest {
         import("me/taken")
         assertTrue(vm.state.value.quickImportError!!.contains("different checkout"))
         import("me/absent")
-        assertTrue(vm.state.value.quickImportError!!.contains("clone failed"))
+        assertTrue(vm.state.value.quickImportError!!.contains("Git clone failed: "))
         assertEquals(2, vm.state.value.projects.size)
     }
 

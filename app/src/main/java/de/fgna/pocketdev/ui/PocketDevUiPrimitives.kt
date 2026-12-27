@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 
 @Composable
 fun PocketDevHairlineSurface(
@@ -60,3 +61,6 @@ fun SuggestedButton(suggested: Boolean, onClick: () -> Unit, modifier: Modifier 
 /** Lets tests see what stands out. */
 val SuggestedKey = SemanticsPropertyKey<Boolean>("Suggested")
 internal var SemanticsPropertyReceiver.suggested by SuggestedKey
+
+/** For dialogs in which something is typed or set: a stray touch next to them must not throw it away. Back and Cancel still close them. */
+internal val StaysOpen = DialogProperties(dismissOnClickOutside = false)
