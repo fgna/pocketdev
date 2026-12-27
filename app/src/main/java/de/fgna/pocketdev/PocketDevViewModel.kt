@@ -79,6 +79,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -138,6 +140,8 @@ data class ProjectSessionState(
     val needsAndroidSdk: Boolean = false,
     /** The last Get APK, Test or Build found no Gradle wrapper in the project. */
     val gradleMissing: Boolean = false,
+    /** The Gradle wrapper of the last Get APK, Test, Build or typed command, if it is not executable. */
+    val blockedWrapper: String? = null,
 )
 
 data class ProjectCreateRequest(
@@ -265,6 +269,8 @@ data class PocketDevState(
         get() = activeTabId?.let { sessions[it]?.workflow }
     val gradleMissing: Boolean
         get() = activeTabId?.let { sessions[it]?.gradleMissing } == true
+    val blockedWrapper: String?
+        get() = activeTabId?.let { sessions[it]?.blockedWrapper }
     val artifact: ArtifactDownloadState
         get() = activeTabId?.let { sessions[it]?.artifact } ?: ArtifactDownloadState()
 
@@ -1215,7 +1221,7 @@ class PocketDevViewModel(
 
         val tests = state.selectedTests(target.project)
         val runner = ApkWorkflowRunner(target.project.remotePath, target.project.apkPath, action("test"), action("build"), workflowHost(target), tests, buildApk, target.project.appFolder)
-        launchWorkflow(target, ApkWorkflow.of(tests, buildApk), keepsApk = !buildApk, gradleMissing = { runner.gradleMissing }) { runner.run() }
+        launchWorkflow(target, ApkWorkflow.of(tests, buildApk), keepsApk = !buildApk, gradle = { it.copy(gradleMissing = runner.gradleMissing, blockedWrapper = runner.blockedWrapper) }) { runner.run() }
     }
 
     /** Only one workflow at a time may use a checkout. */
@@ -1229,11 +1235,11 @@ class PocketDevViewModel(
         return !busyElsewhere
     }
 
-    private fun launchWorkflow(target: ApkTarget, workflow: ApkWorkflow, keepsApk: Boolean, gradleMissing: () -> Boolean = { false }, run: suspend () -> Unit) {
+    private fun launchWorkflow(target: ApkTarget, workflow: ApkWorkflow, keepsApk: Boolean, gradle: (ProjectSessionState) -> ProjectSessionState = { it }, run: suspend () -> Unit) {
         val tabId = target.tabId
         updateSession(tabId) {
             it.copy(
-                run = it.run + 1, workingDirectory = target.project.remotePath, findsGradle = false, needsAndroidSdk = false, gradleMissing = false,
+                run = it.run + 1, workingDirectory = target.project.remotePath, findsGradle = false, needsAndroidSdk = false, gradleMissing = false, blockedWrapper = null,
                 command = it.withoutWorkflowCommand().started().copy(executedCommand = null),
                 artifact = if (keepsApk) it.artifact.copy(error = null) else ArtifactDownloadState(), workflow = workflow,
             )
@@ -1245,10 +1251,7 @@ class PocketDevViewModel(
                 offerApks(target, choice, resumesWorkflow = true)
             } finally {
                 updateSession(tabId) {
-                    it.copy(
-                        command = it.command.copy(running = false), artifact = it.artifact.copy(downloading = false),
-                        gradleMissing = gradleMissing(),
-                    )
+                    gradle(it.copy(command = it.command.copy(running = false), artifact = it.artifact.copy(downloading = false)))
                 }
             }
             refreshGitKeyStatus(target.profile.id)
@@ -1268,6 +1271,32 @@ class PocketDevViewModel(
     fun updateServerFor(projectId: String) {
         selectProject(projectId)
         updateServer()
+    }
+
+    /** Makes the Gradle wrapper executable for good. The command field keeps what it held. */
+    fun fixWrapper() {
+        val tabId = _state.value.activeTabId ?: return
+        val project = _state.value.project ?: return
+        val before = _state.value.sessions[tabId] ?: return
+        val wrapper = before.blockedWrapper ?: return
+        if (before.command.running) return
+        updateSession(tabId) {
+            it.copy(
+                workingDirectory = project.remotePath, command = it.command.copy(command = GradleWrapper.fixCommand(wrapper)),
+                projectAction = true, findsGradle = false, needsAndroidSdk = false,
+            )
+        }
+        runCommandFor(tabId)
+        viewModelScope.launch {
+            val ended = _state.map { it.sessions[tabId] }.first { it?.command?.running != true } ?: return@launch
+            updateSession(tabId) {
+                it.copy(
+                    command = it.command.copy(command = before.command.command), projectAction = before.projectAction,
+                    findsGradle = before.findsGradle, needsAndroidSdk = before.needsAndroidSdk,
+                    blockedWrapper = wrapper.takeUnless { ended.command.exitCode == 0 },
+                )
+            }
+        }
     }
 
     /** Turns a project that is no Android app into a general one: Get APK and the default Test and Build disappear. */
@@ -1688,7 +1717,7 @@ class PocketDevViewModel(
             // Typed commands are never pointed at Gradle, even if they match a button.
             val findsGradle = session.findsGradle && session.workingDirectory == project.remotePath
             updateSession(tabId) {
-                it.copy(run = it.run + 1, command = it.command.started(), gradleMissing = false)
+                it.copy(run = it.run + 1, command = it.command.started(), gradleMissing = false, blockedWrapper = null)
             }
             viewModelScope.launch {
                 var stdout = ""
@@ -1754,7 +1783,8 @@ class PocketDevViewModel(
                             return@launch
                         }
                         if (findsGradle) updateSession(tabId) { current ->
-                            current.copy(command = current.command.copy(command = GradleWrapper.locate(commandText, stdout)))
+                            val located = GradleWrapper.locate(commandText, stdout)
+                            current.copy(command = current.command.copy(command = located), blockedWrapper = GradleWrapper.blocked(located, stdout))
                         }
                         runCommandFor(tabId, skipProjectCheck = true)
                     }
@@ -1812,6 +1842,11 @@ class PocketDevViewModel(
                 }
             }
             if (project != null) {
+                val ended = lastUpdate?.command
+                // Seen from another folder, the path would be wrong.
+                if (ended != null && workingDirectory == project.remotePath) GradleWrapper.denied(commandText, ended.exitCode, ended.combinedOutput)?.let { wrapper ->
+                    updateSession(tabId) { it.copy(blockedWrapper = wrapper) }
+                }
                 refreshGitKeyStatus(profile.id)
                 refreshGitBranch(tabId)
             } else if (workingDirectory != null && lastUpdate?.workingDirectory == null && lastUpdate?.command?.exitCode == 1) {

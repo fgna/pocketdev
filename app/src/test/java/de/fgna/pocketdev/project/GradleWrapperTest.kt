@@ -53,6 +53,21 @@ class GradleWrapperTest {
         }
     }
 
+    @Test fun aWrapperThatIsNotExecutableStartsWithSh() {
+        fun search(folder: String) = "POCKETDEV_GRADLEW:./${folder}gradlew\nPOCKETDEV_GRADLEW_BLOCKED:./${folder}gradlew\n"
+        assertEquals("(cd android && sh ./gradlew test)", GradleWrapper.locate(command, search("android/")))
+        assertEquals("sh ./gradlew test", GradleWrapper.locate(command, search("")))
+        // Once it is executable, the command is the usual one again.
+        assertEquals(command, locate("(cd android && sh ./gradlew test)", "android/gradlew"))
+        assertEquals("android/gradlew", GradleWrapper.blocked("(cd ./android/ && ./gradlew test)", search("android/")))
+        assertEquals(null, GradleWrapper.blocked(command, search("other/")))
+        assertEquals("android", GradleWrapper.folderOf("(cd android && sh ./gradlew test)"))
+        assertEquals("gradlew", GradleWrapper.denied("./gradlew lint", 126, "bash: line 87: ./gradlew: Permission denied"))
+        assertEquals(null, GradleWrapper.denied("./gradlew lint", 1, "./gradlew: Permission denied"))
+        assertEquals(null, GradleWrapper.denied("make && ./gradlew lint", 126, "./gradlew: Permission denied"))
+        assertEquals(null, GradleWrapper.denied("./gradlew lint", 126, "./tool: Permission denied"))
+    }
+
     @Test fun recognizesWhichApkACommandBuilds() {
         val debug = "app/build/outputs/apk/debug/app-debug.apk"
         assertTrue(GradleWrapper.builds("./gradlew assembleDebug", debug))
