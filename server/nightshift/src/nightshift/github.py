@@ -48,6 +48,29 @@ class GitHub:
         items = self.pages(f"repos/{slug}/issues?state=open&labels={quote(label)}")
         return sorted(items, key=lambda i: (not has_label(i, f"{label}-next"), not i.get("pull_request"), i["number"]))
 
+    def read_order(self, slug: str) -> tuple[str, list]:
+        refs = self.api("GET", f"repos/{slug}/git/matching-refs/nightshift/queue")
+        ref = next((r for r in refs if r["ref"] == "refs/nightshift/queue"), None)
+        if not ref:
+            return "", []
+        sha = ref["object"]["sha"]
+        return sha, json.loads(self.api("GET", f"repos/{slug}/git/commits/{sha}")["message"])
+
+    def write_order(self, slug: str, revision: str, order: list) -> str:
+        # Sibling commits cannot fast-forward this ref: a concurrent writer gets an error, never lost work.
+        tree = self.api("GET", f"repos/{slug}/commits/{revision or 'HEAD'}")["commit"]["tree"]["sha"]
+        commit = self.api("POST", f"repos/{slug}/git/commits",
+                          {"message": json.dumps(order), "tree": tree, "parents": [revision] if revision else []})
+        path = f"repos/{slug}/git/refs"
+        try:
+            self.api("PATCH" if revision else "POST", path + ("/nightshift/queue" if revision else ""),
+                     {"sha": commit["sha"], **({"force": False} if revision else {"ref": "refs/nightshift/queue"})})
+        except GitHubError as exc:
+            if "HTTP 409" in str(exc) or "HTTP 422" in str(exc):
+                raise GitHubError("The queue changed on GitHub. Refresh the board and try again.") from exc
+            raise
+        return commit["sha"]
+
     def open_items(self, slug: str) -> list[dict]:
         return self.pages(f"repos/{slug}/issues?state=open&sort=updated")
 

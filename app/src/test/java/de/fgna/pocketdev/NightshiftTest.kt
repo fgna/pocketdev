@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -34,6 +35,7 @@ import de.fgna.pocketdev.nightshift.NightshiftViewModel
 import de.fgna.pocketdev.nightshift.NightshiftWatch
 import de.fgna.pocketdev.nightshift.NightshiftWatchService
 import de.fgna.pocketdev.nightshift.Agent
+import de.fgna.pocketdev.nightshift.Column
 import de.fgna.pocketdev.nightshift.NightshiftBoard
 import de.fgna.pocketdev.nightshift.OwnerSteps
 import de.fgna.pocketdev.nightshift.NightshiftScripts
@@ -96,6 +98,9 @@ class NightshiftTest {
             card(3, "stopped", "Update the parser").put("ready", true).put("note", "Merging is left to you.").put("pull_url", "https://github.com/me/app/pull/4").put("minutes", 12.4),
         )
         @Volatile var active = false
+        var runId = "run-1"
+        var stopAfterPr = false
+        @Volatile var capacity = false
         /** A run that ends at once, as without capacity. */
         var endsAtOnce = false
         var codexUsed = 0.0
@@ -140,21 +145,44 @@ class NightshiftTest {
         @Synchronized fun state(): JSONObject {
             val windows = JSONArray().put(JSONObject().put("name", "5 h").put("used", 40.0).put("resets", 1_800_000_000)).put(JSONObject().put("name", "week").put("used", 71.0).put("resets", JSONObject.NULL))
             fun agent(windows: JSONArray) = JSONObject().put("windows", windows).put("usd", 0).put("max_usd", JSONObject.NULL)
-            return JSONObject().put("version", version).put("cards", JSONArray(cards)).put("repos", JSONArray(repositories.readLines())).put("errors", JSONArray())
+            val queued = cards.filter { it.getString("column") == "queued" }
+            cards.forEach { it.put("queue_position", queued.indexOf(it).takeIf { position -> position >= 0 } ?: JSONObject.NULL) }
+            return JSONObject().put("queue_revision", queueRevision()).put("version", version).put("cards", JSONArray(cards)).put("repos", JSONArray(repositories.readLines())).put("errors", JSONArray())
                 .put("quota", JSONObject().put("claude", agent(windows).put("at", readAt ?: JSONObject.NULL)).put("codex", agent(if (codexUsed == 0.0) JSONArray() else JSONArray().put(JSONObject().put("name", "week").put("used", codexUsed).put("resets", monday).put("set", reset != null))).put("reset", reset ?: JSONObject.NULL)))
                 .put("roles", roles).put("models", models).put("nightly", nightly).put("spare", spare).put("results", results).put("day", JSONObject().put("merged", 2).put("stopped", 1))
-                .put("run", JSONObject().put("active", active).put("status", if (active) "me/app issue #1: testing" else ended))
+                .put("run", JSONObject().put("active", active).put("id", runId).put("stop_after_pr", active && stopAfterPr).put("status", if (active) "me/app issue #1: testing" else ended)).put("capacity", capacity)
         }
+
+        private fun queueRevision() = cards.filter { it.getString("column") == "queued" }.joinToString { "${it.getString("repo")}#${it.getInt("number")}" }
 
         @Synchronized private fun post(path: String, body: JSONObject): Pair<Int, JSONObject> {
             requests += path to body
             when (path) {
-                "/api/run" -> active = body.getBoolean("start") && !endsAtOnce
+                "/api/run" -> if (body.has("stop_after_pr")) {
+                    if (!active || body.getString("id") != runId) return 400 to JSONObject().put("error", "This run has ended. Refresh the board.")
+                    stopAfterPr = body.getBoolean("stop_after_pr")
+                } else {
+                    active = body.getBoolean("start") && !endsAtOnce
+                    stopAfterPr = false
+                }
                 "/api/roles" -> if (body.getString("implementer") == body.getString("reviewer") && models.optJSONObject(body.getString("reviewer"))?.optString("review_model").isNullOrEmpty()) return 400 to JSONObject().put("error", "To review its own work, claude needs a review_model.") else roles = body
                 "/api/models" -> models.put(body.getString("agent"), JSONObject().put("model", body.getString("model")).put("review_model", body.getString("review_model")).put("models", body.optJSONObject("models")))
                 "/api/spare" -> spare = JSONObject().put("on", body.getBoolean("on")).put("note", if (body.getBoolean("on")) "Starts {at} to use up the week of Claude, if nothing else is used until then." else "").put("at", spareAt)
                 "/api/reset" -> reset = body.takeIf { it.getString("at").isNotEmpty() }
-                "/api/queue" -> if (body.getInt("number") == refused) return 400 to JSONObject().put("error", "This item is closed.") else cards.first { it.getInt("number") == body.getInt("number") }.put("column", if (body.getBoolean("queued")) "queued" else "open").put("question", false)
+                "/api/queue" -> {
+                    if (body.getInt("number") == refused) return 400 to JSONObject().put("error", "This item is closed.")
+                    val item = cards.first { it.getInt("number") == body.getInt("number") }
+                    if (body.getBoolean("queued") && item.getString("column") != "queued") { cards.remove(item); cards.add(item) }
+                    item.put("column", if (body.getBoolean("queued")) "queued" else "open").put("question", false)
+                }
+                "/api/move" -> {
+                    if (body.getString("revision") != queueRevision()) return 400 to JSONObject().put("error", "The queue changed. Refresh the board and try again.")
+                    val queued = cards.filter { it.getString("column") == "queued" }
+                    val item = queued.first { it.getInt("number") == body.getInt("number") && it.getString("repo") == body.getString("repo") }
+                    val other = queued[queued.indexOf(item) + body.getInt("direction")]
+                    val a = cards.indexOf(item); val b = cards.indexOf(other)
+                    cards[a] = other; cards[b] = item
+                }
                 "/api/dismiss" -> if (body.getInt("number") == refused) return 400 to JSONObject().put("error", "Dismiss failed.") else cards.first { it.getInt("number") == body.getInt("number") }.put("column", "open").put("ready", false).put("question", false).put("note", "")
                 "/api/merge" -> cards.first { it.getInt("number") == body.getInt("number") }.put("column", "merged").put("ready", false)
             }
@@ -170,6 +198,111 @@ class NightshiftTest {
 
     private fun install(sshd: LocalSshd, script: String) = File(sshd.home, ".local/bin/nightshift").apply {
         parentFile!!.mkdirs(); writeText("#!/bin/sh\n$script\n"); setExecutable(true, false)
+    }
+
+    @Test fun overviewReadsNightshiftAndOpensTheRunOrQueue(): Unit = LocalSshd().use { sshd ->
+        FakeBoard().use { board ->
+            install(sshd, "echo '${board.url}'")
+            SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+            NightshiftWatch.preferences(app).edit().putBoolean("enabled", true).commit()
+            board.active = true
+            ActivityScenario.launch(InteractiveMainActivity::class.java).use {
+                fun click(text: String) {
+                    val button = hasText(text) and hasClickAction() and isEnabled()
+                    compose.waitUntilAtLeastOneExists(button, 90_000)
+                    compose.onNode(button).performClick()
+                }
+                click("Overview")
+                click("Nightshift: run active")
+                compose.waitUntilAtLeastOneExists(hasText("A run is active"), 90_000)
+                compose.onNodeWithText("Stop run").assertIsEnabled()
+                board.active = false
+                board.capacity = true
+                click("Overview")
+                click("Nightshift: capacity available — queue issues")
+                compose.waitUntilAtLeastOneExists(hasText("Select all"), 90_000)
+                compose.onNode(hasText("Queue") and hasClickAction()).assertIsNotEnabled()
+                assertTrue("Opening the queue does not choose or queue work", board.requests.isEmpty())
+            }
+        }
+    }
+
+    @Test fun gracefulStopIsShownAfterReconnectCanBeCancelledAndKeepsImmediateStop(): Unit = LocalSshd().use { sshd ->
+        FakeBoard().use { board ->
+            install(sshd, "echo '${board.url}'")
+            SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+            board.active = true
+            board.cards.clear()
+            board.cards += card(7, "running", "Current PR")
+            board.cards += card(8, "queued", "Later")
+            val model = NightshiftViewModel(app)
+            model.setEnabled(true)
+            ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { it.setContent {
+                    val state by model.state.collectAsState()
+                    de.fgna.pocketdev.ui.PocketDevTheme {
+                        androidx.compose.runtime.CompositionLocalProvider(de.fgna.pocketdev.ui.LocalNightshiftShown provides true) {
+                            NightshiftScreen(model, state, emptyList(), {}, {})
+                        }
+                    }
+                } }
+                fun waitFor(text: String) = compose.waitUntilAtLeastOneExists(hasText(text), 90_000)
+                fun await(condition: () -> Boolean) = compose.waitUntil(90_000) {
+                    compose.onAllNodes(isRoot()).fetchSemanticsNodes()
+                    condition()
+                }
+                fun click(text: String) {
+                    waitFor(text)
+                    compose.onNodeWithText(text).performClick()
+                }
+                model.refresh()
+                click("Stop after this PR")
+                waitFor("Stopping after current PR")
+                await { !model.state.value.acting }
+                compose.onNodeWithText("Stop run").assertIsEnabled()
+                assertEquals("/api/run", board.requests.single().first)
+                assertEquals("run-1", board.requests.single().second.getString("id"))
+                assertTrue(board.requests.single().second.getBoolean("stop_after_pr"))
+                assertTrue(model.state.value.board!!.active)
+                assertEquals(Column.QUEUED, model.state.value.board!!.items.last().column)
+                // A fresh model reads the runner's request rather than relying on local UI state.
+                val reconnected = NightshiftViewModel(app)
+                reconnected.refresh()
+                await { reconnected.state.value.board?.stopAfterPr == true }
+                click("Cancel stop after this PR")
+                await { !model.state.value.acting && model.state.value.board?.stopAfterPr == false }
+                assertFalse(board.requests[1].second.getBoolean("stop_after_pr"))
+                click("Stop run")
+                waitFor("No run is active")
+                assertFalse(board.requests[2].second.getBoolean("start"))
+                // #397: an older version on the server names no run and does not know the request.
+                board.runId = ""
+                board.active = true
+                model.refresh()
+                waitFor("A run is active")
+                compose.onNodeWithText("Stop run").assertIsEnabled()
+                compose.onNodeWithText("Stop after this PR").assertDoesNotExist()
+                compose.onNodeWithText("Cancel stop after this PR").assertDoesNotExist()
+            }
+        }
+    }
+
+    @Test fun plannedStopKeepsSuccessfulAndBlockedResultsSeparateFromTheRunRequest() = FakeBoard().use { fake ->
+        for (outcome in listOf("merged", "stopped")) {
+            fake.active = false
+            fake.stopAfterPr = true
+            fake.ended = "Stopped after current PR."
+            fake.cards.clear()
+            fake.cards += card(7, outcome, "Current PR").put("note", if (outcome == "stopped") "GitHub does not allow the merge." else "")
+            fake.cards += card(8, "queued", "Later")
+            val board = NightshiftBoard.parse(fake.state(), "Run ended: Stopped after current PR.")
+            assertFalse(board.active)
+            assertFalse(board.stopAfterPr)
+            assertEquals("Stopped after current PR.", board.whyEnded)
+            assertEquals(if (outcome == "merged") Column.MERGED else Column.STOPPED, board.items.first().column)
+            assertEquals(Column.QUEUED, board.items.last().column)
+            assertEquals(1, board.stoppedToday) // the planned stop adds no failed item
+        }
     }
 
     @Test
@@ -432,8 +565,10 @@ class NightshiftTest {
 
                 // What does not need the owner is one line with a menu.
                 picture("n4")
-                compose.onNodeWithContentDescription("Options for #2").performScrollTo().performClick()
-                waitFor("Remove from the queue"); waitFor("Do next"); click("Open on GitHub")
+                compose.onNodeWithContentDescription("Move #2 up").performScrollTo().assertIsNotEnabled()
+                compose.onNodeWithContentDescription("Move #2 down").assertIsNotEnabled()
+                compose.onNodeWithContentDescription("Options for #2").performClick()
+                waitFor("Remove from the queue"); click("Open on GitHub")
 
                 // The models are the next step while they are in the way.
                 waitFor(hasText("Start now") and isEnabled() and SemanticsMatcher.expectValue(SuggestedKey, false))
@@ -690,6 +825,71 @@ class NightshiftTest {
         }
     }
 
+    @Test fun queueArrowsMoveOneGlobalPositionAndKeepAccessibleBoundaries(): Unit = LocalSshd().use { sshd ->
+        FakeBoard().use { board ->
+            install(sshd, "echo '${board.url}'")
+            board.cards.clear()
+            board.cards += card(1, "queued", "First task")
+            board.cards += card(2, "queued", "Hidden task").put("repo", "example/other")
+            board.cards += card(3, "queued", "Last task")
+            board.repositories.writeText("me/app\nexample/other\n")
+            SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+            app.getSharedPreferences("pocketdev-nightshift", Context.MODE_PRIVATE).edit().putBoolean("enabled", true).commit()
+            ActivityScenario.launch(InteractiveMainActivity::class.java).use {
+                fun click(text: String) {
+                    compose.waitUntilAtLeastOneExists(hasText(text) and hasClickAction(), 90_000)
+                    compose.onNode(hasText(text) and hasClickAction()).performClick()
+                }
+                click("Nightshift")
+                compose.waitUntilAtLeastOneExists(hasContentDescription("Move #1 up"), 90_000)
+                val list = compose.onNode(hasScrollToIndexAction())
+                fun arrow(number: Int, direction: String): SemanticsNodeInteraction {
+                    val target = hasContentDescription("Move #$number $direction")
+                    list.performScrollToNode(target)
+                    return compose.onNode(target).performScrollTo()
+                }
+                arrow(1, "up").assertIsNotEnabled()
+                arrow(3, "down").assertIsNotEnabled().assertHeightIsAtLeast(androidx.compose.ui.unit.Dp(48f)).assertWidthIsAtLeast(androidx.compose.ui.unit.Dp(48f))
+                arrow(3, "up").assertHeightIsAtLeast(androidx.compose.ui.unit.Dp(48f)).assertWidthIsAtLeast(androidx.compose.ui.unit.Dp(48f))
+                // Filtering does not supply a shorter order to the API.
+                list.performScrollToIndex(0)
+                click("All repositories ▾"); click("app")
+                compose.onAllNodes(hasText("Hidden task")).assertCountEquals(0)
+                arrow(3, "up").performClick()
+                // Waiting for the message keeps the app going, waiting for the request alone does not.
+                compose.waitUntilAtLeastOneExists(hasText("#3 moved up."), 90_000)
+                compose.waitUntilAtLeastOneExists(hasContentDescription("Move #3 down") and isEnabled(), 90_000)
+                val request = board.requests.single()
+                assertEquals("/api/move", request.first)
+                assertEquals(3, request.second.getInt("number"))
+                assertEquals(-1, request.second.getInt("direction"))
+                assertEquals("me/app#1, example/other#2, me/app#3", request.second.getString("revision"))
+                assertEquals(listOf(1, 3, 2), NightshiftBoard.parse(board.state(), "").items.map { it.number })
+                arrow(3, "down").assertIsEnabled().performClick()
+                compose.waitUntilAtLeastOneExists(hasText("#3 moved down."), 90_000)
+                compose.waitUntilAtLeastOneExists(hasContentDescription("Move #3 up") and isEnabled(), 90_000)
+                arrow(3, "down").assertIsNotEnabled()
+                assertEquals(2, board.requests.size)
+                assertEquals(listOf(1, 2, 3), NightshiftBoard.parse(board.state(), "").items.map { it.number })
+            }
+        }
+    }
+
+    @Test fun queuePositionsAndRevisionSurviveParsingWithoutFiltering() {
+        val json = JSONObject().put("queue_revision", "saved-order")
+            .put("run", JSONObject().put("active", true).put("id", "current-run").put("stop_after_pr", true))
+            .put("cards", JSONArray()
+            .put(card(8, "queued", "First").put("repo", "example/other").put("queue_position", 0))
+            .put(card(3, "queued", "Second").put("queue_position", 1))
+            .put(card(1, "running", "Already running").put("queue_position", JSONObject.NULL)))
+        val parsed = NightshiftBoard.parse(json, "")
+        assertEquals("saved-order", parsed.queueRevision)
+        assertEquals("current-run", parsed.runId)
+        assertTrue(parsed.active && parsed.stopAfterPr)
+        assertEquals(listOf(0, 1, null), parsed.items.map { it.queuePosition })
+        assertEquals(1, parsed.listed.single { it.repository == "me/app" && it.column == de.fgna.pocketdev.nightshift.Column.QUEUED }.queuePosition)
+    }
+
     @Test fun dismissKeepsOtherStoppedCardsAndShowsErrors(): Unit = LocalSshd().use { sshd ->
         FakeBoard().use { board ->
             install(sshd, "echo '${board.url}'")
@@ -808,6 +1008,7 @@ class NightshiftTest {
               until [ -s "@HOME/pid" ]; do sleep 0.02; done; } ;; esac
         """.trimIndent().replace("@", at))
         tool("gh", """case "@*" in auth*) exit 1 ;; *contents*) echo '[{"name":"gradlew"},{"name":"app"}]' ;; *) echo '[]' ;; esac""".replace("@", at))
+        tool("codex", "exit 1") // The installed board reads quota without using a real agent or account.
         tool("loginctl", "echo no")
         // The login shell finds the tools too.
         for (profile in listOf(".profile", ".bashrc", ".zshenv")) File(sshd.home, profile).writeText("export PATH=\"${at}HOME/tools:${at}PATH\"\n")
@@ -1133,11 +1334,12 @@ class NightshiftTest {
     @Test fun aVersionFromBeforeTheMoveIsShownAndReplaced() {
         FakeBoard().use { fake ->
             val state = fake.state()
-            for (name in listOf("version", "models", "spare", "results")) state.remove(name)
+            for (name in listOf("version", "models", "spare", "results", "capacity")) state.remove(name)
             fake.cards[0].remove("gap")
             val old = NightshiftBoard.parse(state, "")
             assertEquals(3, old.items.size)
             assertEquals(emptyList<Any>(), old.candidates)
+            assertFalse(old.capacity)
             assertTrue(NightshiftState(board = old, version = "new").outdated)
             assertFalse(NightshiftState(board = NightshiftBoard.parse(fake.state(), ""), version = NightshiftPackage.of(app).version).outdated)
         }

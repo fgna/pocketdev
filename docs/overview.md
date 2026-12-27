@@ -2,7 +2,7 @@
 
 PocketDev starts with the **Overview**, and one tap at the top returns to it. It shows which projects have changes on main that are not yet on the server, built or installed. The check already runs when you open PocketDev, or return to it after more than five minutes, and again when you open the page or tap **Refresh**. Each project appears as soon as it is done. Nothing is checked while PocketDev is closed.
 
-One sentence at the top sums up all projects, for example **2 projects have something new**. These come first, each with its reason. The next step of each one stands out. While something runs in a project, its row says what, for example **Getting APK: Build**, and offers no action. Projects whose state is unclear follow. Those that are up to date share one line; tap it to see them.
+Projects with something new come first, each with its reason. If there are none, one sentence says **Everything is up to date**. The next step of each one stands out. While something runs in a project, its row says what, for example **Getting APK: Build**, and offers no action. Projects whose state is unclear follow. Those that are up to date share one line; tap it to see them.
 
 The arrow next to a project shows everything that is known about it: server, stages, several apps, pull requests and issues.
 
@@ -45,7 +45,7 @@ Only conflicts, an unfinished merge, own commits directly on main and local edit
 
 If local edits touch files that new commits of main change differently, a pull would overwrite them. The overview then names the files and offers **Resolve** instead of **Get APK**. **Set edits aside and pull** prepares a command in a new terminal that moves all local edits into the Git stash and gets the new commits. `git stash pop` brings the edits back. You can also ask an agent. Edits in other files stay where they are.
 
-If the last **Get APK** in an open project failed, the overview says at which stage.
+While **Get APK** or **Update server** runs, the overview shows its current step instead of a button. The next button appears once the project has been checked again. If the last run in an open project failed, the overview says at which step.
 
 ## Projects with a part on the server
 

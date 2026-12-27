@@ -63,9 +63,11 @@ Nightshift skips closed issues in the queue. It also looks before each correctio
 
 ## The next item during the tests
 
-While the tests of an item run, an agent already implements the next one that fits, if possible from another repository, because there the changes cannot conflict. What you moved up still comes first. This one is tested only when the current item is done. It first takes in what was merged meanwhile, so it is tested and reviewed once. If both are from the same repository and change the same lines, the agent has to solve the conflict, which costs one more call. So write `Depends on #12` into an issue that builds on another one.
+While the tests of an item run, an agent already implements the next one in the queue that fits. It skips an issue that names the current item, because it probably builds on it. This one is tested only when the current item is done. It first takes in what was merged meanwhile, so it is tested and reviewed once. If both are from the same repository and change the same lines, the agent has to solve the conflict, which costs one more call. So alternate between repositories in the queue, or write `Depends on #12` into an issue that builds on another one.
 
 Tests and an agent at the same time need more memory. If Linux ends the tests for lack of it, they are repeated after the agent has finished, and this run works on one item at a time from then on.
+
+**Stop after this PR**, in PocketDev or on the board, finishes the current item with its normal tests, independent review and merge gates. A blocked or failed item ends normally without waiting beyond the configured merge timeout. Nothing else is claimed after the request; an overlapping writer that already started saves its work and stays queued. With no current item, the run ends immediately, including while waiting for capacity. The board remembers **Stopping after current PR** after a refresh or reconnect. You can cancel the request until the runner commits to ending at the item boundary, or use **Stop** to interrupt immediately. The planned stop is recorded as the run's end reason, separately from item failures. Remaining queue labels, logs and PRs stay intact. Like Stop, it pauses starts with spare capacity for twelve hours; an explicitly started new run clears the request.
 
 ## Tests that fit the change
 
@@ -185,7 +187,7 @@ OpenRouter needs [opencode](https://opencode.ai) (`npm i -g opencode-ai`), one `
 
 The board shows all open issues and pull requests of the configured repositories in five columns: **Open**, **Queued**, **Running**, **Needs you** and **Merged**. One tap does the rest:
 
-- **Queue** an item, move it up with **Do next**, or remove it. An open issue says if it lacks acceptance criteria, because an agent then often comes back with a question. The same goes for an issue that says "Depends on #17" while #17 is open. You can queue it anyway. Acceptance issues, goals and outcomes, such as `Acceptance: …` or `[Outcome] …`, are for you. Items queued during a run are still included.
+- **Queue** an item at the bottom, move it one place with the quiet up/down arrows, or remove it. Arrows use the whole queue, including repositories hidden by a filter, and leave running items alone. An open issue says if it lacks acceptance criteria, because an agent then often comes back with a question. The same goes for an issue that says "Depends on #17" while #17 is open. You can queue it anyway. Acceptance issues, goals and outcomes, such as `Acceptance: …` or `[Outcome] …`, are for you. Items queued during a run are still included.
 - **Start now** and **Stop**, or a fixed time for a run **every night**. This is off until you set it. The host must be on at that time.
 - **Start before capacity expires**: a run starts by itself at the end of the week of Claude or Codex, while something is queued. It starts so late that what is left just fits into the 5-hour windows before the weekly reset, for example 25 hours before it with 40 % left. How much of the week such a window takes comes from recorded items; before that, 10 % are assumed. Earlier in the week, only you start runs. This is checked again before every item. The board says when and why the next run starts. It never uses OpenRouter, it pauses for 12 hours if you stop a run, and it is off until you turn it on. Claude reports its limits only while it works, so your own use is noticed with the first item. On the last day of its week, one item is tried if the last report is more than a day old.
 - **Answer** a question of an agent, or add a hint and try again. The text becomes a comment on the item.
@@ -200,6 +202,8 @@ The board is a systemd user service. By default it only listens on the host itse
 board_host = "192.168.1.2"
 ```
 
+Queue membership stays in GitHub labels. The shared order is stored in commit messages at `refs/nightshift/queue` in the first configured repository, without a queue file. Keep that repository first to keep using its order. Refreshes, server restarts and updates read it again. Concurrent GitHub ref updates must fast-forward; a conflicting change is reported so you can refresh and try again. On first use, the previous `nightshift-next`, PR and repository priorities are preserved; newly discovered items then append at the bottom. A repository that cannot be read keeps its places. If the order itself cannot be read, a run goes on without it.
+
 `nightshift board --url` prints the private link. Open it once in the phone's browser, which then remembers the key. The link contains the key, and whoever has it can queue, start and merge work. The connection is plain HTTP, so use this only in your own network or VPN and never expose the board to the internet.
 
 ## What always holds
@@ -212,14 +216,14 @@ board_host = "192.168.1.2"
 
 ## Limits
 
-- Agents and tests receive no GitHub token and no `gh` login through their environment. Claude also runs in its sandbox. **Your test and setup commands, and Codex when reading files, are not isolated from the rest of your account.** Use a separate host user if that matters to you.
-- Claude's sandbox blocks the network and writes outside the worktree. Use `setup` for downloads, and `agent_write` or `agent_domains` where the agent needs more.
+- Agents and tests receive no GitHub token and no `gh` login through their environment. Global Git settings that they save stay in the folder of the item. Claude also runs in its sandbox. **Your test and setup commands, and Codex when reading files, are not isolated from the rest of your account.** Use a separate host user if that matters to you.
+- The sandboxes of Claude and Codex block the network and writes outside the worktree. Use `setup` for downloads, and `agent_write` or `agent_domains` where the agent needs more. Codex also needs `agent_domains` to run Gradle, because only then its commands may open local connections. This uses the network filter of Codex, which is still experimental. A Codex version without it keeps the network closed.
 - If an agent reaches its limit in the middle of an issue, or you stop the run, the unfinished edits are pushed to its branch and the next attempt continues there. In other pull requests they are discarded.
 - Tests, reviews and merges run one after another. An agent works ahead on at most one more item. There is no dependency handling, except that an item whose text names the current one waits for it.
 
 ## When this project counts as a success
 
-The goal is to merge at least 80 % of 20 or more items across several repositories without help. `nightshift report` gives two rates. The first includes all merges, even those finished by the owner on the board. The second counts merges without a recorded stop. A stop before `--since` still counts. Automatic corrections and quota waits do not count as stops. Both rates exclude withdrawn items, such as those closed while Nightshift worked on them. Items without a result, for example from an interrupted run, are named separately and not counted. The log cannot tell whether someone helped outside Nightshift.
+The goal is to merge at least 80 % of 20 or more items across several repositories without help. `nightshift report` gives two rates. The first includes all merges, even those finished by the owner on the board. The second counts merges without a recorded stop. A stop before `--since` still counts. Automatic corrections and quota waits do not count as stops. Both rates exclude withdrawn items, such as those closed while Nightshift worked on them. Items without a result, for example from an interrupted run or because no capacity was left, are named separately and not counted. The log cannot tell whether someone helped outside Nightshift.
 
 No new features are added before that. If the goal is missed, the project ends.
 

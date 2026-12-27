@@ -106,13 +106,13 @@ def killed_for_memory() -> int:
 
 
 def child_env(empty_dir: Path, extra: tuple[str, ...] = ()) -> dict[str, str]:
-    """Environment for agents and repository commands: no GitHub login, no SSH agent."""
+    """Environment for agents and repository commands: no GitHub login, no SSH agent, Git settings of their own."""
     env = {k: v for k, v in os.environ.items()
            if k not in FORBIDDEN and (k in ALLOWED or k in extra or k.startswith(("LC_", "XDG_")))}
     sdk = Path.home() / "Android/Sdk"  # a fresh worktree has no local.properties
     if "ANDROID_HOME" not in env and "ANDROID_SDK_ROOT" not in env and sdk.is_dir():
         env["ANDROID_HOME"] = str(sdk)
-    env.update(GH_CONFIG_DIR=str(empty_dir), GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0",
+    env.update(GH_CONFIG_DIR=str(empty_dir), GIT_CONFIG_GLOBAL=str(empty_dir / "gitconfig"), GIT_TERMINAL_PROMPT="0",
                GIT_AUTHOR_NAME="nightshift", GIT_AUTHOR_EMAIL="nightshift@localhost",
                GIT_COMMITTER_NAME="nightshift", GIT_COMMITTER_EMAIL="nightshift@localhost")
     return env
@@ -123,6 +123,8 @@ def has_secret(text: str) -> bool:
 
 
 def redact(text: str) -> str:
+    """For logs and GitHub: no secrets, and no path that names the account on this machine."""
+    text = text.replace(f"{Path.home()}/", "~/")
     for pattern in SECRETS:
         text = pattern.sub("[REDACTED]", text)
     return text

@@ -1,5 +1,7 @@
 import fcntl
 import json
+from io import BytesIO
+from types import SimpleNamespace
 import threading
 import urllib.error
 import urllib.request
@@ -7,7 +9,7 @@ import urllib.request
 import pytest
 from conftest import APPROVE, reject
 
-from nightshift import board, config
+from nightshift import board, cli, config, control, proc
 from nightshift.item import MARKER
 from nightshift.records import record
 
@@ -109,7 +111,7 @@ def test_items_nightshift_would_refuse_cannot_be_queued(world):
     assert world.gh.labels(5) == []
 
 
-def test_http_needs_the_key_and_validates_input(world):
+def test_http_needs_the_key_and_validates_input(world, monkeypatch):
     untagged(world, 7)
     cfg, _ = make(world)
     httpd = board.server(cfg, world.gh, world.data)
@@ -155,6 +157,37 @@ def test_http_needs_the_key_and_validates_input(world):
         for bad in (b'{"huge": "x"}', b'{"high": ""}', b'{"high": 1}', b'{"high": ["x"]}', b'{"high": "--settings"}', b'"x"', b'null'):
             assert call("/api/models", key, b'{"agent": "claude", "model": "", "review_model": "", "models": ' + bad + b'}')[0] == 400
         assert json.loads(call("/api/board", key)[1])["models"]["claude"]["models"] == {"high": "opus"}
+        # Graceful control is authenticated, persisted and bound to the displayed run.
+        stop = b'{"id": "first-run", "stop_after_pr": true}'
+        assert call("/api/run", key, stop)[0] == 400  # idle
+        commands = []
+        monkeypatch.setattr(control.proc, "run", lambda argv, **kw: commands.append(argv) or proc.Result(0, ""))
+        with cli.locked(world.data):
+            with control.run_state(world.data) as state:
+                state.update(id="first-run", stop_after_pr=False, ending=False)
+            assert call("/api/run", "wrong", stop)[0] == 403
+            for bad in (b'{"stop_after_pr": true}', b'{"id": "first-run", "stop_after_pr": "true"}',
+                        b'{"id": 1, "stop_after_pr": true}', b'{"id": "old-run", "stop_after_pr": true}'):
+                assert call("/api/run", key, bad)[0] == 400
+            assert call("/api/run", key, stop)[0] == 200 and not commands
+            run = json.loads(call("/api/board?fresh", key)[1])["run"]
+            assert run["active"] and run["stop_after_pr"] and run["id"] == "first-run"
+            assert board.Board(cfg, world.gh, world.data).state()["run"]["stop_after_pr"]
+            assert world.gh.labels(7) == []  # control never edits queue labels
+            assert call("/api/run", key, b'{"id": "first-run", "stop_after_pr": false}')[0] == 200
+            assert not json.loads(call("/api/board", key)[1])["run"]["stop_after_pr"]
+            assert call("/api/run", key, stop)[0] == 200
+            assert call("/api/run", key, b'{"start": false}')[0] == 200
+            assert commands[-1] == ["systemctl", "--user", "stop", "--no-block", control.UNIT]
+            with control.run_state(world.data) as state:
+                state["ending"] = True
+            assert call("/api/run", key, b'{"id": "first-run", "stop_after_pr": false}')[0] == 400
+        assert not json.loads(call("/api/board", key)[1])["run"]["stop_after_pr"]
+        with cli.locked(world.data):
+            with control.run_state(world.data) as state:
+                state.update(id="second-run", stop_after_pr=False, ending=False)
+            assert call("/api/run", key, stop)[0] == 400
+            assert not json.loads(call("/api/board", key)[1])["run"]["stop_after_pr"]
     finally:
         httpd.shutdown()
         httpd.server_close()
@@ -203,6 +236,40 @@ def test_an_issue_that_depends_on_open_ones_is_not_ready(world):
     assert gaps() == {7: "waits for #3 and #4", 8: "waits for #4", 9: ""}
     world.gh.items[4]["state"] = "closed"
     assert gaps() == {7: "waits for #3", 8: "", 9: ""}
+
+
+def test_move_http_route_validates_and_rejects_stale_requests_without_a_socket(world, monkeypatch):
+    world.gh.add(7)
+    cfg, _ = make(world)
+    monkeypatch.setattr(board, "ThreadingHTTPServer", lambda address, handler: SimpleNamespace(handler=handler))
+    httpd = board.server(cfg, world.gh, world.data)
+    key = board.token(world.data)
+
+    def call(path, body=None, given=key):
+        data = json.dumps(body).encode() if body is not None else b""
+        method = "POST" if body is not None else "GET"
+        handler = object.__new__(httpd.handler)
+        handler.rfile = BytesIO(f"{method} {path} HTTP/1.0\r\nX-Nightshift-Key: {given}\r\nContent-Length: {len(data)}\r\n\r\n".encode() + data)
+        handler.wfile = BytesIO()
+        handler.handle_one_request()
+        head, _, answer = handler.wfile.getvalue().partition(b"\r\n\r\n")
+        return int(head.split()[1]), json.loads(answer)
+
+    status, state = call("/api/board")
+    assert status == 200
+    move = {"repo": "o/r", "number": 7, "direction": 1, "revision": state["queue_revision"]}
+    assert call("/api/move", move, "wrong")[0] == 403
+    for bad in ({**move, "direction": True}, {**move, "number": "7"}, {**move, "revision": 0},
+                {**move, "direction": 0}, {**move, "repo": "o/unknown"}):
+        assert call("/api/move", bad)[0] == 400
+    assert call("/api/move", move)[0] == 400  # singleton boundary
+    world.gh.add(8)
+    move["revision"] = call("/api/board?fresh")[1]["queue_revision"]
+    assert call("/api/move", move)[0] == 200
+    assert call("/api/move", move)[0] == 400
+    cards = call("/api/board")[1]["cards"]
+    assert [c["number"] for c in cards] == [8, 7]
+    assert [c["queue_position"] for c in cards] == [0, 1]
 
 
 def test_what_the_board_changed_is_shown_although_the_lists_of_github_lag(world, monkeypatch):
