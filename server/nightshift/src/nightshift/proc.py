@@ -6,6 +6,7 @@ import re
 import signal
 import subprocess
 import tempfile
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,6 +26,9 @@ SECRETS = [re.compile(p) for p in (
     r"\bAKIA[0-9A-Z]{16}\b",
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
 )]
+
+
+here = threading.local()  # `stop`: an event that ends what this thread runs, like the signal does in the main thread
 
 
 @dataclass
@@ -55,7 +59,7 @@ def run(argv: list[str], *, cwd: Path | None = None, env: dict | None = None,
             return Result(127, "", f"cannot start {argv[0]}: {exc.strerror}")
         timed_out = False
         try:
-            process.wait(timeout)
+            _wait(process, timeout)
         except subprocess.TimeoutExpired:
             timed_out = True
             _signal(process.pid, signal.SIGTERM)
@@ -68,6 +72,21 @@ def run(argv: list[str], *, cwd: Path | None = None, env: dict | None = None,
             stream.seek(0)
             texts.append(stream.read().decode(errors="replace"))
         return Result(process.returncode, *texts, timed_out)
+
+
+def _wait(process: subprocess.Popen, timeout: float) -> None:
+    end = time.monotonic() + timeout
+    while stop := getattr(here, "stop", None):
+        if stop.is_set():
+            here.stop = None  # saving the work must still be possible
+            raise KeyboardInterrupt
+        try:
+            process.wait(min(0.5, timeout))
+            return
+        except subprocess.TimeoutExpired:
+            if time.monotonic() >= end:
+                raise
+    process.wait(timeout)
 
 
 def _signal(group: int, sig: int) -> None:

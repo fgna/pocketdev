@@ -10,7 +10,7 @@ import pytest
 from nightshift import cli, config
 
 AGENT = '''#!{python}
-import json, os, pathlib, subprocess, sys
+import fcntl, json, os, pathlib, subprocess, sys
 name = pathlib.Path(sys.argv[0]).name
 state = pathlib.Path({state!r})
 if sys.argv[1:] == ["app-server"]:
@@ -21,12 +21,15 @@ if sys.argv[1:] == ["app-server"]:
                              else {{"id": 2, "error": {{}}}}), flush=True)
     sys.exit()
 prompt = sys.stdin.read()
+guard = open(state / "guard", "w")
+fcntl.flock(guard, fcntl.LOCK_EX)  # two agents may work at the same time
 calls = json.loads((state / "calls.json").read_text())
 calls.append({{"name": name, "argv": sys.argv[1:], "prompt": prompt, "env": dict(os.environ)}})
 (state / "calls.json").write_text(json.dumps(calls))
 script = json.loads((state / (name + ".json")).read_text())
 step = script.pop(0)
 (state / (name + ".json")).write_text(json.dumps(script))
+guard.close()
 if "shell" in step:
     subprocess.run(["bash", "-c", step["shell"]], check=True)
 if "fail" in step:
