@@ -151,7 +151,8 @@ def test_http_needs_the_key_and_validates_input(world, monkeypatch):
         assert json.loads((world.data / "weeks.json").read_text())["codex"]["at"] == "09:00"
         assert call("/api/reset", key, b'{"agent": "codex", "day": true, "at": "09:00", "zone": "UTC"}')[0] == 400
         assert call("/api/models", key, b'{"agent": "claude", "model": "opus", "review_model": "sonnet"}')[0] == 200
-        assert json.loads(call("/api/board", key)[1])["models"]["claude"] == {"model": "opus", "review_model": "sonnet", "models": {}}
+        assert json.loads(call("/api/board", key)[1])["models"]["claude"] == {
+            "model": "opus", "review_model": "sonnet", "models": {}, "choices": []}
         assert call("/api/models", key, b'{"agent": "claude", "model": "", "review_model": "", "models": {"high": "opus"}}')[0] == 200
         assert json.loads(call("/api/board", key)[1])["models"]["claude"]["models"] == {"high": "opus"}
         for bad in (b'{"huge": "x"}', b'{"high": ""}', b'{"high": 1}', b'{"high": ["x"]}', b'{"high": "--settings"}', b'"x"', b'null'):
