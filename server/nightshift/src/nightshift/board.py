@@ -44,7 +44,7 @@ def gap(item: dict, others: set[int]) -> str:
     return "" if CRITERIA.search(item.get("body") or "") else "lacks acceptance criteria"
 
 
-def cards(cfg, slug: str, opened: list[dict], closed: list[dict], last: dict, running: tuple | None) -> list[dict]:
+def cards(cfg, slug: str, opened: list[dict], closed: list[dict], last: dict, running: set[tuple]) -> list[dict]:
     """The cards of one repository. Nightshift's own PRs are part of their issue's card."""
     pulls = [i for i in opened if i.get("pull_request")]
     covered = {int(n): p["number"] for p in pulls if MARKER not in (p.get("body") or "")
@@ -58,7 +58,7 @@ def cards(cfg, slug: str, opened: list[dict], closed: list[dict], last: dict, ru
         if not is_open:
             column = "merged"
             note = " ".join(n for n in row.get("notes", []) if n.startswith(WARNING))
-        elif running == (slug, number):
+        elif (slug, number) in running:
             column = "running"
         elif cfg.label in names:
             column = "queued"
@@ -118,10 +118,11 @@ class Board:
     def state(self, fresh: bool = False) -> dict:
         rows = records(self.data)
         last = {(r["repo"], r["number"]): r for r in rows if r["outcome"] in ("merged", "stopped", "error")}
-        current = next((r for r in reversed(rows) if r["outcome"] != "queued"), None)
-        running, active = None, run_active(self.data)
-        if active and current and current["outcome"] == "started":
-            running = (current["repo"], current["number"])
+        running, active = set(), run_active(self.data)
+        if active:
+            since = (self.data / "lock").read_text()
+            current = {(r["repo"], r["number"]): r["outcome"] for r in rows if r["outcome"] != "queued" and r["at"] >= since}
+            running = {key for key, outcome in current.items() if outcome == "started"}
         if fresh or self.problem is None:
             self.problem = sandbox_problem(self.cfg)
         errors, left = [self.problem] if self.problem else [], []

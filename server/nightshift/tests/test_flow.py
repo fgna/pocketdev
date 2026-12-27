@@ -297,10 +297,10 @@ def test_claude_review_ignores_non_object_messages_and_parts():
 def test_unexpected_error_stops_only_one_item(world, monkeypatch):
     deliver = cli.Item.deliver
 
-    def fail_first(item):
+    def fail_first(item, begun=None):
         if item.entry["number"] == 7:
             raise ValueError("private diagnostic")
-        return deliver(item)
+        return deliver(item, begun)
 
     monkeypatch.setattr(cli.Item, "deliver", fail_first)
     world.gh.add(7)

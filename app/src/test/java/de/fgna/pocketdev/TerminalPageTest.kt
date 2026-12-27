@@ -41,9 +41,15 @@ class TerminalPageTest {
         val terminal = vm.state.value.selected!!.controller
         val clipboard = app.getSystemService(android.content.ClipboardManager::class.java)
         // SSH posts to Android's main looper separately from Compose's frame clock.
-        fun waitFor(condition: () -> Boolean) = compose.waitUntil(60_000) {
-            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-            condition()
+        fun waitFor(condition: () -> Boolean) = try {
+            compose.waitUntil(60_000) {
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                condition()
+            }
+        } catch (error: androidx.compose.ui.test.ComposeTimeoutException) {
+            // #373: happens now and then on GitHub only, so the state has to be in the log.
+            val seen = terminal.state.value
+            throw AssertionError("Still waiting. ${seen.activity}, error=${seen.error}, to copy: ${seen.copyableOutput.toList()}\nTerminal: ${seen.output.takeLast(1500)}", error)
         }
         fun copy(expected: String) {
             compose.waitForIdle()

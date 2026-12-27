@@ -5,12 +5,14 @@ hooks and passes the remote URL and credential helper explicitly on every call.
 """
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
 from nightshift import proc
 
 BASE = "refs/nightshift/base"
 BRANCH = "refs/nightshift/branch"
+SHARED = threading.Lock()  # two items may use the same clone
 
 
 class GitError(RuntimeError):
@@ -36,6 +38,10 @@ class Git:
 
     def fetch(self, base: str, branch: str = "") -> tuple[str, str]:
         """Return the remote commits of base and branch; the latter is empty if it does not exist."""
+        with SHARED:
+            return self._fetch(base, branch)
+
+    def _fetch(self, base: str, branch: str) -> tuple[str, str]:
         self.store.mkdir(parents=True, exist_ok=True)
         if not (self.store / "HEAD").exists():
             self.run("init", "--bare", "--quiet", str(self.store))
@@ -65,8 +71,9 @@ class Git:
         return self.out("log", "-1", "--format=%s", commit)
 
     def checkout(self, tree: Path, commit: str) -> None:
-        self.run("worktree", "prune")
-        self.run("worktree", "add", "--quiet", "--detach", str(tree), commit)
+        with SHARED:
+            self.run("worktree", "prune")
+            self.run("worktree", "add", "--quiet", "--detach", str(tree), commit)
         self.tree = tree
 
     def remove(self) -> None:

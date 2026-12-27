@@ -73,6 +73,8 @@ class Item:
     learn: object = None
     wrote: object = None  # called with implementer and branch before an agent writes
     authors: object = None  # branch -> providers that wrote on it before
+    testing: object = None  # called when the tests start, because no agent is needed for this item then
+    alone: object = None  # called when the tests need all of the memory
     pull: dict | None = None
     head: str = ""
     session: tuple = ("", "", "", 0)  # agent, model and session that wrote last, and the tokens Codex counted in it
@@ -102,9 +104,18 @@ class Item:
 
     # --- the whole flow ---
 
-    def deliver(self) -> None:
+    def deliver(self, begun=None) -> None:
+        """`begun` waits for a begin() that another thread has started."""
+        try:
+            (begun or self.begin)()
+            self.finish(begun is not None)
+        finally:
+            self.git.remove()
+
+    def begin(self) -> None:
+        """Everything up to the first candidate on GitHub."""
         self.prepare_env()
-        task, base_name, branch = self.load()
+        self.task, base_name, branch = self.load()
         self.base_name, self.branch = base_name, branch
         base, head = self.git.fetch(base_name, branch)
         authors = {name for name in PROVIDERS if branch.startswith(name + "/")}
@@ -121,23 +132,25 @@ class Item:
         started = bool(head)
         self.plan(base)
         self.git.checkout(self.logs / "tree", head or base)
-        try:
-            conflicts = self.git.merge(base) if head and not self.git.contains(head, base) else []
-            self.head = head or base
-            if not conflicts:
-                self.head = self.git.rev("HEAD")
-                self.setup(self.head)
-            unfinished = started and self.git.subject(head).startswith(UNFINISHED)
-            if conflicts or unfinished or not self.git.changed(base, self.head):
-                self.write(prompts.implement(task, self.rules.text(), conflicts, started), base, conflicts)
-            self.publish(base)
-            self.finish(task, base)
-        finally:
-            self.git.remove()
+        conflicts = self.git.merge(base) if head and not self.git.contains(head, base) else []
+        self.head = head or base
+        if not conflicts:
+            self.head = self.git.rev("HEAD")
+            self.setup(self.head)
+        unfinished = started and self.git.subject(head).startswith(UNFINISHED)
+        if conflicts or unfinished or not self.git.changed(base, self.head):
+            self.write(prompts.implement(self.task, self.rules.text(), conflicts, started), base, conflicts)
+        self.publish(base)
 
-    def finish(self, task: str, base: str) -> None:
-        refreshes = 0
+    def finish(self, waited: bool) -> None:
+        """Test, review and merge. An item that `waited` takes in first what was merged meanwhile, so that it is tested
+        and reviewed only once."""
+        task, base, refreshes = self.task, self.base, 0
+        if waited and (now := self.git.fetch(self.base_name)[0]) != base:
+            base = self.take_in(now)
         while True:
+            if self.testing and self.wanted(self.head):
+                self.testing()
             if problem := self.test(self.head):
                 self.correct(task, base, "tests", "The tests fail", problem)
                 continue
@@ -153,18 +166,24 @@ class Item:
             refreshes += 1
             if refreshes > REFRESHES:
                 raise Stop("conflict", f"{self.base_name} kept changing during the run.")
-            self.echo(f"  {self.base_name} moved: merging it in and checking again")
-            self.git.pristine(self.head)
-            base = now
-            self.plan(base)
-            if conflicts := self.git.merge(base):
-                self.count("conflict", "The branch conflicts with " + self.base_name, ", ".join(conflicts))
-                self.write(prompts.implement(task, self.rules.text(), conflicts, True), base, conflicts)
-            self.head = self.git.rev("HEAD")
-            self.publish(base)
+            base = self.take_in(now)
         self.checks = (f"Passed: {self.tests(self.passed)}. {self.review_name()} approved "
                        f"{self.head[:12]} after {self.corrections} correction(s).")
         self.merge(base)
+
+    def take_in(self, base: str) -> str:
+        """Merge the new base branch into the candidate."""
+        self.echo(f"  {self.base_name} moved: merging it in and checking again")
+        self.git.pristine(self.head)
+        self.plan(base)
+        if conflicts := self.git.merge(base):
+            self.count("conflict", "The branch conflicts with " + self.base_name, ", ".join(conflicts))
+            self.write(prompts.implement(self.task, self.rules.text(), conflicts, True), base, conflicts)
+        self.head = self.git.rev("HEAD")
+        self.publish(base)
+        if not self.git.changed(base, self.head):
+            raise Stop("no-change", f"Everything it changes is on {self.base_name} already.")
+        return base
 
     def still_open(self) -> None:
         """Someone may have solved it another way meanwhile."""
@@ -355,6 +374,8 @@ class Item:
             if again:
                 raise Stop("memory", f"The server ran out of memory twice during `{command}`. End other builds there first.")
             self.echo("  the server ran out of memory; testing again in a minute")
+            if self.alone:
+                self.alone()
             time.sleep(60)
         found = failures(result.out + "\n" + result.err) | ({"timed out"} if result.timed_out else set())
         self.failed[key] = found & self.failed.get(key, found)  # once is flaky

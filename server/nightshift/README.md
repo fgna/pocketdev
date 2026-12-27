@@ -61,6 +61,12 @@ The test command is detected for Android, Node and Python projects; otherwise ad
 
 Nightshift skips closed issues in the queue. It also looks before each correction, each review and the merge. If the issue was closed meanwhile, it ends the work without a merge. A pull request it has already opened stays open, with a comment.
 
+## The next item during the tests
+
+While the tests of an item run, an agent already implements the next one that fits, if possible from another repository, because there the changes cannot conflict. What you moved up still comes first. This one is tested only when the current item is done. It first takes in what was merged meanwhile, so it is tested and reviewed once. If both are from the same repository and change the same lines, the agent has to solve the conflict, which costs one more call. So write `Depends on #12` into an issue that builds on another one.
+
+Tests and an agent at the same time need more memory. If Linux ends the tests for lack of it, they are repeated after the agent has finished, and this run works on one item at a time from then on.
+
 ## Tests that fit the change
 
 A repository can say itself which tests belong to which files. Put `.pocketdev/checks.json` on the default branch. PocketDev reads the same file:
@@ -107,7 +113,7 @@ Claude, Codex, a local model and one OpenRouter model can implement or review. C
 - If Linux ends tests because the server runs out of memory, they run once more after a minute, without asking an agent. If that happens again, only this item stops.
 - If a run ends although something is queued, the board and PocketDev say why.
 
-Codex reports its limits on request. Claude reports them with each answer, so what the board shows for Claude is from its last call.
+Codex reports its limits on request. Claude reports them with each answer, so what the board shows for Claude is from its last call. What an agent uses on the next item during the tests is counted for the current one.
 
 The reported time of the weekly reset can be wrong, for example after you have used a limit reset. In PocketDev, under **More > Nightshift**, you can set weekday and time for each subscription. Your time then counts everywhere, in the time zone of your phone, also when the clocks change. What is used still comes from the subscription. Nightshift never uses a limit reset itself.
 
@@ -209,7 +215,7 @@ board_host = "192.168.1.2"
 - Agents and tests receive no GitHub token and no `gh` login through their environment. Claude also runs in its sandbox. **Your test and setup commands, and Codex when reading files, are not isolated from the rest of your account.** Use a separate host user if that matters to you.
 - Claude's sandbox blocks the network and writes outside the worktree. Use `setup` for downloads, and `agent_write` or `agent_domains` where the agent needs more.
 - If an agent reaches its limit in the middle of an issue, or you stop the run, the unfinished edits are pushed to its branch and the next attempt continues there. In other pull requests they are discarded.
-- Items run one after another. There is no dependency handling.
+- Tests, reviews and merges run one after another. An agent works ahead on at most one more item. There is no dependency handling, except that an item whose text names the current one waits for it.
 
 ## When this project counts as a success
 

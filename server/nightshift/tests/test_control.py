@@ -75,7 +75,7 @@ def test_items_queued_during_a_run_are_included_and_next_comes_first(world, monk
         monkeypatch.setattr(world.gh, "merge", merge)
 
     monkeypatch.setattr(world.gh, "merge", merge_and_queue)
-    world.run(claude=[WRITE] * 3, codex=[APPROVE] * 3)
+    world.run(claude=[{"shell": f"echo x > new{n}"} for n in range(3)], codex=[APPROVE] * 3)
     done = [r["number"] for r in cli.records(world.data) if r["outcome"] == "merged"]
     assert done == [8, 7, 9] and world.gh.labels(8) == ["nightshift-merged"]
 
