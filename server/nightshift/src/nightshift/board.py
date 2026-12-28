@@ -187,7 +187,8 @@ class Board:
                     all(self.quota.fresh(p) and self.quota.windows(p) for p in pair if p in SUBSCRIPTIONS) for pair, at in self.quota.times(set()).items()),
                 "models": {name: {"model": getattr(self.cfg, name).model,
                                   "review_model": getattr(self.cfg, name).review_model,
-                                  "models": getattr(self.cfg, name).models} for name in SUBSCRIPTIONS},
+                                  "models": getattr(self.cfg, name).models,
+                                  "choices": self.quota.snapshot(name).get("models", [])} for name in SUBSCRIPTIONS},
                 "results": results(last.values()),
                 "run": run,
                 "day": {name: sum(r["outcome"] == name for r in recent) for name in ("merged", "stopped")}}

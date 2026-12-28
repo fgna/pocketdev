@@ -26,38 +26,36 @@ FIT = 75  # with so much left, an item may start whatever earlier ones took
 CODEX_SECONDS = 8  # Codex answers without using a model
 
 
-def read_codex() -> list[dict]:
-    """Ask the Codex CLI for the account's limits. Empty if it cannot tell."""
+def read_codex() -> dict:
+    """Ask the Codex CLI for the account's limits and models. Empty if it cannot tell its limits."""
     messages = ({"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "nightshift", "version": "0"}}},
-                {"method": "initialized"}, {"id": 2, "method": "account/rateLimits/read"})
+                {"method": "initialized"}, {"id": 2, "method": "account/rateLimits/read"},
+                {"id": 3, "method": "model/list", "params": {}})
     try:
         process = subprocess.Popen(["codex", "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                    stderr=subprocess.DEVNULL)
     except OSError:
-        return []
+        return {}
     try:
         process.stdin.write("".join(json.dumps(m) + "\n" for m in messages).encode())
         process.stdin.flush()  # stdin stays open: Codex would end before the answer
-        text, end = b"", time.monotonic() + CODEX_SECONDS
-        while select.select([process.stdout], [], [], max(0, end - time.monotonic()))[0]:
-            chunk = os.read(process.stdout.fileno(), 65536)
-            text += chunk
-            for line in text.split(b"\n")[:-1]:
-                answer = json.loads(line)
-                if answer.get("id") == 2:
-                    result = answer.get("result") or {}
-                    limits = (result.get("rateLimitsByLimitId") or {}).get("codex") or result.get("rateLimits") or {}
-                    return [window(w["windowDurationMins"], w["usedPercent"], w.get("resetsAt"))
-                            for w in (limits.get("primary"), limits.get("secondary"))
-                            if w and w.get("windowDurationMins")]
-            if not chunk:
+        text, end, answers = b"", time.monotonic() + CODEX_SECONDS, {}
+        while not {2, 3} <= answers.keys() and select.select([process.stdout], [], [], max(0, end - time.monotonic()))[0]:
+            if not (chunk := os.read(process.stdout.fileno(), 65536)):
                 break
+            text += chunk
+            answers = {a.get("id"): a.get("result") or {} for a in map(json.loads, text.split(b"\n")[:-1])}
+        limits = (answers[2].get("rateLimitsByLimitId") or {}).get("codex") or answers[2].get("rateLimits") or {}
+        return {"windows": [window(w["windowDurationMins"], w["usedPercent"], w.get("resetsAt"))
+                            for w in (limits.get("primary"), limits.get("secondary"))
+                            if w and w.get("windowDurationMins")],
+                "models": [{"id": m["model"], "name": m.get("displayName") or m["model"]}
+                           for m in answers.get(3, {}).get("data", []) if not (m.get("hidden") or m.get("upgrade"))]}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        pass
+        return {}
     finally:
         process.kill()
         process.communicate()
-    return []
 
 
 class Quota:
@@ -87,8 +85,8 @@ class Quota:
 
     def refresh(self, max_age: float = 0) -> None:
         if "codex" in self.cfg.providers() and time.time() - self.snapshot("codex").get("at", 0) >= max_age:
-            if windows := read_codex():
-                self.save("codex", windows=windows)
+            if (seen := read_codex()).get("windows"):
+                self.save("codex", **seen)
 
     def learn(self, provider: str, windows: list[dict], usd: float) -> None:
         """Called after every agent call."""
@@ -230,7 +228,7 @@ class Quota:
     def pick(self, authors: set[str], effort: str | None = None) -> tuple[str, str] | None:
         """Implementer and reviewer for one item, or None if nobody independent is left to review.
 
-        `authors` already worked on the branch. They review it only with their other `review_model`, and only if
+        `authors` already worked on the branch. They review it only if a `review_model` allows it, and only if
         no other subscription is free. Subscriptions come before a local model, and that
         comes before paid models. The subscription with the most to spare of its week implements, because that needs far
         more than a review. With `effort`, the item must also fit into what is left.
@@ -271,7 +269,7 @@ def choose(cfg: Config, data: Path, implementer: object, reviewer: object) -> No
     if not {implementer, reviewer} <= {"auto", *cfg.providers()}:
         raise ValueError("This agent is not configured.")
     if implementer == reviewer != "auto" and not cfg.can_review(reviewer, {implementer}):
-        raise ValueError(f"To review its own work, {reviewer} needs a second model for reviews. Choose it first.")
+        raise ValueError(f"To review its own work, {reviewer} needs a model for reviews. Choose it first, it may be the same one.")
     wanted = {"implementer": implementer, "reviewer": reviewer}
     writers, reviewers = (getattr(cfg, r) if wanted[r] == "auto" else [wanted[r]] for r in ROLES)
     if not any(cfg.can_review(r, {w}) for w in writers for r in reviewers):

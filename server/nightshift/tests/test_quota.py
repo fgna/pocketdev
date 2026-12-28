@@ -100,7 +100,13 @@ def test_run_ends_if_the_reset_comes_too_late(world):
     assert world.code == 1 and world.gh.labels(7) == ["nightshift"]
 
 
-def test_codex_limits_are_read_without_a_model_call(world):
+@pytest.mark.parametrize("known", [True, False])  # False: a version of Codex that cannot list its models
+def test_codex_limits_are_read_without_a_model_call(world, known):
+    if known:
+        (world.state / "codex-models.json").write_text(json.dumps([
+            {"model": "big-1", "displayName": "Big 1", "hidden": False, "upgrade": None},
+            {"model": "old-1", "displayName": "Old 1", "hidden": False, "upgrade": "big-1"},
+            {"model": "secret-1", "displayName": "Secret 1", "hidden": True, "upgrade": None}]))
     reset = int(time.time()) + 90_000
     (world.state / "codex-limits.json").write_text(json.dumps({
         "primary": {"usedPercent": 12, "windowDurationMins": 300, "resetsAt": reset},
@@ -110,6 +116,8 @@ def test_codex_limits_are_read_without_a_model_call(world):
     assert world.code == 1 and not world.calls
     windows = Quota(config.parse(REPO), world.data).windows("codex")
     assert [(w["name"], w["used"]) for w in windows] == [("5 h", 12), ("week", 95)]
+    choices = board.Board(config.parse(REPO), world.gh, world.data).state()["models"]["codex"]["choices"]
+    assert choices == ([{"id": "big-1", "name": "Big 1"}] if known else [])
 
 
 def test_paid_model_stops_at_its_budget_and_a_new_run_starts_at_zero(world):
@@ -164,6 +172,19 @@ def test_own_review_uses_the_other_model(world):
     assert models == ["opus", "sonnet"] and "claude (sonnet) approved" in world.gh.said[-1][1]
 
 
+@pytest.mark.parametrize("settings,flags", [
+    ('review_model = "same"\n', []), ('model = "big"\nreview_model = "same"\n', ["big", "big"]),
+    ('model = "big"\nreview_model = "big"\n', ["big", "big"])])
+def test_own_review_with_the_same_model_if_the_owner_allows_it(world, settings, flags):
+    world.settings += 'implementer = "codex"\nreviewer = "codex"\n[codex]\n' + settings
+    world.gh.add(7)
+    assert world.run(codex=[WRITE, APPROVE])["outcome"] == "merged"
+    writes, reviews = world.calls  # two calls, and the second one does not continue the first
+    assert [c["argv"][c["argv"].index("--model") + 1] for c in world.calls if "--model" in c["argv"]] == flags
+    assert "resume" not in reviews["argv"] and "independent reviewer" in reviews["prompt"]
+    assert f"codex ({'big' if settings.endswith('big\"\n'.replace(chr(92), '')) else 'same model'}) approved" in world.gh.said[-1][1]
+
+
 def test_board_chooses_the_agents(world):
     world.data.mkdir()
     cfg = config.parse(ROUTER + REPO)
@@ -184,15 +205,15 @@ def test_board_chooses_the_models(world, monkeypatch, tmp_path):
     monkeypatch.setenv("NIGHTSHIFT_CONFIG", str(tmp_path / "config.toml"))
     monkeypatch.setenv("NIGHTSHIFT_DATA", str(world.data))
     cfg = config.load()
-    with pytest.raises(ValueError, match="second model"):
+    with pytest.raises(ValueError, match="model for reviews"):
         choose(cfg, world.data, "claude", "claude")
     choose_models(cfg, world.data, "claude", "opus", "sonnet")
     choose(cfg, world.data, "claude", "claude")
     state = board.Board(cfg, world.gh, world.data).state()
-    assert state["models"] == {"claude": {"model": "opus", "review_model": "sonnet", "models": {}},
-                               "codex": {"model": "", "review_model": "", "models": {}}}
+    assert state["models"] == {"claude": {"model": "opus", "review_model": "sonnet", "models": {}, "choices": []},
+                               "codex": {"model": "", "review_model": "", "models": {}, "choices": []}}
     assert config.load().claude == cfg.claude  # the next run reads the same
-    for bad in (("claude", "opus", ""), ("claude", "opus", "opus"), ("claude", "", "sonnet"), ("claude", "--settings", "sonnet"),
+    for bad in (("claude", "opus", ""), ("claude", "--settings", "sonnet"),
                 ("claude", "a b", "sonnet"), ("local", "x", "")):
         with pytest.raises(ValueError):  # the first one is still needed by the chosen roles
             choose_models(cfg, world.data, *bad)

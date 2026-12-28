@@ -59,12 +59,7 @@ def test_a_pull_request_takes_the_effort_of_its_issue(world):
     assert written_with(world) == ["small"]
 
 
-def test_no_model_can_review_its_own_work(tmp_path):
-    with pytest.raises(config.ConfigError, match="must differ"):
-        config.parse(MODELS + 'review_model = "small"\n' + REPO)
-    cfg = config.parse(MODELS + REPO)
-    with pytest.raises(ValueError, match="must differ"):
-        choose_models(cfg, tmp_path, "claude", "usual", "large")
+def test_wrong_models_for_an_effort_are_refused():
     for wrong in ('{ huge = "x" }', '{ high = "" }', '"x"'):
         with pytest.raises(config.ConfigError, match="models"):
             config.parse(f"[codex]\nmodels = {wrong}\n{REPO}")

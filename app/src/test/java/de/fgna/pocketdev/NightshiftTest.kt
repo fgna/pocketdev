@@ -120,7 +120,7 @@ class NightshiftTest {
         var results: JSONObject? = JSONObject().put("weeks", JSONArray()).put("models", JSONArray())
         /** Null for versions that cannot start by themselves before capacity expires. */
         var spare: JSONObject? = JSONObject().put("on", false).put("note", "")
-        private val models = JSONObject().put("claude", JSONObject().put("model", "").put("review_model", "").put("models", JSONObject()))
+        val models = JSONObject().put("claude", JSONObject().put("model", "").put("review_model", "").put("models", JSONObject()))
         var roles = JSONObject().put("implementer", "auto").put("reviewer", "auto")
         /** Holds back answers about the board, but not to actions. */
         @Volatile var slow: java.util.concurrent.CountDownLatch? = null
@@ -166,7 +166,7 @@ class NightshiftTest {
                     stopAfterPr = false
                 }
                 "/api/roles" -> if (body.getString("implementer") == body.getString("reviewer") && models.optJSONObject(body.getString("reviewer"))?.optString("review_model").isNullOrEmpty()) return 400 to JSONObject().put("error", "To review its own work, claude needs a review_model.") else roles = body
-                "/api/models" -> models.put(body.getString("agent"), JSONObject().put("model", body.getString("model")).put("review_model", body.getString("review_model")).put("models", body.optJSONObject("models")))
+                "/api/models" -> models.put(body.getString("agent"), JSONObject().put("choices", models.optJSONObject(body.getString("agent"))?.optJSONArray("choices")).put("model", body.getString("model")).put("review_model", body.getString("review_model")).put("models", body.optJSONObject("models")))
                 "/api/spare" -> spare = JSONObject().put("on", body.getBoolean("on")).put("note", if (body.getBoolean("on")) "Starts {at} to use up the week of Claude, if nothing else is used until then." else "").put("at", spareAt)
                 "/api/reset" -> reset = body.takeIf { it.getString("at").isNotEmpty() }
                 "/api/queue" -> {
@@ -583,7 +583,7 @@ class NightshiftTest {
                 // The models are chosen in the settings, and the refusal above leads there.
                 click("Automatic ▾"); click("Codex"); sent(7)
                 click("Choose models")
-                waitFor("Name a model to let Claude review its own work")
+                waitFor("Reviews its own work with")
                 click("Default ▾"); click("Opus"); sent(8)
                 click("Never ▾"); click("Sonnet"); sent(9)
                 waitFor("Sonnet ▾")
@@ -600,7 +600,7 @@ class NightshiftTest {
                 waitFor("Same as high ▾")
                 picture("n5")
                 click("Haiku ▾")
-                compose.onNodeWithText("Sonnet").assertDoesNotExist()
+                waitFor(hasText("Sonnet") and hasClickAction()) // #406: the model that reviews may also write
                 click("None"); sent(12)
                 assertEquals("""{"high":"opus"}""", board.requests[11].second.getJSONObject("models").toString())
                 click("Nightshift")
@@ -635,7 +635,7 @@ class NightshiftTest {
                 click("Nightshift")
                 waitFor(hasText("Codex has no capacity left until", substring = true) and hasText("needs it to review", substring = true))
                 waitFor(hasText("Start now") and suggested(false))
-                waitFor(hasText("Choose a second model for Claude") and suggested(true))
+                waitFor(hasText("Choose a model for reviews by Claude") and suggested(true))
                 // It can still be started, but the page does not claim that it is starting for ever.
                 click("Start now")
                 compose.waitUntil(90_000) { compose.onAllNodes(isRoot()).fetchSemanticsNodes(); board.requests.size == 1 }
@@ -648,7 +648,7 @@ class NightshiftTest {
                         File(folder, "shortage.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
                     }
                 }
-                click("Choose a second model for Claude")
+                click("Choose a model for reviews by Claude")
                 click("Default ▾"); click("Opus")
                 click("Never ▾"); click("Sonnet")
                 waitFor(hasText("Sonnet ▾"))
@@ -1176,6 +1176,42 @@ class NightshiftTest {
                 board.version = "older"
                 click("More"); click("Nightshift"); waitFor("Update Nightshift above first.")
                 compose.onAllNodes(hasText("As reported") and hasClickAction() and isEnabled()).assertCountEquals(0)
+            }
+        }
+    }
+
+    /** #404: nobody has to know the names of the models of Codex. */
+    @Test fun theModelsOfCodexAreChosenFromItsOwnList(): Unit = LocalSshd().use { sshd ->
+        FakeBoard().use { board ->
+            install(sshd, "echo '${board.url}'")
+            val names = JSONArray().put(JSONObject().put("id", "big-1").put("name", "Big 1")).put(JSONObject().put("id", "fast-1").put("name", "Fast 1"))
+            board.models.remove("claude")
+            board.models.put("codex", JSONObject().put("model", "").put("review_model", "").put("models", JSONObject()).put("choices", names))
+            SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+            app.getSharedPreferences("pocketdev-nightshift", Context.MODE_PRIVATE).edit().putBoolean("enabled", true).commit()
+            ActivityScenario.launch(InteractiveMainActivity::class.java).use { scenario ->
+                fun waitFor(text: String) = compose.waitUntilAtLeastOneExists(hasText(text, substring = true), 90_000)
+                fun click(text: String) {
+                    val button = hasText(text) and hasClickAction() and isEnabled()
+                    compose.waitUntilAtLeastOneExists(button, 90_000)
+                    compose.onAllNodes(button).onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+                }
+                fun sent(count: Int) = compose.waitUntil(90_000) { compose.onAllNodes(isRoot()).fetchSemanticsNodes(); board.requests.size == count }
+                click("More"); click("Nightshift"); waitFor("Reviews its own work with")
+                // #406: the default has no name, and may review its own work all the same.
+                click("Never ▾"); click("The same model"); sent(1)
+                waitFor("The same model ▾"); waitFor("This is a weaker check"); waitFor("Default ▾")
+                screenshot(scenario, "n12")
+                assertEquals("""{"agent":"codex","model":"","review_model":"same","models":{}}""", board.requests[0].second.toString())
+                click("The same model ▾"); click("Never"); sent(2)
+                click("Default ▾"); click("Big 1"); sent(3)
+                click("Never ▾")
+                compose.waitUntilAtLeastOneExists(hasText("Fast 1"), 90_000)
+                compose.onNodeWithText("Big 1").assertDoesNotExist() // that is "The same model"
+                click("Fast 1"); sent(4)
+                waitFor("Fast 1 ▾")
+                screenshot(scenario, "n11")
+                assertEquals("""{"agent":"codex","model":"big-1","review_model":"fast-1","models":{}}""", board.requests[3].second.toString())
             }
         }
     }
