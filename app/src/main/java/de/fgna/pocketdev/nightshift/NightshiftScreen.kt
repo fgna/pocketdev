@@ -60,6 +60,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -408,8 +409,18 @@ internal fun WaitingCard(item: BoardItem, acting: Boolean, suggested: Boolean, v
     var confirmMerge by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.Top) {
         Column(modifier = Modifier.weight(1f)) {
-            Quiet("${item.repository} #${item.number}")
-            Text(item.title, style = MaterialTheme.typography.bodyLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Quiet("${item.repository} #${item.number}")
+                if (item.pullUrl.isNotEmpty()) Text(
+                    Uri.parse(item.pullUrl).lastPathSegment?.toIntOrNull()?.let { "PR #$it" } ?: "Pull request",
+                    modifier = Modifier.clickable(role = Role.Button, onClickLabel = "Open pull request on GitHub") { open(context, item.pullUrl) },
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textDecoration = TextDecoration.Underline,
+                )
+            }
+            Text(
+                item.title, modifier = Modifier.clickable(role = Role.Button, onClickLabel = "Open on GitHub") { open(context, item.url) },
+                style = MaterialTheme.typography.bodyLarge, textDecoration = TextDecoration.Underline,
+            )
         }
         Box {
             IconButton(onClick = { menu = true }) { Icon(painterResource(R.drawable.ic_more), contentDescription = "Options for #${item.number}") }
@@ -464,8 +475,18 @@ private fun ItemRow(item: BoardItem, acting: Boolean, vm: NightshiftViewModel, q
     var menu by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(modifier = Modifier.weight(1f)) {
-            Quiet(item.origin)
-            Text(item.title, style = MaterialTheme.typography.bodyLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Quiet(item.origin)
+                if (item.pullUrl.isNotEmpty()) Text(
+                    Uri.parse(item.pullUrl).lastPathSegment?.toIntOrNull()?.let { "PR #$it" } ?: "Pull request",
+                    modifier = Modifier.clickable(role = Role.Button, onClickLabel = "Open pull request on GitHub") { open(context, item.pullUrl) },
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textDecoration = TextDecoration.Underline,
+                )
+            }
+            Text(
+                item.title, modifier = Modifier.clickable(role = Role.Button, onClickLabel = "Open on GitHub") { open(context, item.url) },
+                style = MaterialTheme.typography.bodyLarge, textDecoration = TextDecoration.Underline,
+            )
             if (item.note.isNotBlank()) Quiet(item.note) else if (!item.gap.isNullOrEmpty()) Quiet("Not ready: ${item.gap}")
         }
         if (item.column == Column.OPEN && item.canQueue) SuggestedButton(false, enabled = !acting, onClick = { vm.queue(item, true) }) { Text("Queue") }
