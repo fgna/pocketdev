@@ -33,7 +33,6 @@ FOR_OWNER = re.compile(r"\s*(\[[^\]]*\b(acceptance|goal|outcome)\b[^\]]*\]|(p\d\
 DEPENDS = re.compile(r"\b(?:depends on|blocked by)((?:(?:\s|,|and\b)*#\d+)+)", re.I)
 CRITERIA = re.compile(r"^\s*[-*] \[[ x]\] \S|^[#*\s]*(acceptance criteria|definition of done|akzeptanzkriterien)\b", re.I | re.M)
 
-
 def gap(item: dict, others: set[int]) -> str:
     """What an issue lacks before an agent should try it, or nothing. Advice only: the owner can queue it anyway."""
     if FOR_OWNER.match(item["title"]):
@@ -42,7 +41,6 @@ def gap(item: dict, others: set[int]) -> str:
     if waits := sorted(needed & others - {item["number"]}):
         return "waits for " + " and ".join(f"#{n}" for n in waits)
     return "" if CRITERIA.search(item.get("body") or "") else "lacks acceptance criteria"
-
 
 def cards(cfg, slug: str, opened: list[dict], closed: list[dict], last: dict, running: set[tuple]) -> list[dict]:
     """The cards of one repository. Nightshift's own PRs are part of their issue's card."""
@@ -81,7 +79,7 @@ def cards(cfg, slug: str, opened: list[dict], closed: list[dict], last: dict, ru
             "can_queue": column == "stopped" or (column == "open" and not note),
             "gap": gap(item, {i["number"] for i in opened}) if column == "open" and not is_pull else None,
             "ready": column == "stopped" and row.get("code") in READY and bool(pull),
-            "question": column == "stopped" and row.get("code") == "question",
+            "question": column == "stopped" and row.get("code") == "question", "step": row.get("step", "") if column == "running" else "",
             "minutes": row.get("minutes") if column in ("stopped", "merged") else None,
             "model": (row.get("model") or row.get("implementer") or "") if column in ("stopped", "merged") else "",
             "used": share(row) if column in ("stopped", "merged") else None,
@@ -145,6 +143,7 @@ class Board:
         rows = records(self.data)
         last = {(r["repo"], r["number"]): r for r in rows if r["outcome"] in ("merged", "stopped", "error")}
         active, running = self.running(rows)
+        current = {(r["repo"], r["number"]): r for r in rows if r["outcome"] == "started"}
         if fresh or self.problem is None:
             self.problem = sandbox_problem(self.cfg)
         errors, left = [self.problem] if self.problem else [], []
@@ -155,7 +154,7 @@ class Board:
                 issue = own_steps(opened)
                 if count := len(re.findall(r"^- \[ \] ", issue["body"] or "", re.M)) if issue else 0:
                     left.append({"repo": slug, "number": issue["number"], "count": count})
-                return cards(self.cfg, slug, opened, closed, last, running)
+                return cards(self.cfg, slug, opened, closed, last | {key: current[key] for key in running}, running)
             except GitHubError as exc:
                 errors.append(str(exc))
                 return []
@@ -323,7 +322,6 @@ class Board:
         with self.lock:
             self.cache.pop(slug, None)
 
-
 def token(data: Path) -> str:
     path = data / "board-token"
     if not path.exists():
@@ -332,11 +330,9 @@ def token(data: Path) -> str:
         path.chmod(0o600)
     return path.read_text().strip()
 
-
 def url(cfg, data: Path) -> str:
     """The key is in the fragment, which browsers do not send, so it never reaches a log."""
     return f"http://{cfg.board_host}:{cfg.board_port}/#{token(data)}"
-
 
 def server(cfg, gh, data: Path) -> ThreadingHTTPServer:
     board, key = Board(cfg, gh, data), token(data)

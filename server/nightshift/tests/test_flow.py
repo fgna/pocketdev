@@ -16,6 +16,10 @@ def test_issue_becomes_a_merge(world):
     write, review = world.calls
     assert "Please add new.txt" in write["prompt"] and "+hi" in review["prompt"]
     assert "read-only" in review["argv"]
+    progress = [r for r in records(world.data) if r.get("step")]
+    assert [r["step"] for r in progress] == ["writing", "waiting", "testing", "reviewing", "merging"]
+    assert all(r["pull"] == 100 for r in progress[1:])
+    assert progress[0]["branch"] == "nightshift/issue-7" and all(r["branch"] is None for r in progress[1:])
 
 
 def test_children_get_no_github_login(world):

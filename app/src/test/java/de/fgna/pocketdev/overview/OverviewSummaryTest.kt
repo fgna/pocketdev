@@ -88,10 +88,16 @@ class OverviewSummaryTest {
         state = nightshift(active = true).copy(loading = true)
         compose.onNodeWithText("Starting…").assertExists()
         state = state.copy(board = state.board!!.copy(items = NightshiftBoard.parse(JSONObject().put("cards", JSONArray().put(
-            JSONObject().put("repo", "example/weather-app").put("number", 12).put("title", "Add forecasts").put("column", "running"),
-        )), "").items))
+            JSONObject().put("repo", "example/weather-app").put("number", 12).put("title", "Add forecasts").put("column", "running").put("step", "testing"),
+        ).put(JSONObject().put("repo", "example/notes").put("number", 8).put("title", "Add search").put("column", "running").put("step", "writing"))), "").items))
         compose.onNodeWithText("example/weather-app #12: Add forecasts").assertExists()
+        compose.onNodeWithText("example/notes #8: Add search").assertExists()
+        compose.onNodeWithText("Testing").assertExists()
+        compose.onNodeWithText("Writing the change").assertExists()
+        compose.onNodeWithText("Nightshift: Working on 2 issues").assertExists().performClick()
+        assertEquals(listOf(false, false), opened)
         state = state.copy(enabled = false)
+        compose.onNodeWithText("Nightshift: Working on 2 issues").assertDoesNotExist()
         compose.onNodeWithText("Nightshift: run active").assertDoesNotExist()
         state = nightshift()
         compose.onNodeWithText("Nightshift: run active").assertDoesNotExist()
