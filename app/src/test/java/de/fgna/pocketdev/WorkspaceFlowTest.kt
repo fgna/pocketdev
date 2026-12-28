@@ -98,7 +98,8 @@ class WorkspaceFlowTest {
             waitFor("SSH server · Connected")
             click("Next")
             waitFor("Step 2 of 2")
-            click("Skip")
+            compose.onNodeWithText("Add or import project").assertIsEnabled()
+            click("Finish")
             // Working connections and an unused Forgejo take no space in the workspace.
             waitFor("Add a project")
             assertTrue(compose.onAllNodesWithText("Forgejo", substring = true).fetchSemanticsNodes().isEmpty())
@@ -106,7 +107,11 @@ class WorkspaceFlowTest {
             // It opens once the home directory of the server is known.
             compose.waitUntilAtLeastOneExists(hasText("Terminal") and hasClickAction() and isEnabled(), 90_000)
             click("Terminal")
-            waitFor("Use text field")
+            try {
+                waitFor("Use text field")
+            } catch (failure: AssertionError) {
+                throw AssertionError("${failure.message}\nServer:\n${sshd.log()}", failure)
+            }
             try {
                 compose.waitUntil(90_000) { compose.onAllNodes(hasText("Enter ↵") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
             } catch (timeout: ComposeTimeoutException) {
@@ -119,6 +124,50 @@ class WorkspaceFlowTest {
         }
         // The wizard is offered once, not on every start.
         assertFalse(PocketDevViewModel(app, openedTabs(app)).state.value.setupOpen)
+    }
+
+    @Config(sdk = [35], qualifiers = "w320dp-h891dp-xhdpi") // Robolectric's dialog text fields need a narrow viewport.
+    @Test fun setupImportsGithubAndChecksReadinessOnTheChosenServer() = LocalSshd().use { sshd ->
+        val origin = File(sshd.home, "source.git")
+        val init = ProcessBuilder("git", "init", "--bare", origin.path).redirectErrorStream(true).start()
+        val output = init.inputStream.bufferedReader().readText()
+        assertEquals(output, 0, init.waitFor())
+        File(sshd.home, ".gitconfig").writeText("[url \"${origin.toPath().toUri().toASCIIString()}\"]\n\tinsteadOf = git@github.com:example/app.git\n")
+        val gh = File(sshd.home, "gh").apply {
+            writeText("#!/bin/sh\n[ \"${'$'}*\" = 'auth status --hostname github.com' ] || exit 99\nexit 0\n")
+            setExecutable(true)
+        }
+        // The SSH fixture keeps all tools and configuration below its own home.
+        val config = File(sshd.home, ".gitconfig")
+        config.appendText("[safe]\n\tdirectory = *\n")
+        val profile = sshd.profile.copy(loginShell = true)
+        File(sshd.home, ".profile").writeText("export PATH=\"${sshd.home}:\${PATH}\"\n")
+        SshProfileRepository(app).save(profile, sshd.clientKey)
+        val vm = PocketDevViewModel(app, openedTabs(app))
+        await { vm.state.value.sshStatus.state == CheckState.OK }
+        vm.openSetup()
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { it.setContent { PocketDevApp(vm) } }
+            click("Next")
+            click("Add or import project")
+            field("GitHub repository").performTextInput("example/app")
+            click("Add project")
+            await({ vm.state.value.quickImportProblem ?: "Import still running" }) { !vm.state.value.quickImportBusy }
+            assertNull(vm.state.value.quickImportError)
+            waitFor("GitHub CLI · Authenticated")
+            compose.onNodeWithText("Git checkout · Ready").assertExists()
+            compose.onNodeWithText("GitHub Git access · Ready").assertExists()
+            assertFalse(vm.state.value.quickImportOpen)
+            assertTrue(vm.state.value.setupOpen)
+            assertEquals(1, vm.state.value.projects.size)
+            assertEquals("${sshd.home}/Projects/app", vm.state.value.project!!.remotePath)
+            gh.writeText("#!/bin/sh\nexit 1\n")
+            compose.onNodeWithText("Check readiness").performScrollTo().performClick()
+            waitFor("GitHub CLI · Not authenticated")
+            compose.onNodeWithText("Copy login command").assertExists()
+            click("Finish")
+            assertFalse(vm.state.value.setupOpen)
+        }
     }
 
     @Test fun projectCommandsUpdateDirectoryBranchAndStatus() = LocalSshd().use { sshd ->
@@ -487,6 +536,14 @@ class WorkspaceFlowTest {
             waitFor("Pull main")
         }
         assertTrue(gradle.exists())
+    }
+
+    @Test fun projectReadinessReportsAnUnavailableServer() {
+        val project = ProjectConfig("app", "/srv/app", "", "", "example/app", id = "app")
+        ProjectConfigRepository(app).upsert(project)
+        val vm = PocketDevViewModel(app, openedTabs(app))
+        vm.checkProjectReadiness(project.id)
+        assertEquals(de.fgna.pocketdev.project.ProjectReadiness(), vm.state.value.projectReadiness[project.id])
     }
 
     @Test fun serverEntriesAreValidatedBeforeSaving() {
