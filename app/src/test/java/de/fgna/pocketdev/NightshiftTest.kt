@@ -500,6 +500,8 @@ class NightshiftTest {
                 list.performScrollToNode(hasContentDescription("Options for #3"))
                 compose.onNodeWithContentDescription("Options for #3").performClick()
                 click("Retry details")
+                // The field is locked until the board has been loaded again after the first request.
+                compose.waitUntilAtLeastOneExists(hasSetTextAction(), 90_000)
                 list.performScrollToNode(hasSetTextAction())
                 val hint = "Check \"empty\" input.\nKeep the existing API."
                 compose.onNode(hasSetTextAction()).performTextReplacement(hint)

@@ -347,6 +347,9 @@ PlayStore.enabled=false
         (RESULTS / f"{name}.log").write_text(self.adb("logcat", "-d", "-t", "3000", check=False))
 
 
+PULLED = "✓ git switch main"  # only a command that ended with exit code 0 gets the check mark
+
+
 class Scenarios:
     def __init__(self, phone: Phone, server: Server, new: Path, old: Path | None):
         self.phone, self.server, self.new, self.old = phone, server, new, old
@@ -390,7 +393,7 @@ class Scenarios:
         phone.start()
         phone.tap("Kept project", 60)
         phone.tap("Pull main")
-        phone.see("exit 0", 60)
+        phone.see(PULLED, 60)
         if phone.find("Trust this server?"):
             raise Failed("The update forgot the trusted server.")
 
@@ -422,7 +425,7 @@ class Scenarios:
         phone.start()
         phone.tap("Sample", 60)
         phone.tap("Pull main")
-        phone.see("exit 0", 60)
+        phone.see(PULLED, 60)
 
     def apk(self) -> None:
         """Get APK tests, builds, fetches and hands the app to Android's installer."""
