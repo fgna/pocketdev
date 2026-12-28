@@ -19,6 +19,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.text.TextLayoutResult
@@ -565,7 +567,7 @@ class NightshiftTest {
             compose.onNodeWithText("Left for you in weather-app: 2 steps").assertIsDisplayed()
             compose.onNodeWithText("Last 24 h: 2 merged, 1 stopped").assertDoesNotExist()
             compose.onNodeWithText("Agents are chosen automatically").assertDoesNotExist()
-            compose.onNodeWithText("Limits: enough left").assertDoesNotExist()
+            compose.onNodeWithText("Limits: enough left").assertHasClickAction()
             compose.onNodeWithText("Run settings").performClick()
             for (text in listOf("Implements", "Reviews", "Every night at 23:00", "Start before capacity expires", "Repositories (1)")) {
                 compose.onNodeWithText(text).assertExists()
@@ -580,6 +582,106 @@ class NightshiftTest {
                 compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(text, substring = true))
                 compose.onNode(hasText(text, substring = true)).assertIsDisplayed()
             }
+        }
+    }
+
+    @Test fun runSettingsTextAndArrowHaveDarkThemeContrast() = FakeBoard().use { fake ->
+        val model = NightshiftViewModel(app)
+        val board = NightshiftBoard.parse(fake.state(), "").copy(active = true)
+        var background = Color.Unspecified
+        ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { it.setContent { de.fgna.pocketdev.ui.PocketDevTheme {
+                background = androidx.compose.material3.MaterialTheme.colorScheme.background
+                androidx.compose.runtime.CompositionLocalProvider(de.fgna.pocketdev.ui.LocalNightshiftShown provides true) {
+                    NightshiftScreen(model, NightshiftState(board = board), emptyList(), {}, {})
+                }
+            } } }
+            fun contrast(color: Color): Float {
+                val a = color.luminance()
+                val b = background.luminance()
+                return (maxOf(a, b) + 0.05f) / (minOf(a, b) + 0.05f)
+            }
+            compose.waitForIdle()
+            assertTrue("The fixture must use the dark theme", background.luminance() < 0.1f)
+            for (expanded in listOf(false, true)) {
+                val row = compose.onNodeWithText("Run settings").assertIsDisplayed()
+                val layouts = mutableListOf<TextLayoutResult>()
+                compose.onNodeWithText("Run settings", useUnmergedTree = true)
+                    .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+                assertTrue("Run settings needs readable text", contrast(layouts.single().layoutInput.style.color) >= 4.5f)
+                val bounds = row.fetchSemanticsNode().boundsInWindow
+                scenario.onActivity { activity ->
+                    val view = activity.window.decorView
+                    val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { view.draw(Canvas(it)) }
+                    val colors = (bounds.right.toInt() - 40 until bounds.right.toInt()).flatMap { x ->
+                        (bounds.top.toInt() until bounds.bottom.toInt()).map { y -> Color(bitmap.getPixel(x, y)) }
+                    }
+                    assertTrue("The ${if (expanded) "collapse" else "expand"} arrow needs readable contrast", colors.count { contrast(it) >= 3f } >= 5)
+                    bitmap.recycle()
+                }
+                row.performClick()
+            }
+        }
+    }
+
+    @Test fun quotaSummaryOpensAndClosesBothProvidersDuringActiveAndIdleRuns(): Unit = FakeBoard().use { fake ->
+        fake.codexUsed = 86.0
+        fake.readAt = System.currentTimeMillis() / 1000 - 7200
+        val initial = NightshiftBoard.parse(fake.state(), "")
+        var state by androidx.compose.runtime.mutableStateOf(NightshiftState(board = initial.copy(active = true)))
+        val model = NightshiftViewModel(app)
+        ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { it.setContent { de.fgna.pocketdev.ui.PocketDevTheme {
+                androidx.compose.runtime.CompositionLocalProvider(de.fgna.pocketdev.ui.LocalNightshiftShown provides true) {
+                    NightshiftScreen(model, state, emptyList(), {}, {})
+                }
+            } } }
+            for (active in listOf(true, false)) {
+                state = state.copy(board = initial.copy(active = active), acting = true)
+                val summary = compose.onNodeWithText("Limits: Codex, week 14 % left")
+                summary.performScrollTo().assertHasClickAction().assertIsEnabled().performClick()
+                compose.onNodeWithText("Provider usage").assertIsDisplayed()
+                for (text in listOf("Codex, week · 14 % left, resets ", "Claude, 5 h · 60 % left, resets ", "Claude, week · 29 % left", "Claude, as of ")) {
+                    compose.onNode(hasText(text, substring = true)).performScrollTo().assertIsDisplayed()
+                }
+                compose.onNodeWithText("Close").performClick()
+                compose.onNodeWithText("Provider usage").assertDoesNotExist()
+                assertEquals(active, state.board!!.active)
+                assertEquals(initial.runId, state.board!!.runId)
+                assertTrue("Reading quotas must not send actions", fake.requests.isEmpty())
+            }
+            state = state.copy(board = initial.copy(agents = emptyList()))
+            compose.onNodeWithText("Limits are not known yet").performScrollTo().performClick()
+            compose.onNodeWithText("Codex · limits not known yet").assertIsDisplayed()
+            compose.onNodeWithText("Claude · limits not known yet").assertIsDisplayed()
+            compose.onNode(hasText("% left", substring = true)).assertDoesNotExist()
+            compose.onNodeWithText("Close").performClick()
+        }
+    }
+
+    @Test fun currentRunLogOpensWithoutChangingTheRunAndUpdatesWhileOpen() = FakeBoard().use { fake ->
+        val initial = NightshiftBoard.parse(fake.state(), "Current run output").copy(active = true)
+        var state by androidx.compose.runtime.mutableStateOf(NightshiftState(board = initial, acting = true))
+        val model = NightshiftViewModel(app)
+        ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { it.setContent { de.fgna.pocketdev.ui.PocketDevTheme {
+                androidx.compose.runtime.CompositionLocalProvider(de.fgna.pocketdev.ui.LocalNightshiftShown provides true) {
+                    NightshiftScreen(model, state, emptyList(), {}, {})
+                }
+            } } }
+            compose.onNodeWithText("Current run log").performScrollTo().assertIsEnabled().performClick()
+            compose.onNodeWithText("Current run output").assertIsDisplayed()
+            state = state.copy(board = initial.copy(log = "New current run output"))
+            compose.onNodeWithText("New current run output").assertIsDisplayed()
+            state = state.copy(board = initial.copy(log = ""))
+            compose.onNodeWithText("No log output available yet").assertIsDisplayed()
+            compose.onNodeWithText("Close").performClick()
+            compose.onNodeWithText("No log output available yet").assertDoesNotExist()
+            assertTrue(state.board!!.active)
+            assertEquals(initial.runId, state.board!!.runId)
+            assertTrue("Reading logs must not send actions", fake.requests.isEmpty())
+            state = state.copy(board = initial.copy(active = false))
+            compose.onNodeWithText("Current run log").assertDoesNotExist()
         }
     }
 
@@ -615,7 +717,7 @@ class NightshiftTest {
         }
     }
 
-    @Test fun scarceLimitStaysOnTheCardAndShortageReplacesTheScheduledStart() = FakeBoard().use { fake ->
+    @Test fun scarceLimitStaysOnTheCardAndShortageReplacesTheScheduledStart(): Unit = FakeBoard().use { fake ->
         fake.cards.clear()
         fake.cards += card(1, "queued", "Add forecasts")
         fake.codexUsed = 86.0
@@ -632,7 +734,7 @@ class NightshiftTest {
             compose.onNode(hasText("no capacity left until", substring = true)).assertIsDisplayed()
             compose.onNode(hasText("Pauses until", substring = true)).assertDoesNotExist()
             compose.onNode(hasText("login of Codex", substring = true)).assertDoesNotExist()
-            compose.onNodeWithText("Limits: Codex, week 0 % left").assertDoesNotExist()
+            compose.onNodeWithText("Limits: Codex, week 0 % left").assertHasClickAction()
         }
     }
 
