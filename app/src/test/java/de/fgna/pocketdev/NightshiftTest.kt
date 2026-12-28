@@ -399,7 +399,7 @@ class NightshiftTest {
                 // The models are chosen in the settings, and the refusal above leads there.
                 click("Automatic ▾"); click("Codex"); sent(7)
                 click("Choose models")
-                waitFor("Choose a model to let Claude review its own work")
+                waitFor("Reviews its own work with")
                 click("Default ▾"); click("Opus"); sent(8)
                 click("Never ▾"); click("Sonnet"); sent(9)
                 waitFor("Sonnet ▾")
@@ -416,7 +416,7 @@ class NightshiftTest {
                 waitFor("Same as high ▾")
                 picture("n5")
                 click("Haiku ▾")
-                compose.onNodeWithText("Sonnet").assertDoesNotExist()
+                waitFor(hasText("Sonnet") and hasClickAction()) // #406: the model that reviews may also write
                 click("None"); sent(12)
                 assertEquals("""{"high":"opus"}""", board.requests[11].second.getJSONObject("models").toString())
                 click("Nightshift")
@@ -451,7 +451,7 @@ class NightshiftTest {
                 click("Nightshift")
                 waitFor(hasText("Codex has no capacity left until", substring = true) and hasText("needs it to review", substring = true))
                 waitFor(hasText("Start now") and suggested(false))
-                waitFor(hasText("Choose a second model for Claude") and suggested(true))
+                waitFor(hasText("Choose a model for reviews by Claude") and suggested(true))
                 // It can still be started, but the page does not claim that it is starting for ever.
                 click("Start now")
                 compose.waitUntil(90_000) { compose.onAllNodes(isRoot()).fetchSemanticsNodes(); board.requests.size == 1 }
@@ -464,7 +464,7 @@ class NightshiftTest {
                         File(folder, "shortage.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
                     }
                 }
-                click("Choose a second model for Claude")
+                click("Choose a model for reviews by Claude")
                 click("Default ▾"); click("Opus")
                 click("Never ▾"); click("Sonnet")
                 waitFor(hasText("Sonnet ▾"))
@@ -1013,15 +1013,21 @@ class NightshiftTest {
                     compose.onAllNodes(button).onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
                 }
                 fun sent(count: Int) = compose.waitUntil(90_000) { compose.onAllNodes(isRoot()).fetchSemanticsNodes(); board.requests.size == count }
-                click("More"); click("Nightshift"); waitFor("Choose a model to let Codex review its own work")
-                click("Default ▾"); click("Big 1"); sent(1)
+                click("More"); click("Nightshift"); waitFor("Reviews its own work with")
+                // #406: the default has no name, and may review its own work all the same.
+                click("Never ▾"); click("The same model"); sent(1)
+                waitFor("The same model ▾"); waitFor("This is a weaker check"); waitFor("Default ▾")
+                screenshot(scenario, "n12")
+                assertEquals("""{"agent":"codex","model":"","review_model":"same","models":{}}""", board.requests[0].second.toString())
+                click("The same model ▾"); click("Never"); sent(2)
+                click("Default ▾"); click("Big 1"); sent(3)
                 click("Never ▾")
                 compose.waitUntilAtLeastOneExists(hasText("Fast 1"), 90_000)
-                compose.onNodeWithText("Big 1").assertDoesNotExist() // it writes, so it does not review
-                click("Fast 1"); sent(2)
+                compose.onNodeWithText("Big 1").assertDoesNotExist() // that is "The same model"
+                click("Fast 1"); sent(4)
                 waitFor("Fast 1 ▾")
                 screenshot(scenario, "n11")
-                assertEquals("""{"agent":"codex","model":"big-1","review_model":"fast-1","models":{}}""", board.requests[1].second.toString())
+                assertEquals("""{"agent":"codex","model":"big-1","review_model":"fast-1","models":{}}""", board.requests[3].second.toString())
             }
         }
     }

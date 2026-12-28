@@ -15,7 +15,7 @@ REPO = '[repos."o/r"]\ntest = "true"\n'
     "", '[repos."o/r"]\n', '[repos."o/r"]\ntest = ""\n', '[repos."../r"]\ntest = "x"\n', REPO + "tset = 1\n",
     'implementer = "codex"\nreviewer = "codex"\n' + REPO, 
     'reviewer = "openrouter"\n' + REPO, "reserve = 100\n" + REPO,
-    "[claude]\nreview_model = 'sonnet'\n" + REPO, "[claude]\nmodel = 'a'\nreview_model = 'a'\n" + REPO, "corrections = true\n" + REPO, "corrections = -1\n" + REPO,
+    "corrections = true\n" + REPO, "corrections = -1\n" + REPO,
     REPO + 'pass_env = ["GH_TOKEN"]\n', "[claude]\nmodle = 'x'\n" + REPO, "not toml",
 ])
 def test_bad_configuration_is_refused(text):

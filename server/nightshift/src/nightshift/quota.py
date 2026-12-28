@@ -228,7 +228,7 @@ class Quota:
     def pick(self, authors: set[str], effort: str | None = None) -> tuple[str, str] | None:
         """Implementer and reviewer for one item, or None if nobody independent is left to review.
 
-        `authors` already worked on the branch. They review it only with their other `review_model`, and only if
+        `authors` already worked on the branch. They review it only if a `review_model` allows it, and only if
         no other subscription is free. Subscriptions come before a local model, and that
         comes before paid models. The subscription with the most to spare of its week implements, because that needs far
         more than a review. With `effort`, the item must also fit into what is left.
@@ -269,7 +269,7 @@ def choose(cfg: Config, data: Path, implementer: object, reviewer: object) -> No
     if not {implementer, reviewer} <= {"auto", *cfg.providers()}:
         raise ValueError("This agent is not configured.")
     if implementer == reviewer != "auto" and not cfg.can_review(reviewer, {implementer}):
-        raise ValueError(f"To review its own work, {reviewer} needs a second model for reviews. Choose it first.")
+        raise ValueError(f"To review its own work, {reviewer} needs a model for reviews. Choose it first, it may be the same one.")
     wanted = {"implementer": implementer, "reviewer": reviewer}
     writers, reviewers = (getattr(cfg, r) if wanted[r] == "auto" else [wanted[r]] for r in ROLES)
     if not any(cfg.can_review(r, {w}) for w in writers for r in reviewers):

@@ -12,7 +12,7 @@ from nightshift import git as git_mod
 from nightshift import proc, prompts
 from nightshift.agents import Agent, AgentError, Unavailable, Verdict, parse_verdict
 from nightshift.checks import ERROR, FILE, Check, Rules, condensed, failures, parse
-from nightshift.config import EFFORTS, PROTECTED, PROVIDERS, Config, RepoConfig
+from nightshift.config import EFFORTS, PROTECTED, PROVIDERS, SAME, Config, RepoConfig
 from nightshift.github import GitHubError, has_label
 
 TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
@@ -261,7 +261,8 @@ class Item:
         return self.logs / f"{self.steps:02d}-{name}.log"
 
     def review_name(self) -> str:
-        return f"{self.reviewer} ({self.review_model})" if self.review_model else self.reviewer
+        name = {SAME: "same model"}.get(self.review_model, self.review_model)
+        return f"{self.reviewer} ({name})" if name else self.reviewer
 
     def agent(self, name: str, model: str = "") -> Agent:
         settings = getattr(self.config, name)
@@ -493,7 +494,7 @@ class Item:
         prompt = prompts.review(task, self.tests(self.passed), self.notes, self.git.changed(base, self.head), diff, earlier)
         for _ in range(2):  # one retry for an answer that cannot be read
             try:
-                agent = self.agent(name, self.review_model)
+                agent = self.agent(name, "" if self.review_model == SAME else self.review_model)
                 answer = agent.run(prompt, self.git.tree, write=False, log=self.log(name))
                 self.count_tokens("reviews", agent)
             except AgentError as exc:

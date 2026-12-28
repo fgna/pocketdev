@@ -35,10 +35,13 @@ class RepoConfig:
     merge: bool = True
 
 
+SAME = "same"  # as review_model: no other model, also if `model` is the default without a name
+
+
 @dataclass
 class ProviderConfig:
     model: str = ""
-    review_model: str = ""  # set: may review its own work, with this other model
+    review_model: str = ""  # set: may review its own work, with this model or, for SAME, with `model`
     args: list[str] = field(default_factory=list)
     models: dict = field(default_factory=dict)  # effort -> model that writes
 
@@ -166,10 +169,6 @@ def check_models(config: Config) -> Config:
         if not isinstance(settings.models, dict) or not all(
                 e in EFFORTS and isinstance(m, str) and m for e, m in settings.models.items()):
             raise ConfigError(f"{name}.models needs a model name for {', '.join(EFFORTS)}")
-        if settings.review_model in settings.models.values():
-            raise ConfigError(f"{name}.review_model must differ from every model in {name}.models")
-        if settings.review_model and settings.model in ("", settings.review_model):
-            raise ConfigError(f"{name}.review_model needs a different {name}.model")
     local = config.local
     if local.llama_url:
         match = re.fullmatch(r"http://127[.]0[.]0[.]1:([1-9][0-9]{0,4})/v1", local.llama_url)
