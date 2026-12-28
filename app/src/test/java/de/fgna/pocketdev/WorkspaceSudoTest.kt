@@ -93,7 +93,8 @@ class WorkspaceSudoTest {
     }
 
     @Test fun workspaceAutomaticallyOpensMaskedSudoPromptAndSubmitsRetries() = LocalSshd().use { sshd ->
-        val command = sudo(sshd) + " 2>&1"
+        // Fail after sudo succeeds so the real output can be checked in a diagnostic draft.
+        val command = sudo(sshd) + " 2>&1; false"
         SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
         launch().use {
             waitFor("Terminal")
@@ -107,13 +108,15 @@ class WorkspaceSudoTest {
             field("Password").performTextInput("synthetic secret")
             click("Continue")
             waitFor("authenticated")
-            waitFor("✓")
+            waitFor("Failed · exit 1")
             compose.onNodeWithText("Input · sudo password").assertDoesNotExist()
             compose.onNodeWithText("Stop · Ctrl-C").assertDoesNotExist()
             compose.onNode(hasSetTextAction()).assertTextEquals(command)
             compose.onNodeWithText("synthetic secret", substring = true).assertDoesNotExist()
             compose.onNodeWithText("synthetic wrong", substring = true).assertDoesNotExist()
             val state = vm!!.state.value.command
+            assertEquals(1, state.exitCode)
+            assertTrue(state.stdout.contains("authenticated"))
             val draft = DiagnosticDraftBuilder.build(ProjectConfig("example", sshd.home.path, "", ""), state)
             for (secret in listOf("synthetic secret", "synthetic wrong")) {
                 assertFalse(state.toString().contains(secret))
