@@ -113,6 +113,34 @@ def test_running_cards_have_their_own_step_and_current_pull(world):
     assert all(c["step"] == "" for c in found.state()["cards"])
 
 
+@pytest.mark.parametrize("fresh", [False, True])
+def test_refresh_discovers_open_issues_during_a_run_without_changing_its_queue(world, fresh):
+    for number in (7, 8, 9):
+        world.gh.add(number)
+    cfg, found = make(world)
+    world.gh.write_order("o/r", "", [("o/r", n) for n in (7, 9, 8)])
+    with cli.locked(world.data):
+        with control.run_state(world.data) as run:
+            run.update(id="current-run", stop_after_pr=False, ending=False)
+        record(world.data, "o/r", {"number": 7}, "started", step="testing", pull=100)
+        (world.data / "status").write_text("Testing #7")
+        before = found.state()
+        order, history = world.gh.read_order("o/r"), cli.records(world.data)
+
+        # A new eligible issue on GitHub, after the board has cached the active run.
+        untagged(world, 10, body="- [ ] The new behavior works.")
+        after = found.state(fresh=fresh)
+        cards = {c["number"]: c for c in after["cards"]}
+        assert cards[10]["column"] == "open" and cards[10]["can_queue"] and cards[10]["gap"] == ""
+        assert cards[10]["queue_position"] is None and world.gh.labels(10) == []
+        assert [c["number"] for c in after["cards"] if c["column"] == "queued"] == [9, 8]
+        assert cards[7] == next(c for c in before["cards"] if c["number"] == 7)
+        assert after["run"] == before["run"] and after["run"]["active"]
+        assert after["queue_revision"] == before["queue_revision"]
+        assert world.gh.read_order("o/r") == order and cli.records(world.data) == history
+        assert [i["number"] for _, i in cli.queue(cfg, world.gh)] == [7, 9, 8]
+
+
 def test_items_nightshift_would_refuse_cannot_be_queued(world):
     untagged(world, 5, login="stranger", association="NONE")
     untagged(world, 7)

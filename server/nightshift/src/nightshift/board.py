@@ -150,7 +150,7 @@ class Board:
 
         def load(slug: str) -> list[dict]:
             try:
-                opened, closed = self.fetch(slug, fresh)
+                opened, closed = self.fetch(slug, fresh or active)  # follow the backlog as well as the run
                 issue = own_steps(opened)
                 if count := len(re.findall(r"^- \[ \] ", issue["body"] or "", re.M)) if issue else 0:
                     left.append({"repo": slug, "number": issue["number"], "count": count})
