@@ -119,7 +119,7 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, p
         }
     }
     if (choosing && (state.board != null || state.setup == NightshiftSetup.EMPTY)) {
-        NightshiftRepositories(state.board?.repositories.orEmpty(), projects, state, vm::addRepository, vm::removeRepository) { choosing = false }
+        NightshiftRepositories(state.board?.repositories.orEmpty(), state.board?.manual.orEmpty(), projects, state, vm::addRepository, vm::removeRepository) { choosing = false }
         return
     }
     val candidates = state.board?.candidates

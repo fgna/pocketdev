@@ -181,6 +181,14 @@ def check_models(config: Config) -> Config:
     return config
 
 
+def merges(slug: str, before: bool) -> bool:
+    """What the file says now, because the owner can change it during a run."""
+    try:
+        return parse(path().read_text()).repos[slug].merge
+    except (OSError, KeyError, ConfigError):
+        return before
+
+
 def load() -> Config:
     try:
         config = parse(path().read_text())

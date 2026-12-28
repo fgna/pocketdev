@@ -466,6 +466,7 @@ private fun PocketDevInteractiveApp(
                 onNightshiftModels = nightshift::setModels,
                 onNightshiftReset = nightshift::setReset,
                 onNightshiftInstall = nightshift::install,
+                onNightshiftAutomerge = nightshift::setAutomerge,
                 onSettingsBack = { navigate(if (settingsFromWorkspace) "Workspace" else MORE_PAGE) },
                 onChecks = { id -> checksFromOverview = false; checksProjectId = id },
                 onCheckBranch = { id, branch -> checkBranch(id, branch, fromOverview = false) },

@@ -182,9 +182,12 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
 
     fun closeTask() = _state.update { it.copy(task = null) }
 
-    fun addRepository(name: String) = act("$name is added.") { changeRepository(name, add = true) }
+    fun addRepository(name: String, automerge: Boolean) = act("$name is added.") { configure(NightshiftScripts.add(name, automerge)) }
 
-    fun removeRepository(name: String) = act("$name is removed.") { changeRepository(name, add = false) }
+    fun removeRepository(name: String) = act("$name is removed.") { configure(NightshiftScripts.remove(name)) }
+
+    fun setAutomerge(name: String, on: Boolean) =
+        act(if (on) "Nightshift merges $name automatically." else "Merges in $name are left to you.") { configure(NightshiftScripts.automerge(name, on)) }
 
     /** Also takes over an installation from before the move. Settings, queue and results stay. */
     fun install() {
@@ -201,9 +204,9 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    private suspend fun changeRepository(name: String, add: Boolean) {
+    private suspend fun configure(script: String) {
         try {
-            run(NightshiftScripts.repository(name, add))
+            run(script)
         } catch (error: IllegalStateException) {
             throw IllegalStateException(error.message.orEmpty().removePrefix("nightshift: "))
         }

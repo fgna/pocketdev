@@ -38,6 +38,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -80,6 +81,7 @@ fun PocketDevApp(
     onNightshiftModels: (AgentModels) -> Unit = {},
     onNightshiftReset: (Agent, WeeklyReset?) -> Unit = { _, _ -> },
     onNightshiftInstall: () -> Unit = {},
+    onNightshiftAutomerge: (String, Boolean) -> Unit = { _, _ -> },
     tabsWithNews: List<String> = emptyList(),
     onSettingsBack: () -> Unit = {},
     onChecks: (projectId: String) -> Unit = {},
@@ -145,21 +147,26 @@ fun PocketDevApp(
                         if (vm.saveEditor() && !state.projectEditorOpen) onNavigate(SettingsPage.SERVERS.title)
                     }
                 },
-            ) else if (state.projectEditorOpen) ProjectEditorPage(
-                state = state.projectEditor,
-                servers = state.servers,
-                repositories = state.repositories,
-                editingExisting = state.projectEditorId != null,
-                profiles = state.actionProfiles,
-                profileUseCount = state.projects.count { it.actionProfileId == state.projectEditor.actionProfileId },
-                onSelectProfile = vm::selectActionProfile,
-                onSaveProfile = vm::saveActionProfile,
-                onChange = vm::updateProjectEditor,
-                onAddServer = { vm.openEditor(null) },
-                onDismiss = vm::closeProjectEditor,
-                onSave = vm::saveProjectEditor,
-                onDelete = vm::deleteEditedProject,
-            ) else if (settingsPage != null) {
+            ) else if (state.projectEditorOpen) {
+                LaunchedEffect(nightshift.enabled) { if (nightshift.enabled) onNightshiftRefresh() }
+                ProjectEditorPage(
+                    state = state.projectEditor,
+                    servers = state.servers,
+                    repositories = state.repositories,
+                    nightshift = nightshift,
+                    onAutomerge = onNightshiftAutomerge,
+                    editingExisting = state.projectEditorId != null,
+                    profiles = state.actionProfiles,
+                    profileUseCount = state.projects.count { it.actionProfileId == state.projectEditor.actionProfileId },
+                    onSelectProfile = vm::selectActionProfile,
+                    onSaveProfile = vm::saveActionProfile,
+                    onChange = vm::updateProjectEditor,
+                    onAddServer = { vm.openEditor(null) },
+                    onDismiss = vm::closeProjectEditor,
+                    onSave = vm::saveProjectEditor,
+                    onDelete = vm::deleteEditedProject,
+                )
+            } else if (settingsPage != null) {
                 if (settingsPage == SettingsPage.MENU) BackHandler { onNavigate("Workspace") }
                 when (settingsPage) {
                     SettingsPage.MENU -> SettingsMenu(

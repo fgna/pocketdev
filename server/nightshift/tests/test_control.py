@@ -95,13 +95,30 @@ def test_one_unreachable_repository_does_not_end_the_run(world, monkeypatch):
     assert "o/gone: HTTP 404" in world.out
 
 
+@pytest.mark.parametrize("late", [False, True])
+def test_automatic_merging_can_be_turned_off_during_a_run(world, tmp_path, monkeypatch, late):
+    path = tmp_path / "live.toml"
+    path.write_text('[repos."o/r"]\n' + world.repo)
+    monkeypatch.setenv("NIGHTSHIFT_CONFIG", str(path))
+    world.gh.add(7)
+    pull = world.gh.pull
+    if late:  # while it waits for GitHub
+        monkeypatch.setattr(world.gh, "pull", lambda *args: (repos.automerge("o/r", False), pull(*args))[1])
+    else:
+        monkeypatch.setattr(world.gh, "create_pull", lambda *args, create=world.gh.create_pull: (repos.automerge("o/r", False), create(*args))[1])
+    assert world.run(claude=[WRITE], codex=[APPROVE])["code"] == "manual" and not world.gh.merged
+    assert make(world)[1].state()["manual"] == []
+
+
 def test_ready_item_is_merged_from_the_board_but_only_the_reviewed_commit(world):
     world.gh.add(7)
     world.repo += "merge = false\n"
     assert world.run(claude=[WRITE], codex=[APPROVE])["code"] == "manual"
     _, found = make(world)
-    card = next(c for c in found.state()["cards"] if c["number"] == 7)
+    state = found.state()
+    card = next(c for c in state["cards"] if c["number"] == 7)
     assert card["ready"] and not world.gh.merged
+    assert state["manual"] == [] and make(world, "merge = false\n")[1].state()["manual"] == ["o/r"]
     reviewed = sh("git rev-parse nightshift/issue-7", world.remote)
     world.push("nightshift/issue-7", "echo late > late")
     with pytest.raises(ValueError, match="changed since"):
@@ -342,3 +359,48 @@ model = "x"
         with pytest.raises(ConfigError, match=reason):
             repos.remove(slug)
     assert cfg.repos["o/r"].agent_domains == ["a.example"]
+
+
+def test_automatic_merging_changes_only_its_own_line(tmp_path, monkeypatch, capsys):
+    path = tmp_path / "config.toml"
+    monkeypatch.setenv("NIGHTSHIFT_CONFIG", str(path))
+    text = """corrections = 1
+
+[repos."o/r"]  # the app
+test = "make test"
+agent_domains = [
+  "a.example",
+]
+
+[repos . 'o/second']
+test = "echo merge = true"
+merge = true  # as agreed
+
+[claude]
+model = "x"
+"""
+    path.write_text(text)
+    monkeypatch.setattr(cli.proc, "run", lambda *args, **kwargs: None)
+    assert cli.main(["automerge", "--", "o/second", "off"]) == 0 and "left for you" in capsys.readouterr().out
+    assert path.read_text() == text.replace("merge = true  #", "merge = false  #")
+    repos.automerge("o/second", True)
+    assert path.read_text() == text
+    repos.automerge("o/r", False)
+    assert path.read_text() == text.replace("# the app\n", "# the app\nmerge = false\n")
+    assert [r.merge for r in config.load().repos.values()] == [False, True]
+    with pytest.raises(ConfigError, match="is not in"):
+        repos.automerge("o/gone", False)
+    path.write_text(text := '[repos]\n"o/r" = { test = "true" }\n')
+    with pytest.raises(ConfigError, match="Change it in"):
+        repos.automerge("o/r", False)
+    assert path.read_text() == text
+    path.write_text('[repos."o/r"]\ntest = "true"')
+    repos.automerge("o/r", False)
+    assert not config.load().repos["o/r"].merge
+
+
+def test_a_repository_can_be_added_without_automatic_merging(tmp_path, monkeypatch):
+    monkeypatch.setenv("NIGHTSHIFT_CONFIG", str(tmp_path / "config.toml"))
+    monkeypatch.setattr(cli.proc, "run", lambda *args, **kwargs: None)
+    assert cli.main(["add", "--no-merge", "--", "o/site", "true"]) == 0 == cli.main(["add", "o/r", "true"])
+    assert [r.merge for r in config.load().repos.values()] == [False, True]
