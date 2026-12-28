@@ -150,14 +150,14 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, p
         val selected = column?.takeIf { it in lists } ?: lists.firstOrNull { it != Column.MERGED && shown.any { item -> item.column == it } } ?: Column.OPEN
         // At most one action stands out: a reply that is being written, then what can be merged, then the run.
         val next = (waiting.firstOrNull { it.question && it.key == answering } ?: waiting.firstOrNull { it.ready })?.key
-        val needsModel = state.error?.let { "review_model" in it || "second model" in it } == true
+        val needsModel = state.error?.let { "review_model" in it || "model for reviews" in it } == true
         // Not part of the list: the card whose button was tapped may be far down.
         if (state.error != null || state.message != null) Column(
             modifier = Modifier.fillMaxWidth().heightIn(max = 200.dp).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            // An agent needs a second model to review its own work.
+            // An agent needs a model to review its own work.
             if (needsModel) TextButton(onClick = { onNavigate(SettingsPage.NIGHTSHIFT.title) }) { Text("Choose models") }
             if (state.error != null && board != null) Quiet("The values below are older.")
             state.message?.let { Quiet(it) }
@@ -273,7 +273,7 @@ private fun RunCard(board: NightshiftBoard, acting: Boolean, mayStandOut: Boolea
                     shortage.reviews -> vm.choose(board.implementer, free.id)
                     else -> vm.choose(free.id, board.reviewer)
                 }
-            }) { Text(if (needsModel) "Choose a second model for ${free.label}" else "Let ${free.label} ${if (shortage.reviews) "review" else "implement"}") }
+            }) { Text(if (needsModel) "Choose a model for reviews by ${free.label}" else "Let ${free.label} ${if (shortage.reviews) "review" else "implement"}") }
         }
     }
     val loggedOut = board.loggedOut
