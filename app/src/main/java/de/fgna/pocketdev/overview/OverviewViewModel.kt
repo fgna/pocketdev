@@ -298,6 +298,7 @@ class OverviewViewModel(application: Application) : AndroidViewModel(application
             pullRequests = check?.pullRequests, issues = check?.issues,
             pullRequestsUrl = web?.let { "$it/pulls" }, issuesUrl = web?.let { "$it/issues" },
             checkedAtMs = check?.atMs, error = problem, godot = probe?.godot,
+            incomingPullRequests = probe?.incomingPullRequests.orEmpty(),
         )
     }
 

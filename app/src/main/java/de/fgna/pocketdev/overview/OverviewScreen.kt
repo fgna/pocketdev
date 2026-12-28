@@ -48,6 +48,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.Lifecycle
@@ -371,12 +372,33 @@ internal fun StatusSteps(project: ProjectOverview) {
     if (!project.checking) project.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
     project.steps?.let { steps ->
         StepLine("Sync", steps.sync, project.error != null)
+        IncomingPullRequests(project)
         steps.server?.let { StepLine("Server", it, project.error != null) }
         if (project.apps.isNotEmpty()) Unit else if (project.android) {
             StepLine("Build", steps.build, project.error != null)
             StepLine("Install", steps.install, project.error != null)
         } else {
             StepLine("APK", steps.build, false)
+        }
+    }
+}
+
+/** A short preview beside the commit summary; longer lists stay behind one tap. */
+@Composable
+private fun IncomingPullRequests(project: ProjectOverview) {
+    val pulls = project.incomingPullRequests
+    if (pulls.isEmpty()) return
+    val context = LocalContext.current
+    var expanded by rememberSaveable(project.projectId, pulls) { mutableStateOf(false) }
+    Column {
+        (if (expanded) pulls else pulls.take(2)).forEach { pull ->
+            val url = project.pullRequestsUrl?.removeSuffix("/pulls")?.let { "$it/pull/${pull.number}" }
+            QuietButton(onClick = { url?.let { open(context, it) } }, enabled = url != null) {
+                Text("#${pull.number} · ${pull.title}", style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (pulls.size > 2) QuietButton(onClick = { expanded = !expanded }) {
+            Text(if (expanded) "Show fewer pull requests" else "Show all ${pulls.size} pull requests")
         }
     }
 }

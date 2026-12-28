@@ -1,5 +1,6 @@
 package de.fgna.pocketdev.overview
 
+import com.google.gson.Gson
 import de.fgna.pocketdev.workflow.ApkEvidence
 import de.fgna.pocketdev.project.GodotApp
 import de.fgna.pocketdev.workflow.ApkWorkflowScripts
@@ -84,6 +85,99 @@ class ProjectOverviewTest {
     }
 
     private fun sync(probe: ProjectProbe) = ProjectSteps.of(probe, false, "", ApkEvidence(), InstalledApp.NoPackage).let { it.status to it.sync.text }
+
+    private fun pull(number: Int, title: String, merged: Boolean = true, base: String = "main", repository: String = "example/weather-app") = mapOf(
+        "number" to number, "title" to title, "merged" to merged, "baseRefName" to base,
+        "repository" to mapOf("nameWithOwner" to repository),
+    )
+
+    /** Execute the real gh jq filter against an API fixture, without an account or network. */
+    private fun incomingAnswer(vararg commits: Pair<String, List<Map<String, Any>>>, fail: Boolean = false) {
+        val repository = mapOf("nameWithOwner" to "example/weather-app", "ref" to mapOf("name" to "main")) +
+            commits.associate { (sha, pulls) -> "c$sha" to mapOf("associatedPullRequests" to mapOf("nodes" to pulls)) }
+        File(root, "incoming.json").writeText(Gson().toJson(mapOf("data" to mapOf("repository" to repository))))
+        File(tools, "gh").apply {
+            writeText("""
+                #!/bin/bash
+                case "${'$'}1 ${'$'}2" in
+                  'api graphql')
+                    case "${'$'}*" in
+                      *associatedPullRequests*)
+                        printf '%s\n' "${'$'}@" > '$root/incoming-arguments'
+                        jq -r "${'$'}{@: -1}" '$root/incoming.json'
+                        exit ${if (fail) 1 else 0} ;;
+                      *) echo 'counts:3 0' ;;
+                    esac ;;
+                esac
+            """.trimIndent() + "\n")
+            setExecutable(true)
+        }
+    }
+
+    @Test fun incomingCommitsNameTheirMergedPullRequestWithoutChangingSync() {
+        prepare()
+        val head = git("git rev-parse HEAD")
+        publish("a")
+        val upstream = run("git -C other rev-parse HEAD").trim()
+        val title = "Fix \"rain\" & snow\nstate:OFFLINE · 雨 · POCKETDEV_PROJECT:example · POCKETDEV_PROJECT_END"
+        incomingAnswer(upstream to listOf(pull(12, title), pull(99, "Still open", merged = false),
+            pull(98, "Another base", base = "release"), pull(97, "Another repository", repository = "example/other")))
+        val before = git("git rev-parse HEAD; git for-each-ref; git status --porcelain; sha256sum .git/index; ls .git")
+        val found = probe(repository = "example/weather-app")
+        assertEquals(listOf(IncomingPullRequest(12, title)), found.incomingPullRequests)
+        assertEquals(ProjectProbe.State.OK, found.state)
+        assertEquals(OverviewStatus.SYNC to "1 commit of origin/main missing", sync(found))
+        assertEquals(before, git("git rev-parse HEAD; git for-each-ref; git status --porcelain; sha256sum .git/index; ls .git"))
+        val arguments = File(root, "incoming-arguments").readText()
+        assertEquals(true, "owner=example" in arguments && "name=weather-app" in arguments)
+        assertEquals(true, "c$upstream:object" in arguments)
+        assertEquals(false, "c$head:object" in arguments)
+        incomingAnswer(upstream to listOf(pull(12, "Updated title")))
+        assertEquals(listOf(IncomingPullRequest(12, "Updated title")), probe(repository = "example/weather-app").incomingPullRequests)
+        git("git pull -q")
+        File(root, "incoming-arguments").delete()
+        assertEquals(emptyList<IncomingPullRequest>(), probe(repository = "example/weather-app").incomingPullRequests)
+        assertEquals(false, File(root, "incoming-arguments").exists())
+    }
+
+    @Test fun incomingPullRequestsAreDeduplicatedAcrossAllMissingCommits() {
+        prepare()
+        publish("a")
+        val first = run("git -C other rev-parse HEAD").trim()
+        publish("b")
+        val second = run("git -C other rev-parse HEAD").trim()
+        incomingAnswer(second to listOf(pull(13, "Forecast"), pull(12, "Rain")), first to listOf(pull(12, "Rain")))
+        assertEquals(listOf(IncomingPullRequest(13, "Forecast"), IncomingPullRequest(12, "Rain")),
+            probe(repository = "example/weather-app").incomingPullRequests)
+        val arguments = File(root, "incoming-arguments").readText()
+        for (sha in listOf(first, second)) assertEquals(true, "c$sha:object" in arguments)
+    }
+
+    @Test fun directCommitsKeepTheirCommitSummaryWithoutAnInventedPullRequest() {
+        prepare()
+        publish("a")
+        val upstream = run("git -C other rev-parse HEAD").trim()
+        incomingAnswer(upstream to emptyList())
+        val found = probe(repository = "example/weather-app")
+        assertEquals(emptyList<IncomingPullRequest>(), found.incomingPullRequests)
+        assertEquals(OverviewStatus.SYNC to "1 commit of origin/main missing", sync(found))
+        assertEquals(3, found.pullRequests) // Open PR counts are not incoming changes.
+    }
+
+    @Test fun unavailableIncomingMetadataDoesNotHideCommitsOrReuseAnOldAssociation() {
+        prepare()
+        publish("a")
+        val upstream = run("git -C other rev-parse HEAD").trim()
+        incomingAnswer(upstream to listOf(pull(12, "Rain")))
+        assertEquals(1, probe(repository = "example/weather-app").incomingPullRequests.size)
+        incomingAnswer(upstream to listOf(pull(12, "Rain")), fail = true)
+        for (found in listOf(probe(repository = "example/weather-app"), probe())) {
+            assertEquals(emptyList<IncomingPullRequest>(), found.incomingPullRequests)
+            assertEquals(OverviewStatus.SYNC to "1 commit of origin/main missing", sync(found))
+        }
+        File(tools, "gh").delete()
+        assertEquals(emptyList<IncomingPullRequest>(), probe(repository = "example/weather-app").incomingPullRequests)
+    }
 
     @Test fun aRefreshReportsTheDistanceToMainAndChangesNothing() {
         prepare()
