@@ -312,10 +312,10 @@ class NightshiftTest {
             repository = "example/weather-app", number = 42, question = false,
             title = "Keep a long issue title readable when the stopped card is shown on a narrow phone screen",
             note = "Tests failed.\nThe parser rejected the input.\nThe full diagnostic remains available in the details.",
-            model = "test-model", minutes = 19, used = 4.0, labels = listOf("enhancement"), next = true,
+            model = "test-model", minutes = 19, used = 4.0, labels = listOf("enhancement"),
             url = "https://github.com/example/weather-app/issues/42", pullUrl = "https://github.com/example/weather-app/pull/43",
         )
-        val metadata = "weather-app · Issue #42 · next · 19 min · test-model · about 4 % of the week · enhancement"
+        val metadata = "weather-app · Issue #42 · 19 min · test-model · about 4 % of the week · enhancement"
         var acting by androidx.compose.runtime.mutableStateOf(false)
         val model = NightshiftViewModel(app)
         ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
@@ -444,7 +444,7 @@ class NightshiftTest {
                     assertEquals("me/app", body.getString("repo"))
                     assertEquals(index + 2, body.getInt("number"))
                     assertTrue(body.getBoolean("queued"))
-                    assertFalse(body.getBoolean("next"))
+                    assertFalse(body.has("next"))
                     assertEquals(if (index == 0) "" else hint, body.getString("answer"))
                 }
             }
