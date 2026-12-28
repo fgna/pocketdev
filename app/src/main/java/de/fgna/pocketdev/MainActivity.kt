@@ -137,6 +137,9 @@ fun PocketDevApp(
                 onSaveServer = { withLanPermission { vm.saveEditor() } },
                 onSaveForgejo = vm::connectRepositories,
                 onTestForgejo = vm::testForgejo,
+                onAddProject = vm::openQuickImport,
+                onCheckProject = { withLanPermission { vm.checkProjectReadiness(it) } },
+                onGitHosting = { vm.closeSetup(); onNavigate(SettingsPage.GIT.title) },
                 onFinish = vm::closeSetup,
             ) else if (state.editorOpen) ServerEditorPage(
                 state = state, onChange = vm::updateEditor, onDismiss = vm::closeEditor,
@@ -197,6 +200,9 @@ fun PocketDevApp(
                     SettingsPage.GIT -> GitHostingPage(
                         gitHub = {
                             val access by vm.gitHubKeys.state.collectAsState()
+                            state.project?.takeIf { it.provider == GitProvider.GitHub && it.githubRepository.isNotBlank() }?.let {
+                                ProjectReadinessCard(state, { id -> withLanPermission { vm.checkProjectReadiness(id) } })
+                            }
                             GitHubServers(
                                 state, access,
                                 onCheck = { withLanPermission { vm.gitHubKeys.check(it) } },
@@ -321,6 +327,7 @@ fun PocketDevApp(
                 onAdd = vm::importRepository,
                 onAdvanced = { provider ->
                     vm.closeQuickImport()
+                    if (state.setupOpen) vm.closeSetup()
                     vm.openNewProjectEditor(provider)
                 },
                 onDismiss = vm::closeQuickImport,

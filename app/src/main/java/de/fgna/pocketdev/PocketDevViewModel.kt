@@ -49,6 +49,7 @@ import de.fgna.pocketdev.project.GodotApp
 import de.fgna.pocketdev.project.GradleWrapper
 import de.fgna.pocketdev.project.ImportProblem
 import de.fgna.pocketdev.project.QuickImport
+import de.fgna.pocketdev.project.ProjectReadiness
 import de.fgna.pocketdev.project.RepositorySettings
 import de.fgna.pocketdev.project.ActionProfile
 import de.fgna.pocketdev.project.ActionProfileTemplates
@@ -211,6 +212,7 @@ data class PocketDevState(
     val gitKeyUnlockServerId: String? = null,
     val pendingProjectCreate: ProjectCreateRequest? = null,
     val repositories: RepositorySettings = RepositorySettings(),
+    val projectReadiness: Map<String, ProjectReadiness> = emptyMap(),
     val quickImportOpen: Boolean = false,
     val quickImportBusy: Boolean = false,
     val quickImportProblem: ImportProblem? = null,
@@ -736,6 +738,49 @@ class PocketDevViewModel(
         }
     }
 
+
+    fun checkProjectReadiness(projectId: String) {
+        val state = _state.value
+        val project = state.projects.firstOrNull { it.id == projectId } ?: return
+        if (project.provider != GitProvider.GitHub || project.githubRepository.isBlank()) return
+        val profile = state.server(project.serverId)
+        val secret = profile?.let { repository.loadSecret(it.id) }
+        if (profile == null || secret.isNullOrBlank()) {
+            updateState { it.copy(projectReadiness = it.projectReadiness + (projectId to ProjectReadiness())) }
+            return
+        }
+        if (state.projectReadiness[projectId]?.checking == true) return
+        updateState { it.copy(projectReadiness = it.projectReadiness + (projectId to ProjectReadiness(checking = true))) }
+        viewModelScope.launch {
+            val result = try {
+                withTimeoutOrNull(30_000) {
+                    var output = ""
+                    var completed = false
+                    executor.execute(
+                        profile, secret, ProjectReadiness.command(project),
+                        commandId = "readiness-${UUID.randomUUID()}", interactiveSudo = false,
+                    ).trackConnection(profile).collect { event ->
+                        when (event) {
+                            is CommandEvent.Output -> if (event.stream == OutputStreamKind.STDOUT) output += event.text
+                            is CommandEvent.Completed -> completed = event.exitCode == 0
+                            else -> Unit
+                        }
+                    }
+                    if (completed) ProjectReadiness.parse(output) else ProjectReadiness()
+                } ?: ProjectReadiness()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                ProjectReadiness()
+            }
+            updateState {
+                // Results belong to the exact project and server that were checked.
+                if (it.projects.firstOrNull { p -> p.id == projectId } != project || it.server(profile.id) != profile) {
+                    it.copy(projectReadiness = it.projectReadiness - projectId)
+                } else it.copy(projectReadiness = it.projectReadiness + (projectId to result))
+            }
+        }
+    }
 
     fun openQuickImport() = updateState { it.copy(quickImportOpen = true, quickImportProblem = null) }
 

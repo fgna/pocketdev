@@ -164,7 +164,7 @@ internal fun GitHostingPage(
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     PocketDevPage(
         SettingsPage.GIT.title, onBack = { if (!form.busy) dismiss() },
-        // GitHub needs none: its buttons work at once.
+        // Forgejo edits are saved here; GitHub credentials stay on each server.
         buttons = if (!editing && !changed) null else ({
             OutlinedButton(enabled = !form.busy, onClick = dismiss) { Text("Cancel") }
             Button(enabled = changed && !form.busy, onClick = { form.submit(scope, saved, save, dismiss) }) {
@@ -200,6 +200,63 @@ internal fun GitHostingPage(
         if (saved.forgejo != null) {
             Text("Default for new projects", style = MaterialTheme.typography.titleMedium)
             ProviderPicker(saved, form.provider, !form.busy) { form.provider = it }
+        }
+    }
+}
+
+/** A selected GitHub project's prerequisites; checking never repairs or signs in. */
+@Composable
+internal fun ProjectReadinessCard(
+    state: PocketDevState,
+    onCheck: (String) -> Unit,
+    onGitHosting: (() -> Unit)? = null,
+) {
+    val selected = state.project ?: return
+    val project = state.projects.firstOrNull { it.id == selected.id } ?: selected
+    val server = state.servers.firstOrNull { it.id == project.serverId }
+    val readiness = state.projectReadiness[project.id]
+    val context = LocalContext.current
+    LaunchedEffect(project.id, project.remotePath, project.githubRepository, server) { onCheck(project.id) }
+    PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("GitHub project readiness", style = MaterialTheme.typography.titleMedium)
+            Text("${project.githubRepository} · ${server?.label ?: "Server unavailable"}", style = MaterialTheme.typography.bodyMedium)
+            Text(project.remotePath, style = MaterialTheme.typography.bodySmall)
+            Text("Read-only checks for Git access, PR checks and Nightshift prerequisites. Nightshift setup remains optional.", style = MaterialTheme.typography.bodySmall)
+            fun label(capability: Capability?, cli: Boolean = false): String = when {
+                readiness?.checking == true -> "Checking…"
+                capability == null -> "Not checked"
+                capability == Capability.READY -> if (cli) "Authenticated" else "Ready"
+                capability == Capability.NO_GIT -> "Missing Git"
+                capability == Capability.MISSING -> if (cli) "Missing gh" else "Checkout missing"
+                capability == Capability.WRONG_REPOSITORY -> "Origin does not match project"
+                capability == Capability.UNAUTHENTICATED -> "Not authenticated"
+                else -> "Unavailable — check server access and retry"
+            }
+            Text("Git checkout · ${label(readiness?.checkout)}")
+            Text("GitHub Git access · ${label(readiness?.gitAccess)}")
+            Text("GitHub CLI · ${label(readiness?.githubCli, cli = true)}")
+            if (readiness?.checking != true) {
+                if (readiness?.checkout == Capability.MISSING || readiness?.checkout == Capability.WRONG_REPOSITORY) {
+                    Text("Use More → Projects to edit the checkout path or import the repository again.", style = MaterialTheme.typography.bodySmall)
+                }
+                if (readiness?.checkout == Capability.NO_GIT) {
+                    Text("Install Git on this server yourself, then check again.", style = MaterialTheme.typography.bodySmall)
+                }
+                if (readiness?.githubCli == Capability.MISSING) {
+                    SelectionContainer { Text("Install GitHub CLI on this server yourself: https://cli.github.com/", style = MaterialTheme.typography.bodySmall) }
+                }
+                if (readiness?.githubCli == Capability.UNAUTHENTICATED) {
+                    Text("Sign in yourself on this server, then check again. Copying does not run the command.", style = MaterialTheme.typography.bodySmall)
+                    SelectionContainer { Text("gh auth login --hostname github.com --web", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) }
+                    QuietButton(onClick = { copyText(context, "gh auth login --hostname github.com --web") }) { Text("Copy login command") }
+                }
+            }
+            Text("Terminal and Files work without GitHub CLI.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                QuietButton(enabled = readiness?.checking != true, onClick = { onCheck(project.id) }) { Text("Check readiness") }
+                if (onGitHosting != null) QuietButton(onClick = onGitHosting) { Text("Git hosting settings") }
+            }
         }
     }
 }

@@ -17,11 +17,9 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -46,8 +44,8 @@ import de.fgna.pocketdev.project.RepositorySettings
 import de.fgna.pocketdev.ssh.AuthMode
 import de.fgna.pocketdev.ui.PocketDevHairlineSurface
 import de.fgna.pocketdev.ui.QuietButton
+import de.fgna.pocketdev.ui.SuggestedButton
 import java.util.Date
-import kotlinx.coroutines.launch
 
 /** Guided first-time setup. Every step can be skipped, retried and reopened without losing saved values. */
 @Composable
@@ -57,9 +55,14 @@ internal fun SetupWizard(
     onSaveServer: () -> Unit,
     onSaveForgejo: suspend (RepositorySettings, String?) -> String?,
     onTestForgejo: () -> Unit,
+    onAddProject: () -> Unit,
+    onCheckProject: (String) -> Unit,
+    onGitHosting: () -> Unit,
     onFinish: () -> Unit,
 ) {
     var step by rememberSaveable { mutableIntStateOf(0) }
+    var showForgejo by rememberSaveable { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     BackHandler { if (step > 0) step = 0 else onFinish() }
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 16.dp)) {
         Row(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -78,39 +81,40 @@ internal fun SetupWizard(
                 SshProfileFields(state.editor, state.keepsStoredSecret, onEditor)
                 ServiceStatusRow("SSH server", sshStatus)
             } else {
-                Text("Forgejo (optional)", style = MaterialTheme.typography.titleLarge)
-                Text("Only for projects on your own Forgejo server. GitHub projects need no setup here.", style = MaterialTheme.typography.bodyMedium)
-                ForgejoFields(forgejo, state.hasForgejoToken)
-                ServiceStatusRow("Forgejo", state.forgejoStatus)
+                Text("First project (optional)", style = MaterialTheme.typography.titleLarge)
+                Text("SSH is enough for terminal and file transfers. Add or import a project to prepare Git-based delivery; you can also do this later under More → Projects.", style = MaterialTheme.typography.bodyMedium)
+                SuggestedButton(state.projects.isEmpty(), onClick = onAddProject, enabled = sshStatus.state == CheckState.OK) {
+                    Text("Add or import project")
+                }
+                if (state.project?.provider == GitProvider.GitHub && !state.project.githubRepository.isBlank()) {
+                    ProjectReadinessCard(state, onCheckProject, onGitHosting)
+                }
+                QuietButton(onClick = { showForgejo = !showForgejo }) { Text("Forgejo (optional)") }
+                if (showForgejo) {
+                    Text("Only for projects on your own Forgejo server.", style = MaterialTheme.typography.bodyMedium)
+                    ForgejoFields(forgejo, state.hasForgejoToken)
+                    ServiceStatusRow("Forgejo", state.forgejoStatus)
+                    QuietButton(enabled = !forgejo.busy && state.forgejoStatus.state != CheckState.CHECKING, onClick = {
+                        if (!forgejo.changed(state.repositories) && state.repositories.forgejo != null) onTestForgejo()
+                        else forgejo.submit(scope, state.repositories, onSaveForgejo) {}
+                    }) { Text(if (forgejo.busy) "Checking…" else "Save and test Forgejo") }
+                }
             }
         }
         if (step == 0) state.editor.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        val scope = rememberCoroutineScope()
-        val checking = if (step == 0) sshStatus.state == CheckState.CHECKING
-            else forgejo.busy || state.forgejoStatus.state == CheckState.CHECKING
-        val connected = if (step == 0) sshStatus.state == CheckState.OK && state.editor.secret.isEmpty()
-            else state.forgejoStatus.state == CheckState.OK && !forgejo.changed(state.repositories)
         Row(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (step > 0) TextButton(onClick = { step = 0 }) { Text("Back") }
             Spacer(modifier = Modifier.weight(1f))
-            val test: () -> Unit = {
-                if (step == 0) onSaveServer()
-                else if (!forgejo.changed(state.repositories) && state.repositories.forgejo != null) onTestForgejo()
-                else forgejo.submit(scope, state.repositories, onSaveForgejo) {}
-            }
-            val next: () -> Unit = { if (step == 0) step = 1 else onFinish() }
-            val nextLabel = when {
-                step == 0 -> if (state.profile == null) "Skip" else "Next"
-                state.repositories.forgejo == null -> "Skip"
-                else -> "Finish"
-            }
-            // The highlighted action is always the sensible next one.
-            if (connected) {
-                OutlinedButton(enabled = !checking, onClick = test) { Text("Test again") }
-                Button(onClick = next) { Text(nextLabel) }
+            if (step == 0) {
+                val checking = sshStatus.state == CheckState.CHECKING
+                val connected = sshStatus.state == CheckState.OK && state.editor.secret.isEmpty()
+                SuggestedButton(connected, onClick = { step = 1 }) { Text(if (state.profile == null) "Skip" else "Next") }
+                SuggestedButton(!connected, enabled = !checking, onClick = onSaveServer) {
+                    Text(if (checking) "Checking…" else if (connected) "Test again" else "Save and test")
+                }
             } else {
-                OutlinedButton(onClick = next) { Text(nextLabel) }
-                Button(enabled = !checking, onClick = test) { Text(if (checking) "Checking…" else "Save and test") }
+                SuggestedButton(state.projects.isNotEmpty() || sshStatus.state != CheckState.OK,
+                    enabled = !forgejo.busy, onClick = onFinish) { Text("Finish") }
             }
         }
     }
