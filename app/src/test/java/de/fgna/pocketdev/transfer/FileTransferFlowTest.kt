@@ -59,18 +59,32 @@ class FolderProvider : ContentProvider() {
                     putParcelable("uri", DocumentsContract.buildDocumentUriUsingTree(uri, "$id/$name"))
                 }
                 "android:deleteDocument" -> check(file(id).deleteRecursively())
+                "android:renameDocument" -> {
+                    if (!renameSupported) throw UnsupportedOperationException("Rename unsupported")
+                    val name = extras.getString(Document.COLUMN_DISPLAY_NAME)!!
+                    check(file(id).renameTo(File(file(id).parentFile, name)))
+                    putParcelable("uri", DocumentsContract.buildDocumentUriUsingTree(uri, id.substringBeforeLast('/') + "/" + name))
+                }
                 else -> error(method)
             }
         }
     }
-    override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor =
-        ParcelFileDescriptor.open(file(DocumentsContract.getDocumentId(uri)), ParcelFileDescriptor.parseMode(mode))
+    override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+        if (mode == "r") onRead?.invoke()
+        if (mode.contains("w")) onWrite?.invoke()
+        if (failWrites && mode.contains("w")) throw java.io.IOException("Phone storage is full. Free space and retry.")
+        return ParcelFileDescriptor.open(file(DocumentsContract.getDocumentId(uri)), ParcelFileDescriptor.parseMode(mode))
+    }
     override fun getType(uri: Uri): String? = null
     override fun insert(uri: Uri, values: ContentValues?): Uri? = null
     override fun update(uri: Uri, values: ContentValues?, selection: String?, arguments: Array<out String>?) = 0
     override fun delete(uri: Uri, selection: String?, arguments: Array<out String>?) = 0
 
     companion object {
+        var renameSupported = true
+        var onRead: (() -> Unit)? = null
+        var onWrite: (() -> Unit)? = null
+        var failWrites = false
         const val AUTHORITY = "de.fgna.pocketdev.test.folder"
         fun folder(context: Context) = File(context.filesDir, "phone").apply { mkdirs() }
     }
@@ -91,6 +105,10 @@ class FileTransferFlowTest {
     private val phone get() = FolderProvider.folder(app)
 
     @Before fun prepare() {
+        FolderProvider.renameSupported = true
+        FolderProvider.onRead = null
+        FolderProvider.onWrite = null
+        FolderProvider.failWrites = false
         FakeAndroidKeyStore.install()
         Robolectric.setupContentProvider(FolderProvider::class.java, FolderProvider.AUTHORITY)
     }
@@ -141,16 +159,192 @@ class FileTransferFlowTest {
         vm.toggleServerFile(name)
         vm.downloadSelected()
         assertNull(vm.finish().error)
-        assertEquals("from server", File(phone, name).readText())
-        assertEquals(listOf(name), phone.list()!!.toList())
+        assertEquals("from phone", File(phone, name).readText())
+        val copyName = name.removeSuffix(".txt") + " (1).txt"
+        assertEquals("from server", File(phone, copyName).readText())
+        assertEquals(setOf(name, copyName), phone.list()!!.toSet())
 
         vm.deleteServerFile(name)
         assertNull(vm.finish().error)
         assertFalse(File(server, name).exists())
         assertTrue(File(phone, name).exists())
-        vm.deletePhoneFile(vm.state.value.phoneFiles.single().uri)
+        vm.deletePhoneFile(vm.state.value.phoneFiles.first { it.name == name }.uri)
         assertNull(vm.finish().error)
         assertFalse(File(phone, name).exists())
+    }
+
+    @Test fun pickerAndDropImportsAreCopiedBeforePermissionIsReleasedAndUploadTogether() = LocalSshd().use { sshd ->
+        val vm = connect(sshd)
+        File(phone, "one.txt").writeText("one")
+        File(phone, "two.txt").writeText("two")
+        vm.refresh()
+        vm.finish()
+        var released = false
+        var reads = 0
+        FolderProvider.onRead = { assertFalse("Source grant must outlive reading", released); reads++ }
+        try {
+            vm.receiveFiles(vm.state.value.phoneFiles.map { Uri.parse(it.uri) }) {
+                assertEquals(2, reads)
+                released = true
+            }
+            assertNull(vm.finish().error)
+        } finally { FolderProvider.onRead = null }
+        assertTrue(released)
+        assertEquals(2, vm.state.value.pendingUploads.size)
+        // A temporary source grant may disappear as soon as the import finishes.
+        phone.listFiles()!!.forEach { it.delete() }
+        vm.uploadPending()
+        assertNull(vm.finish().error)
+        val server = File(sshd.home, "Downloads/PocketDevTransfer")
+        assertEquals("one", File(server, "one.txt").readText())
+        assertEquals("two", File(server, "two.txt").readText())
+        assertTrue(vm.state.value.pendingUploads.isEmpty())
+    }
+
+    @Test fun filesWithTheSameNameFromDifferentProvidersOrFoldersStayDistinct() = LocalSshd().use { sshd ->
+        val vm = connect(sshd)
+        listOf("first", "second").forEach { folder ->
+            File(phone, folder).mkdirs()
+            File(phone, "$folder/same.txt").writeText(folder)
+        }
+        val uris = listOf("first", "second").map {
+            DocumentsContract.buildDocumentUri(FolderProvider.AUTHORITY, "root/$it/same.txt")
+        }
+        vm.receiveFiles(uris)
+        assertNull(vm.finish().error)
+        vm.uploadPending()
+        assertNull(vm.finish().error)
+        val server = File(sshd.home, "Downloads/PocketDevTransfer")
+        assertEquals("first", File(server, "same.txt").readText())
+        assertEquals("second", File(server, "same (1).txt").readText())
+    }
+
+    @Test fun batchUploadKeepsExistingFilesAndDoesNotLeavePartialFiles() = LocalSshd().use { sshd ->
+        val vm = connect(sshd)
+        val server = File(sshd.home, "Downloads/PocketDevTransfer")
+        File(server, "same.txt").writeText("existing")
+        File(phone, "same.txt").writeText("new")
+        File(phone, "other.txt").writeText("other")
+        vm.refresh()
+        vm.finish().phoneFiles.forEach { vm.togglePhoneFile(it.uri) }
+        vm.uploadSelected()
+        assertNull(vm.finish().error)
+        assertEquals("existing", File(server, "same.txt").readText())
+        assertEquals("new", File(server, "same (1).txt").readText())
+        assertEquals("other", File(server, "other.txt").readText())
+        assertEquals(3, server.list()!!.size)
+    }
+
+    @Test fun foldersOpenAndUpReturnsToTheSameParentWithoutOldSelections() = LocalSshd().use { sshd ->
+        val vm = connect(sshd)
+        val server = File(sshd.home, "Downloads/PocketDevTransfer")
+        File(server, "child").mkdirs()
+        File(server, "child/server.txt").writeText("server")
+        File(phone, "child").mkdirs()
+        File(phone, "child/phone.txt").writeText("phone")
+        vm.refresh()
+        vm.finish()
+        vm.openServerFolder("child")
+        assertEquals(listOf("server.txt"), vm.finish().serverFiles.map { it.name })
+        vm.toggleServerFile("server.txt")
+        vm.serverUp()
+        assertTrue(vm.finish().selectedServerFiles.isEmpty())
+        assertEquals(server.path, vm.state.value.resolvedServerPath)
+        vm.openPhoneFolder(vm.state.value.phoneFiles.single().uri)
+        assertEquals(listOf("phone.txt"), vm.finish().phoneFiles.map { it.name })
+        vm.phoneUp()
+        assertEquals(listOf("child"), vm.finish().phoneFiles.map { it.name })
+    }
+
+    @Test fun failedPhoneSaveRemovesPartialFileAndCanRetry() = LocalSshd().use { sshd ->
+        val vm = connect(sshd)
+        val server = File(sshd.home, "Downloads/PocketDevTransfer")
+        File(server, "one.txt").writeText("complete")
+        vm.refresh()
+        vm.finish()
+        vm.toggleServerFile("one.txt")
+        FolderProvider.failWrites = true
+        try {
+            vm.downloadSelected()
+            assertNotNull(vm.finish().error)
+            assertTrue(phone.list()!!.isEmpty())
+            assertTrue(vm.state.value.canRetry)
+        } finally { FolderProvider.failWrites = false }
+        vm.retryTransfer()
+        assertNull(vm.finish().error)
+        assertEquals("complete", File(phone, "one.txt").readText())
+    }
+
+    @Test fun cancelUploadKeepsSelectionAndRetryFinishesWithoutAnActiveTransferLeak() = LocalSshd().use { sshd ->
+        val vm = connect(sshd)
+        File(phone, "one.txt").writeText("one")
+        vm.refresh()
+        vm.finish().phoneFiles.forEach { vm.togglePhoneFile(it.uri) }
+        FolderProvider.onRead = { vm.cancelTransfer() }
+        try {
+            vm.uploadSelected()
+            val cancelled = vm.finish()
+            assertNull(cancelled.error)
+            assertTrue(cancelled.message.orEmpty().contains("cancelled"))
+            assertTrue(cancelled.canRetry)
+            assertEquals(1, cancelled.selectedPhoneFiles.size)
+            assertEquals(0, TransferActivityRegistry.activeCount())
+            assertFalse(File(app.cacheDir, "transfer").exists())
+        } finally { FolderProvider.onRead = null }
+        vm.retryTransfer()
+        assertNull(vm.finish().error)
+        assertEquals("one", File(sshd.home, "Downloads/PocketDevTransfer/one.txt").readText())
+    }
+
+    @Test fun cancellingSecondPhoneSaveRetriesOnlyTheRemainingFile() = LocalSshd().use { sshd ->
+        val vm = connect(sshd)
+        val server = File(sshd.home, "Downloads/PocketDevTransfer")
+        File(server, "one.txt").writeText("one")
+        File(server, "two.txt").writeText("two")
+        vm.refresh()
+        vm.finish().serverFiles.forEach { vm.toggleServerFile(it.name) }
+        var writes = 0
+        FolderProvider.onWrite = { if (++writes == 2) vm.cancelTransfer() }
+        try {
+            vm.downloadSelected()
+            assertTrue(vm.finish().message.orEmpty().contains("cancelled"))
+            assertEquals(setOf("two.txt"), vm.state.value.selectedServerFiles)
+            assertEquals(listOf("one.txt"), phone.list()!!.toList())
+        } finally { FolderProvider.onWrite = null }
+        vm.retryTransfer()
+        assertNull(vm.finish().error)
+        assertEquals(setOf("one.txt", "two.txt"), phone.list()!!.toSet())
+        assertEquals("two", File(phone, "two.txt").readText())
+    }
+
+    @Test fun cancelledNetworkUploadCleansRemotePartialFile() = LocalSshd().use { sshd ->
+        val source = File(phone, "large.bin").apply { writeBytes(ByteArray(500_000) { 42 }) }
+        val remote = File(sshd.home, "transfer")
+        var cancelled = false
+        kotlinx.coroutines.runBlocking {
+            try {
+                SshFileTransferClient().upload(sshd.profile, sshd.clientKey, remote.path, listOf(source),
+                    checkCancelled = { if (cancelled) throw java.io.IOException("cancelled") },
+                ) { _, _, progress -> if (progress.contains("bytes")) cancelled = true }
+                fail("Expected cancellation")
+            } catch (expected: java.io.IOException) { assertTrue(cancelled) }
+        }
+        assertTrue(remote.list()!!.isEmpty())
+    }
+
+    @Test fun downloadsStillWorkWithAProviderThatCannotRename() = LocalSshd().use { sshd ->
+        val vm = connect(sshd)
+        File(sshd.home, "Downloads/PocketDevTransfer/one.txt").writeText("one")
+        vm.refresh()
+        vm.finish()
+        vm.toggleServerFile("one.txt")
+        FolderProvider.renameSupported = false
+        try {
+            vm.downloadSelected()
+            assertNull(vm.finish().error)
+            assertEquals(listOf("one.txt"), phone.list()!!.toList())
+            assertEquals("one", File(phone, "one.txt").readText())
+        } finally { FolderProvider.renameSupported = true }
     }
 
     @Test fun downloadNeverReplacesAFolder() = LocalSshd().use { sshd ->

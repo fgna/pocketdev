@@ -20,6 +20,11 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class PhoneTransferFile(
     val name: String,
@@ -35,6 +40,12 @@ data class FileTransferState(
     val serverPath: String = SshFileTransferClient.DEFAULT_SERVER_PATH,
     val resolvedServerPath: String? = null,
     val phoneTreeUri: String? = null,
+    val phoneDirectoryUri: String? = null,
+    val phonePath: String = "No folder selected",
+    val phoneParents: List<String> = emptyList(),
+    val pendingUploads: List<PhoneTransferFile> = emptyList(),
+    val canCancel: Boolean = false,
+    val canRetry: Boolean = false,
     val serverFiles: List<RemoteTransferFile> = emptyList(),
     val phoneFiles: List<PhoneTransferFile> = emptyList(),
     val selectedServerFiles: Set<String> = emptySet(),
@@ -49,9 +60,14 @@ class FileTransferViewModel(application: Application) : AndroidViewModel(applica
     private val profileRepository = SshProfileRepository(application)
     private val prefs = application.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val client = SshFileTransferClient()
+    private val cancelled = AtomicBoolean(false)
+    private var retry: (() -> Unit)? = null
+    private val incoming = File(application.cacheDir, "incoming")
+    /** Prepared files are listed only in memory, so nothing can use the copies of an earlier session anymore. */
+    private val clearLeftovers = viewModelScope.launch(Dispatchers.IO) { incoming.deleteRecursively() }
 
     private val _state = MutableStateFlow(
-        withServer(FileTransferState(phoneTreeUri = prefs.getString(KEY_PHONE_TREE, null)), prefs.getString(KEY_SERVER, null)),
+        withServer(FileTransferState(phoneTreeUri = prefs.getString(KEY_PHONE_TREE, null), phonePath = prefs.getString(KEY_PHONE_LABEL, null) ?: "No folder selected"), prefs.getString(KEY_SERVER, null)),
     )
     val state: StateFlow<FileTransferState> = _state.asStateFlow()
 
@@ -73,51 +89,163 @@ class FileTransferViewModel(application: Application) : AndroidViewModel(applica
 
     fun selectServer(id: String) {
         if (_state.value.busy || _state.value.serverId == id) return
+        retry = null
         prefs.edit().putString(KEY_SERVER, id).apply()
-        _state.update { withServer(it, id).copy(message = null, error = null) }
+        _state.update { withServer(it, id).copy(message = null, error = null, canRetry = false) }
         refresh()
     }
 
     fun setServerPath(value: String) {
+        if (_state.value.busy) return
         _state.update { it.copy(serverPath = value, message = null, error = null) }
     }
 
     fun saveServerPath() {
+        if (_state.value.busy) return
+        retry = null
         val value = _state.value.serverPath.trim().ifBlank { SshFileTransferClient.DEFAULT_SERVER_PATH }
         prefs.edit().putString(pathKey(_state.value.serverId), value).apply()
         _state.update {
             // Files of the previous directory must not stay selectable if the new one cannot be opened.
             it.copy(
                 serverPath = value, resolvedServerPath = null, serverFiles = emptyList(), selectedServerFiles = emptySet(),
-                message = "Server transfer directory saved.", error = null,
+                message = "Server transfer directory opened.", error = null, canRetry = false,
             )
         }
         refresh()
     }
 
     fun setPhoneTree(uri: Uri) {
+        if (_state.value.busy) return
+        retry = null
         val root = usablePhoneRoot(uri)
         if (root == null) {
             reportPhoneFolderError("PocketDev cannot read and write this folder. Please choose another folder and confirm 'Use this folder'.")
             return
         }
-        prefs.edit().putString(KEY_PHONE_TREE, uri.toString()).apply()
+        prefs.edit().putString(KEY_PHONE_TREE, uri.toString()).putString(KEY_PHONE_LABEL, root.name ?: "Selected folder").apply()
         _state.update {
             it.copy(
-                phoneTreeUri = uri.toString(),
-                selectedPhoneFiles = emptySet(),
-                message = "Phone transfer directory selected.",
+                phoneTreeUri = uri.toString(), phoneDirectoryUri = uri.toString(),
+                phonePath = root.name ?: "Selected folder", phoneParents = emptyList(),
+                phoneFiles = emptyList(), selectedPhoneFiles = emptySet(),
+                message = "Phone transfer directory selected.", canRetry = false,
                 error = null,
             )
         }
         refreshPhoneFiles()
     }
 
+    fun openServerFolder(name: String) {
+        if (_state.value.busy || _state.value.serverFiles.none { it.name == name && it.directory }) return
+        setServerPath("${listedServerPath().trimEnd('/')}/${transferName(name)}")
+        saveServerPath()
+    }
+
+    fun serverUp() {
+        if (_state.value.busy) return
+        val path = _state.value.resolvedServerPath ?: return
+        setServerPath(path.substringBeforeLast('/').ifEmpty { "/" })
+        saveServerPath()
+    }
+
+    fun openPhoneFolder(uri: String) {
+        val current = _state.value
+        if (current.busy) return
+        val folder = current.phoneFiles.firstOrNull { it.uri == uri && it.directory } ?: return
+        retry = null
+        _state.update { it.copy(phoneDirectoryUri = uri, phoneParents = it.phoneParents + (it.phoneDirectoryUri ?: it.phoneTreeUri!!),
+            phonePath = "${it.phonePath}/${folder.name}", phoneFiles = emptyList(), selectedPhoneFiles = emptySet(), canRetry = false) }
+        refreshPhoneFiles()
+    }
+
+    fun phoneUp() {
+        val current = _state.value
+        if (current.busy || current.phoneParents.isEmpty()) return
+        retry = null
+        _state.update { it.copy(phoneDirectoryUri = it.phoneParents.last(), phoneParents = it.phoneParents.dropLast(1),
+            phonePath = it.phonePath.substringBeforeLast('/'), phoneFiles = emptyList(), selectedPhoneFiles = emptySet(), canRetry = false) }
+        refreshPhoneFiles()
+    }
+
+    fun selectAllServer() {
+        if (!_state.value.busy) _state.update { it.copy(selectedServerFiles = it.serverFiles.filterNot { f -> f.directory }.map { f -> f.name }.toSet()) }
+    }
+
+    fun selectAllPhone() {
+        if (!_state.value.busy) _state.update { it.copy(selectedPhoneFiles = it.phoneFiles.filterNot { f -> f.directory }.map { f -> f.uri }.toSet()) }
+    }
+
+    fun clearSelection() {
+        if (!_state.value.busy) _state.update { it.copy(selectedServerFiles = emptySet(), selectedPhoneFiles = emptySet()) }
+    }
+
+    /** Keep a drag grant until every stream has been copied; a later upload needs no source grant. */
+    fun receiveFiles(uris: List<Uri>, onConsumed: () -> Unit = {}) {
+        if (_state.value.busy) { onConsumed(); return }
+        retry = null
+        cancelled.set(false)
+        _state.update { it.copy(busy = true, canCancel = true, canRetry = false, error = null, message = null, progress = "Reading shared files…") }
+        viewModelScope.launch {
+            val activity = TransferActivityRegistry.begin()
+            val imported = mutableListOf<PhoneTransferFile>()
+            val directory = File(incoming, UUID.randomUUID().toString())
+            val result = try {
+                runCatchingIo {
+                    clearLeftovers.join()
+                    require(uris.isNotEmpty() && uris.all { it.scheme == "content" }) { "Drop files from a compatible app, or use Choose files." }
+                    val resolver = getApplication<Application>().contentResolver
+                    uris.distinct().forEachIndexed { index, uri ->
+                        checkCancelled()
+                        require(resolver.getType(uri) != DocumentsContract.Document.MIME_TYPE_DIR) { "Choose files inside the folder; folder transfers are not supported." }
+                        val source = DocumentFile.fromSingleUri(getApplication(), uri)
+                        require(source?.isDirectory != true) { "Choose files inside the folder; folder transfers are not supported." }
+                        val name = transferName(source?.name ?: error("Could not read the file name. Choose files again."))
+                        val target = File(directory, "$index/$name").apply { parentFile!!.mkdirs() }
+                        resolver.openInputStream(uri).use { input ->
+                            requireNotNull(input) { "Could not open $name. Choose files again." }
+                            target.outputStream().use { output -> copyFile(input, output, "Reading ${index + 1}/${uris.size} · $name") }
+                        }
+                        imported += PhoneTransferFile(name, target.length(), false, Uri.fromFile(target).toString())
+                    }
+                }
+            } finally {
+                onConsumed()
+                TransferActivityRegistry.end(activity)
+            }
+            if (result.isSuccess) {
+                _state.update { it.copy(busy = false, canCancel = false, progress = null, pendingUploads = it.pendingUploads + imported,
+                    message = "${imported.size} file(s) ready. Review the server destination, then upload.") }
+                refresh()
+            } else {
+                withContext(Dispatchers.IO) { directory.deleteRecursively() }
+                finishWithError(result.exceptionOrNull()!!)
+            }
+        }
+    }
+
+    fun discardPending() {
+        if (_state.value.busy) return
+        val files = _state.value.pendingUploads.map { File(Uri.parse(it.uri).path!!) }
+        _state.update { it.copy(pendingUploads = emptyList(), canRetry = false) }
+        viewModelScope.launch(Dispatchers.IO) { files.forEach { it.delete() } }
+    }
+
+    fun cancelTransfer() {
+        if (_state.value.canCancel) {
+            cancelled.set(true)
+            _state.update { it.copy(progress = "Cancelling after the current I/O returns…", canCancel = false) }
+        }
+    }
+
+    fun retryTransfer() { if (!_state.value.busy && _state.value.canRetry) retry?.invoke() }
+
     fun reportPhoneFolderError(message: String) {
         _state.update { it.copy(error = message, message = null) }
     }
 
     fun toggleServerFile(name: String) {
+        if (_state.value.busy) return
         _state.update { state ->
             val selected = state.selectedServerFiles.toMutableSet()
             if (!selected.add(name)) selected.remove(name)
@@ -126,6 +254,7 @@ class FileTransferViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun togglePhoneFile(uri: String) {
+        if (_state.value.busy) return
         _state.update { state ->
             val selected = state.selectedPhoneFiles.toMutableSet()
             if (!selected.add(uri)) selected.remove(uri)
@@ -136,7 +265,8 @@ class FileTransferViewModel(application: Application) : AndroidViewModel(applica
     fun deleteServerFile(name: String) {
         val file = _state.value.serverFiles.firstOrNull { it.name == name && !it.directory } ?: return
         if (_state.value.busy) return
-        _state.update { it.copy(busy = true, progress = "Deleting ${file.name}…", error = null, message = null) }
+        retry = null
+        _state.update { it.copy(busy = true, canRetry = false, progress = "Deleting ${file.name}…", error = null, message = null) }
         viewModelScope.launch {
             runCatchingIo {
                 val (profile, secret) = profileAndSecret()
@@ -159,7 +289,8 @@ class FileTransferViewModel(application: Application) : AndroidViewModel(applica
     fun deletePhoneFile(uri: String) {
         val file = _state.value.phoneFiles.firstOrNull { it.uri == uri && !it.directory } ?: return
         if (_state.value.busy) return
-        _state.update { it.copy(busy = true, progress = "Deleting ${file.name}…", error = null, message = null) }
+        retry = null
+        _state.update { it.copy(busy = true, canRetry = false, progress = "Deleting ${file.name}…", error = null, message = null) }
         viewModelScope.launch {
             runCatchingIo {
                 val root = phoneRoot() ?: error("The saved phone transfer folder is no longer accessible. Choose it again.")
@@ -191,14 +322,15 @@ class FileTransferViewModel(application: Application) : AndroidViewModel(applica
 
     fun refresh() {
         if (_state.value.busy) return
-        _state.update { withServer(it, it.serverId).copy(busy = true, progress = "Refreshing…", error = null) }
+        retry = null
+        _state.update { withServer(it, it.serverId).copy(busy = true, canRetry = false, progress = "Refreshing…", error = null) }
         viewModelScope.launch {
             runCatchingIo {
                 val (profile, secret) = profileAndSecret()
                 val listing = client.list(profile, secret, _state.value.serverPath)
                 val phoneFiles = readPhoneFiles()
-                listing to phoneFiles
-            }.onSuccess { (listing, phoneFiles) ->
+                Triple(listing, phoneFiles, phoneRoot()?.name)
+            }.onSuccess { (listing, phoneFiles, phoneLabel) ->
                 _state.update {
                     it.copy(
                         busy = false,
@@ -206,6 +338,7 @@ class FileTransferViewModel(application: Application) : AndroidViewModel(applica
                         resolvedServerPath = listing.absolutePath,
                         serverFiles = listing.files,
                         phoneFiles = phoneFiles,
+                        phonePath = if (it.phoneParents.isEmpty()) phoneLabel ?: it.phonePath else it.phonePath,
                         selectedServerFiles = it.selectedServerFiles.intersect(listing.files.filterNot { file -> file.directory }.map { file -> file.name }.toSet()),
                         selectedPhoneFiles = it.selectedPhoneFiles.intersect(phoneFiles.filterNot { file -> file.directory }.map { file -> file.uri }.toSet()),
                         error = null,
@@ -216,10 +349,17 @@ class FileTransferViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun refreshPhoneFiles() {
+        if (_state.value.busy) return
+        val directory = _state.value.phoneDirectoryUri
         viewModelScope.launch {
-            runCatchingIo { readPhoneFiles() }
-                .onSuccess { files -> _state.update { it.copy(phoneFiles = files) } }
-                .onFailure { error -> _state.update { it.copy(error = error.message ?: error::class.java.simpleName) } }
+            runCatchingIo { readPhoneFiles() to phoneRoot()?.name }
+                .onSuccess { (files, phoneLabel) -> _state.update {
+                    if (it.phoneDirectoryUri != directory) it else it.copy(phoneFiles = files,
+                        phonePath = if (it.phoneParents.isEmpty()) phoneLabel ?: it.phonePath else it.phonePath)
+                } }
+                .onFailure { error -> _state.update {
+                    if (it.phoneDirectoryUri != directory) it else it.copy(error = error.message ?: error::class.java.simpleName)
+                } }
         }
     }
 
@@ -234,105 +374,122 @@ class FileTransferViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
-    fun uploadSelected() {
-        val selected = _state.value.phoneFiles.filter { !it.directory && it.uri in _state.value.selectedPhoneFiles }
+    fun uploadSelected() = upload(_state.value.phoneFiles.filter { !it.directory && it.uri in _state.value.selectedPhoneFiles }, false)
+
+    fun uploadPending() = upload(_state.value.pendingUploads, true)
+
+    private fun upload(selected: List<PhoneTransferFile>, pending: Boolean) {
         if (selected.isEmpty() || _state.value.busy) return
-        _state.update { it.copy(busy = true, progress = "Preparing ${selected.size} file(s)…", error = null, message = null) }
-        viewModelScope.launch {
-            val transferId = TransferActivityRegistry.begin()
-            try {
-                runCatchingIo {
-                    val app = getApplication<Application>()
-                    val (profile, secret) = profileAndSecret()
-                    val staging = File(app.cacheDir, "transfer/upload").apply {
-                        deleteRecursively()
-                        mkdirs()
-                    }
-                    val localFiles = selected.map { item ->
-                        val name = item.name.trim()
-                        require(name.isNotBlank() && name != "." && name != ".." && '/' !in name && '\\' !in name) {
-                            "Unsafe transfer filename: ${item.name}"
-                        }
-                        val target = File(staging, name)
-                        app.contentResolver.openInputStream(Uri.parse(item.uri)).use { input ->
-                            requireNotNull(input) { "Could not open ${item.name}." }
-                            target.outputStream().use { output -> input.copyTo(output) }
-                        }
-                        target
-                    }
-                    client.upload(profile, secret, listedServerPath(), localFiles) { current, total, name ->
-                        _state.update { it.copy(progress = "Uploading $current/$total · $name") }
-                    }
-                }.onSuccess { resolvedPath ->
-                    _state.update {
-                        it.copy(
-                            busy = false,
-                            progress = null,
-                            resolvedServerPath = resolvedPath,
-                            selectedPhoneFiles = emptySet(),
-                            message = "Upload completed.",
-                        )
-                    }
-                    refresh()
-                }.onFailure(::finishWithError)
-            } finally {
-                TransferActivityRegistry.end(transferId)
-                clearStaging()
+        retry = if (pending) ::uploadPending else ::uploadSelected
+        startTransfer("Preparing ${selected.size} file(s)…") {
+            val app = getApplication<Application>()
+            val (profile, secret) = profileAndSecret()
+            val staging = File(app.cacheDir, "transfer/upload")
+            val localFiles = selected.mapIndexed { index, item ->
+                checkCancelled()
+                val target = File(staging, "$index/${transferName(item.name)}").apply { parentFile!!.mkdirs() }
+                app.contentResolver.openInputStream(Uri.parse(item.uri)).use { input ->
+                    requireNotNull(input) { "Could not open ${item.name}. Choose the file again." }
+                    target.outputStream().use { output -> copyFile(input, output, "Preparing ${index + 1}/${selected.size} · ${item.name}") }
+                }
+                target
             }
+            client.upload(profile, secret, listedServerPath(), localFiles,
+                onFileComplete = { file ->
+                    val item = selected[localFiles.indexOf(file)]
+                    _state.update { it.copy(selectedPhoneFiles = it.selectedPhoneFiles - item.uri,
+                        pendingUploads = if (pending) it.pendingUploads.filterNot { f -> f.uri == item.uri } else it.pendingUploads) }
+                    if (pending) File(Uri.parse(item.uri).path!!).delete()
+                    if (file == localFiles.last()) retry = null
+                }, checkCancelled = ::checkCancelled,
+            ) { current, total, name ->
+                _state.update { it.copy(progress = "Uploading $current/$total · $name") }
+            }
+            "Upload completed · ${selected.size} file(s). Existing files kept; copies use (n)."
         }
     }
 
     fun downloadSelected() {
         val selected = _state.value.serverFiles.filter { !it.directory && it.name in _state.value.selectedServerFiles }
         if (selected.isEmpty() || _state.value.busy) return
-        _state.update { it.copy(busy = true, progress = "Downloading ${selected.size} file(s)…", error = null, message = null) }
-        viewModelScope.launch {
-            val transferId = TransferActivityRegistry.begin()
-            try {
-                runCatchingIo {
-                    val app = getApplication<Application>()
-                    val (profile, secret) = profileAndSecret()
-                    val phoneRoot = phoneRoot()
-                        ?: error("The saved phone transfer folder is no longer accessible. Choose it again.")
-                    val staging = File(app.cacheDir, "transfer/download")
-                    val files = client.download(
-                        profile,
-                        secret,
-                        listedServerPath(),
-                        selected.map { it.name },
-                        staging,
-                    ) { current, total, name ->
-                        _state.update { it.copy(progress = "Downloading $current/$total · $name") }
-                    }
-                    files.forEachIndexed { index, file ->
-                        _state.update { it.copy(progress = "Saving ${index + 1}/${files.size} · ${file.name}") }
-                        phoneRoot.findFile(file.name)?.let { existing ->
-                            // Deleting a folder would remove everything inside it.
-                            require(!existing.isDirectory) { "The phone folder already contains a folder named ${file.name}." }
-                            existing.delete()
-                        }
-                        val target = phoneRoot.createFile("application/octet-stream", file.name)
-                            ?: error("Could not create ${file.name} in the phone transfer directory.")
-                        app.contentResolver.openOutputStream(target.uri, "w").use { output ->
-                            requireNotNull(output) { "Could not write ${file.name}." }
-                            file.inputStream().use { input -> input.copyTo(output) }
-                        }
-                    }
-                }.onSuccess {
-                    _state.update {
-                        it.copy(
-                            busy = false,
-                            progress = null,
-                            selectedServerFiles = emptySet(),
-                            message = "Download completed.",
-                        )
-                    }
-                    refresh()
-                }.onFailure(::finishWithError)
-            } finally {
-                TransferActivityRegistry.end(transferId)
-                clearStaging()
+        retry = ::downloadSelected
+        startTransfer("Downloading ${selected.size} file(s)…") {
+            val app = getApplication<Application>()
+            val (profile, secret) = profileAndSecret()
+            val root = phoneRoot() ?: error("The saved phone transfer folder is no longer accessible. Choose it again.")
+            // Fail folder conflicts before any files move.
+            selected.forEach { item ->
+                require(root.findFile(item.name)?.isDirectory != true) { "The phone folder already contains a folder named ${item.name}. Choose another destination." }
             }
+            val files = client.download(profile, secret, listedServerPath(), selected.map { it.name }, File(app.cacheDir, "transfer/download"),
+                checkCancelled = ::checkCancelled,
+            ) { current, total, name -> _state.update { it.copy(progress = "Downloading $current/$total · $name") } }
+            files.forEachIndexed { index, file ->
+                checkCancelled()
+                val name = availableTransferName(file.name) { root.findFile(it) != null }
+                var target = root.createFile("application/octet-stream", ".pocketdev-${UUID.randomUUID()}.part")
+                    ?: error("Could not create $name. Check folder access and free space.")
+                try {
+                    fun writeTarget() {
+                        app.contentResolver.openOutputStream(target.uri, "w").use { output ->
+                            requireNotNull(output) { "Could not write $name. Check folder access and free space." }
+                            file.inputStream().use { input -> copyFile(input, output, "Saving ${index + 1}/${files.size} · $name") }
+                        }
+                        checkCancelled()
+                    }
+                    writeTarget()
+                    require(root.findFile(name) == null) { "A file named $name appeared while saving. Retry to keep both copies." }
+                    if (!target.renameTo(name)) {
+                        // Some SAF providers support create/write but cannot rename documents.
+                        require(target.delete()) { "Could not remove incomplete ${target.name}. Remove this .part file, then retry." }
+                        target = root.createFile("application/octet-stream", name)
+                            ?: error("Could not create $name. Check folder access and free space.")
+                        writeTarget()
+                    }
+                } catch (error: Exception) {
+                    if (target.exists()) require(target.delete()) {
+                        "Could not remove incomplete ${target.name}. Remove it from the phone folder, then retry. ${error.message}"
+                    }
+                    throw error
+                }
+                _state.update { it.copy(selectedServerFiles = it.selectedServerFiles - file.name) }
+                if (index == files.lastIndex) retry = null
+            }
+            "Download completed · ${selected.size} file(s). Existing files kept; copies use (n)."
+        }
+    }
+
+    private fun startTransfer(progress: String, work: suspend () -> String) {
+        cancelled.set(false)
+        _state.update { it.copy(busy = true, canCancel = true, canRetry = false, progress = progress, error = null, message = null) }
+        viewModelScope.launch {
+            val activity = TransferActivityRegistry.begin()
+            val result = try { runCatchingIo { work() } } finally {
+                clearStaging()
+                TransferActivityRegistry.end(activity)
+            }
+            result.onSuccess { message ->
+                _state.update { it.copy(busy = false, canCancel = false, progress = null, message = message) }
+                refresh()
+            }.onFailure { error ->
+                finishWithError(error)
+                refreshPhoneFiles()
+            }
+        }
+    }
+
+    private fun checkCancelled() { if (cancelled.get()) throw TransferCancelled() }
+
+    private fun copyFile(input: InputStream, output: OutputStream, label: String) {
+        val buffer = ByteArray(64 * 1024)
+        var total = 0L
+        while (true) {
+            checkCancelled()
+            val count = input.read(buffer)
+            if (count < 0) break
+            output.write(buffer, 0, count)
+            total += count
+            _state.update { it.copy(progress = "$label · $total bytes") }
         }
     }
 
@@ -357,9 +514,14 @@ class FileTransferViewModel(application: Application) : AndroidViewModel(applica
     }
 
     private fun phoneRoot(): DocumentFile? {
-        val uriString = _state.value.phoneTreeUri ?: return null
-        val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return null
-        return usablePhoneRoot(uri)
+        val current = _state.value
+        val root = current.phoneTreeUri?.let { usablePhoneRoot(Uri.parse(it)) } ?: return null
+        var directory = root
+        val descendants = current.phoneParents.drop(1) + listOfNotNull(current.phoneDirectoryUri?.takeIf { it != current.phoneTreeUri })
+        for (uri in descendants) {
+            directory = directory.listFiles().firstOrNull { it.uri.toString() == uri && it.isDirectory } ?: return null
+        }
+        return directory
     }
 
     private fun usablePhoneRoot(uri: Uri): DocumentFile? {
@@ -384,12 +546,16 @@ class FileTransferViewModel(application: Application) : AndroidViewModel(applica
             .sortedWith(compareBy<PhoneTransferFile> { !it.directory }.thenBy { it.name.lowercase() })
     }
 
+    private class TransferCancelled : IOException("Transfer cancelled. Completed files were kept.")
+
     private fun finishWithError(error: Throwable) {
+        val wasCancelled = generateSequence(error) { it.cause }.any { it is TransferCancelled }
         _state.update {
             it.copy(
-                busy = false,
+                busy = false, canCancel = false, canRetry = retry != null,
                 progress = null,
-                error = error.message ?: error::class.java.simpleName,
+                error = if (wasCancelled) null else error.message ?: error::class.java.simpleName,
+                message = if (wasCancelled) "Transfer cancelled. Completed files were kept." else null,
             )
         }
     }
@@ -399,5 +565,6 @@ class FileTransferViewModel(application: Application) : AndroidViewModel(applica
         const val KEY_SERVER_PATH = "serverPath"
         const val KEY_SERVER = "serverId"
         const val KEY_PHONE_TREE = "phoneTreeUri"
+        const val KEY_PHONE_LABEL = "phoneFolderLabel"
     }
 }
