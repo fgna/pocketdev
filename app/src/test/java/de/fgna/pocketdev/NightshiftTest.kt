@@ -416,7 +416,7 @@ class NightshiftTest {
                 waitFor("Same as high ▾")
                 picture("n5")
                 click("Haiku ▾")
-                compose.onNodeWithText("Sonnet").assertDoesNotExist()
+                waitFor(hasText("Sonnet") and hasClickAction()) // #406: the model that reviews may also write
                 click("None"); sent(12)
                 assertEquals("""{"high":"opus"}""", board.requests[11].second.getJSONObject("models").toString())
                 click("Nightshift")
