@@ -306,6 +306,75 @@ class NightshiftTest {
     }
 
     @Test
+    fun boardTitlesAndPullNumbersOpenTheirExactGitHubPagesInEveryColumn() = FakeBoard().use { fake ->
+        fake.repositories.writeText("example/weather-app\nexample/maps\n")
+        fake.cards.clear()
+        Column.entries.forEachIndexed { index, column ->
+            val number = 40 + index
+            fake.cards += card(number, column.key, "${column.label} issue")
+                .put("repo", "example/weather-app").put("url", "https://github.com/example/weather-app/issues/$number")
+                .put("pull_url", "https://github.com/example/weather-app/pull/${number + 10}")
+            fake.cards += card(number, column.key, "${column.label} PR")
+                .put("repo", "example/maps").put("kind", "PR").put("url", "https://github.com/example/maps/pull/$number")
+        }
+        val board = NightshiftBoard.parse(fake.state(), "")
+        val model = NightshiftViewModel(app)
+        ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { it.setContent { de.fgna.pocketdev.ui.PocketDevTheme {
+                androidx.compose.runtime.CompositionLocalProvider(de.fgna.pocketdev.ui.LocalNightshiftShown provides true) {
+                    NightshiftScreen(model, NightshiftState(enabled = true, board = board), emptyList(), {}, {})
+                }
+            } } }
+            val list = compose.onNode(hasScrollToIndexAction())
+            fun open(text: String, url: String) {
+                list.performScrollToNode(hasText(text))
+                compose.onNodeWithText(text).assertHasClickAction().performClick()
+                val intent = Shadows.shadowOf(app).nextStartedActivity
+                assertEquals(android.content.Intent.ACTION_VIEW, intent.action)
+                assertEquals(url, intent.dataString)
+                assertTrue("Opening a reference must not change a board item", fake.requests.isEmpty())
+            }
+            Column.entries.forEach { column ->
+                if (column != Column.STOPPED) {
+                    list.performScrollToIndex(1)
+                    compose.onNodeWithText("${column.label} 2").performScrollTo().performClick()
+                }
+                val issue = board.items.single { it.column == column && it.kind == "Issue" }
+                val pull = board.items.single { it.column == column && it.kind == "PR" }
+                open(issue.title, issue.url)
+                open("PR #${issue.number + 10}", issue.pullUrl)
+                open(pull.title, pull.url)
+                compose.onAllNodesWithContentDescription("Options for #${pull.number}").onLast().performClick()
+                compose.onNodeWithText("Open on GitHub").performClick()
+                assertEquals(pull.url, Shadows.shadowOf(app).nextStartedActivity.dataString)
+            }
+            assertTrue(fake.requests.isEmpty())
+        }
+    }
+
+    @Test fun missingAndInvalidBoardLinksDoNotCrashOrChangeItems() = FakeBoard().use { fake ->
+        val base = NightshiftBoard.parse(fake.state(), "").items[1]
+        var item by androidx.compose.runtime.mutableStateOf(base)
+        val model = NightshiftViewModel(app)
+        ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { it.setContent { de.fgna.pocketdev.ui.PocketDevTheme {
+                WaitingCard(item, true, false, model) {}
+            } } }
+            for (url in listOf("", "not a URL", "http://github.com/example/weather-app/issues/42")) {
+                item = base.copy(url = url, pullUrl = "")
+                compose.onNodeWithText(item.title).assertHasClickAction().performClick()
+                compose.onNodeWithText("Pull request").assertDoesNotExist()
+                assertEquals(null, Shadows.shadowOf(app).nextStartedActivity)
+            }
+            item = base.copy(pullUrl = "not a PR link")
+            compose.onNodeWithText("Pull request").performClick()
+            assertEquals(null, Shadows.shadowOf(app).nextStartedActivity)
+            compose.onNodeWithText("Answer").assertIsNotEnabled()
+            assertTrue(fake.requests.isEmpty())
+        }
+    }
+
+    @Test
     @Config(qualifiers = "w320dp-h914dp-night-420dpi")
     fun stoppedCardsAreCompactWithExpandableRetryDetailsAndSecondaryActions() = FakeBoard().use { fake ->
         val item = NightshiftBoard.parse(fake.state(), "").items[1].copy(
