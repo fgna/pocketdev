@@ -73,10 +73,10 @@ data class Agent(val id: String, val windows: List<QuotaWindow>, val usd: Double
 /** Why a run would end at once: [agent] is chosen for a role, but has no capacity until [untilMs], if that is known. */
 data class Shortage(val agent: Agent, val reviews: Boolean, val untilMs: Long?, val substitute: Substitute?)
 
-/** Another agent for the role. [needsModel]: it would review its own work and has no second model for that yet. */
+/** Another agent for the role. [needsModel]: it would review its own work and has no model for that yet. */
 data class Substitute(val agent: Agent, val needsModel: Boolean)
 
-/** Empty means the default of the agent. With [review], it may also review its own work. */
+/** Empty means the default of the agent. With [review], it may also review its own work: a model or [SAME]. */
 data class AgentModels(
     val agent: Agent, val model: String, val review: String,
     /** The model that writes for a label `effort: …`. */
@@ -88,6 +88,8 @@ data class AgentModels(
     fun source(effort: String): String? = EFFORTS.dropWhile { it != effort }.firstOrNull { it in byEffort }
 
     companion object {
+        /** Reviews with the model above, also if that is the default without a name. */
+        const val SAME = "same"
         /** From the simplest task to the hardest. */
         val EFFORTS = listOf("instant", "medium", "high")
     }
