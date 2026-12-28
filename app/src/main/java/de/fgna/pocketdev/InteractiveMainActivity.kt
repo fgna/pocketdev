@@ -468,22 +468,22 @@ private fun PocketDevInteractiveApp(
     // Automatic sudo prompts take precedence over a detected command input prompt.
     // Preserve the input dialog across normal output/status recompositions.
     if (command.running && command.awaitingSudoPassword) {
-        key(activeTabId, "sudo") {
+        key(activeTabId, command.startedAtMs, command.sudoPromptGeneration, "sudo") {
+            val target = remember { SshjCommandExecutor.captureInputFor(activeTabId, command.sudoPromptGeneration) }
+            val run = state.sessions[activeTabId]?.run
             UnifiedInputDialog(
                 sudo = true,
                 onSubmit = { password ->
                     scope.launch {
                         val sent = withContext(Dispatchers.IO) {
-                            runCatching {
-                                activeTabId.isNotBlank() && SshjCommandExecutor.sendInputTo(activeTabId, password)
-                            }.getOrDefault(false)
+                            target?.sendLine(password) == true
                         }
                         if (!sent) {
                             Toast.makeText(context, "The sudo prompt is no longer active.", Toast.LENGTH_SHORT).show()
                         }
                     }
                 },
-                onDismiss = { scope.launch { cancelActiveCommand() } },
+                onDismiss = { scope.launch { vm.stopCommand(activeTabId, run) } },
             )
         }
     } else {
