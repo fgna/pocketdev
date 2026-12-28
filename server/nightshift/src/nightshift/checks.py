@@ -15,6 +15,7 @@ class Check:
     name: str
     command: str
     paths: tuple[str, ...] = ()  # empty: for every change
+    required: bool = False
 
 
 @dataclass
@@ -91,12 +92,14 @@ def parse(text: str) -> Rules:
                 need(isinstance(value, list) and all(isinstance(v, str) and v for v in value), f"{name} is no list")
             elif name in ("setup", "id", "name", "command"):
                 need(isinstance(value, str), f"{name} is no text")
+            elif name in ("required", "quick"):
+                need(isinstance(value, bool), f"{name} is no boolean")
         return table
 
     data = known(json.loads(text), "version", "setup", "checks", "lowRisk", "risky")
     need(data.get("version") == 1 and isinstance(data.get("checks"), list), "version 1 and checks are needed")
     entries = [known(e, "id", "name", "command", "required", "quick", "paths") for e in data["checks"]]
     need(all(e.get("id") and e.get("command", "").strip() for e in entries), "a check has no id or command")
-    checks = [Check(e.get("name") or e["id"], e["command"], tuple(e.get("paths", ()))) for e in entries]
+    checks = [Check(e.get("name") or e["id"], e["command"], tuple(e.get("paths", ())), e.get("required", False)) for e in entries]
     need(0 < len(checks) == len({c.name for c in checks}), "checks need different names")
     return Rules(checks, data.get("setup", ""), data.get("lowRisk", []), data.get("risky", []))

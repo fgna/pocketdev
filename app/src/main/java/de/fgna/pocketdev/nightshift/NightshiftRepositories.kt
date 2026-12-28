@@ -42,11 +42,27 @@ private const val SEARCH_FROM = 8
 @Composable
 internal fun NightshiftRepositories(
     selected: List<String>, manual: List<String>, projects: List<String>, state: NightshiftState,
-    onAdd: (String, Boolean) -> Unit, onRemove: (String) -> Unit, onBack: () -> Unit,
+    onAdd: (String, Boolean, String) -> Unit, onRemove: (String) -> Unit, onCancelTest: () -> Unit, onBack: () -> Unit,
 ) {
     var search by rememberSaveable { mutableStateOf("") }
     var removing by remember { mutableStateOf<String?>(null) }
     var automerge by rememberSaveable { mutableStateOf(true) }
+    state.testCommandRepository?.let { repository ->
+        var command by rememberSaveable(repository) { mutableStateOf("") }
+        PocketDevPage("Add ${repository.substringAfter('/')}", { if (!state.acting) onCancelTest() }) {
+            Quiet("No test command was found. Enter the command to run in $repository.")
+            OutlinedTextField(
+                value = command, onValueChange = { command = it }, enabled = !state.acting,
+                label = { Text("Test command") }, placeholder = { Text("python3 scripts/check.py") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (state.acting) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            SuggestedButton(command.isNotBlank(), enabled = !state.acting && command.isNotBlank(), onClick = { onAdd(repository, state.testCommandAutomerge, command) }) { Text("Add") }
+            QuietButton(enabled = !state.acting, onClick = onCancelTest) { Text("Cancel") }
+        }
+        return
+    }
     // GitHub does not distinguish upper and lower case.
     val others = projects.filter { project -> selected.none { it.equals(project, ignoreCase = true) } }
     fun List<String>.found() = filter { search.trim().lowercase() in it.lowercase() }
@@ -60,7 +76,7 @@ internal fun NightshiftRepositories(
         // Nightshift cannot work without a repository.
         Group("Selected", selected.found(), "✕", "Remove", !state.acting && selected.size > 1, manual) { removing = it }
         if (others.isNotEmpty() && !state.outdated) AutomergeSwitch("Merge new repositories automatically", automerge, !state.acting) { automerge = it }
-        Group("Projects", others.found(), "+", "Add", !state.acting) { onAdd(it, automerge) }
+        Group("Projects", others.found(), "+", "Add", !state.acting) { onAdd(it, automerge, "") }
         Quiet("Not in the list? Add it as a project with its GitHub repository under More → Projects.")
     }
     removing?.let { repository ->

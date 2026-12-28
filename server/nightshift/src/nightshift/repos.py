@@ -7,7 +7,7 @@ import os
 import re
 from pathlib import Path
 
-from nightshift import config as config_mod
+from nightshift import checks, config as config_mod
 from nightshift.config import ConfigError
 from nightshift.github import GitHubError
 
@@ -22,6 +22,13 @@ def _names(gh, slug: str, folder: str = "") -> set[str]:
 def detect(gh, slug: str) -> tuple[list[str], list[str]]:
     """Setup and test commands, guessed from the files on the default branch."""
     root, setup, test = _names(gh, slug), [], []
+    if ".pocketdev" in root and "checks.json" in _names(gh, slug, ".pocketdev"):
+        try:
+            rules = checks.parse(base64.b64decode(gh.contents(slug, checks.FILE)["content"]))
+        except (ValueError, KeyError) as exc:
+            raise ConfigError(f"{checks.FILE} in {slug} is invalid: {exc}") from None
+        if required := [c.command for c in rules.checks if c.required]:
+            return [rules.setup] if rules.setup else [], required
     if "gradlew" in root:
         test.append("./gradlew testDebugUnitTest assembleDebug" if "app" in root else "./gradlew test")
     elif "android" in root and "gradlew" in _names(gh, slug, "android"):

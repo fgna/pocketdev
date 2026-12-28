@@ -34,6 +34,10 @@ data class NightshiftState(
     val version: String = "",
     val message: String? = null,
     val error: String? = null,
+    /** A failed action does not make the last board read stale. */
+    val boardLoadFailed: Boolean = false,
+    val testCommandRepository: String? = null,
+    val testCommandAutomerge: Boolean = true,
     val openQueue: Boolean = false,
     val notify: Boolean = true,
     /** A task for a chat outside Nightshift, until the owner has read it. */
@@ -115,6 +119,7 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
             it.copy(
                 loading = false, message = it.message.takeUnless { text -> newest && text == STARTING && board?.active == false }, board = if (setup != null) null else board ?: it.board,
                 setup = setup, error = if (setup != null) null else if (newest) problem else it.error,
+                boardLoadFailed = if (request < answered) it.boardLoadFailed else setup == null && result.isFailure,
             )
         }
     }
@@ -182,7 +187,19 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
 
     fun closeTask() = _state.update { it.copy(task = null) }
 
-    fun addRepository(name: String, automerge: Boolean) = act("$name is added.") { configure(NightshiftScripts.add(name, automerge)) }
+    fun addRepository(name: String, automerge: Boolean, test: String = "") = act("$name is added.") {
+        try {
+            configure(NightshiftScripts.add(name, automerge, test))
+            cancelRepositoryTest()
+        } catch (error: IllegalStateException) {
+            if (error.message.orEmpty().startsWith("no known test setup in $name.")) {
+                _state.update { it.copy(testCommandRepository = name, testCommandAutomerge = automerge) }
+            }
+            throw error
+        }
+    }
+
+    fun cancelRepositoryTest() = _state.update { it.copy(testCommandRepository = null) }
 
     fun removeRepository(name: String) = act("$name is removed.") { configure(NightshiftScripts.remove(name)) }
 
