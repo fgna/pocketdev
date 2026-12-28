@@ -42,7 +42,7 @@ if "shell" in step:
     subprocess.run(["bash", "-c", step["shell"]], check=True)
 if "fail" in step:
     sys.stderr.write(step["fail"])
-    sys.exit(1)
+    sys.exit(step.get("exit", 1))
 answer = step.get("answer", "Done.")
 session = step.get("session", "")
 if name == "claude":
@@ -221,7 +221,7 @@ class World:
         (self.state / "opencode.json").write_text(json.dumps(opencode))
         cfg = self.cfg = config.parse(self.settings + '[repos."o/r"]\n' + self.repo)
         self.code = cli.run(cfg, self.gh, self.data, echo=self.out.append)
-        return [r for r in cli.records(self.data) if r["outcome"] != "queued"][-1] if cli.records(self.data) else None
+        return next((r for r in reversed(cli.records(self.data)) if r["outcome"] != "queued"), None)
 
     @property
     def calls(self):

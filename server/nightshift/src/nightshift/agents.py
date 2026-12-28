@@ -23,7 +23,6 @@ UNAVAILABLE = ("usage limit", "session limit", "weekly limit", "quota exceeded",
 LOGIN = ("invalid api key", "no auth credentials", "not logged in", "please run /login", "authentication_error",
          "oauth token", "oauth session", "failed to authenticate", "401 unauthorized")
 
-
 def sandbox_problem(cfg) -> str:
     """Claude's sandbox opens a namespace inside that of bwrap, which a host may refuse. Trying it costs no quota."""
     if not sys.platform.startswith("linux") or "claude" not in cfg.implementer:
@@ -31,7 +30,6 @@ def sandbox_problem(cfg) -> str:
     result = proc.run(["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--unshare-pid",
                        "unshare", "--user", "--map-root-user", "true"], timeout=20)
     return "" if result.ok else f"Claude cannot run commands in its sandbox here: {result.err.strip()[-200:]}"
-
 
 class Unavailable(RuntimeError):
     """Quota, login or installation: nothing about the item, which stays queued.
@@ -42,10 +40,8 @@ class Unavailable(RuntimeError):
         super().__init__(reason)
         self.provider, self.until = provider, until
 
-
 class AgentError(RuntimeError):
     pass
-
 
 @dataclass
 class Agent:
@@ -127,11 +123,10 @@ class Agent:
     def run(self, prompt: str, tree: Path, *, write: bool, log: Path, resume: str = "") -> str:
         """Return the final message. `resume` continues this earlier session.
         A writer that times out returns too: its edits may be complete."""
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(dir=self.env.get("TMPDIR")) as tmp:
             answer = Path(tmp) / "answer"
             result = proc.run(self.argv(tree, write, answer, resume), cwd=tree, env=self.environment(write), stdin=prompt,
                               timeout=self.timeout)
-            log.write_text(proc.redact(f"exit {result.code} timeout {result.timed_out}\n{result.out}\n{result.err}"))
             seen = Seen(failed=not result.ok)
             if self.name == "codex":
                 seen.text = answer.read_text(errors="replace") if answer.exists() else ""
@@ -141,10 +136,13 @@ class Agent:
                     seen.tokens = int(re.sub(r"\D", "", used[-1]))
             else:
                 (read_claude if self.name == "claude" else read_opencode)(events(result.out), seen)
+            if seen.failed or not result.ok:
+                proc.require_space(Path(tmp), tree, log.parent)
+            log.write_text(proc.redact(f"exit {result.code} timeout {result.timed_out}\n{result.out}\n{result.err}"))
         self.blocked, self.session, self.tokens = seen.blocked, seen.session, seen.tokens
         self.learn(self.name, seen.windows, seen.usd)
         if self.name == "local" and self.settings.llama_url and (seen.failed or not result.ok):
-            raise AgentError("Local OpenCode failed. Run nightshift check-local to check llama.cpp and the model.")
+            raise AgentError(f"Local OpenCode ended unexpectedly (exit code {result.code}). Run nightshift check-local to check llama.cpp and the model.")
         if result.timed_out:
             if write:
                 return "The agent reached its time limit."
@@ -155,15 +153,19 @@ class Agent:
                     r"model_not_found|model_not_in_accessible_catalog|model is not supported", errors[-1], re.I):
                 raise Unavailable(f"{self.name}: model {self.settings.model or '(default)'} was refused. "
                                   "Choose another under More → Nightshift.", self.name, None)
-            detail = "\n".join(filter(None, (seen.text.strip()[-500:], result.err.strip()[-500:]))) or "no output"
+            detail = re.split(r"^ERROR: ", result.err, flags=re.M)[-1].strip() if errors else (
+                seen.text.strip() if self.name != "codex" else "")
+            detail = re.split(r"^Warning: no last agent message.*", detail, flags=re.M)[0].strip()
+            detail = detail or "\n".join(line for line in result.err.splitlines()
+                                       if line.lower().startswith((*LOGIN, *UNAVAILABLE[:-1], "you've hit ", "sandbox:")))
             if "ProviderModelNotFoundError" in result.err:  # opencode says this without a login, too
                 raise Unavailable(f"{self.name}: no login, or unknown model {self.settings.model}", self.name)
             login = "Login missing or expired. " if any(marker in detail.lower() for marker in LOGIN) else ""
             if login or seen.until or any(marker in detail.lower() for marker in UNAVAILABLE):
-                raise Unavailable(proc.redact(f"{self.name}: {login}{detail[:300]}"), self.name, seen.until or float("inf"))
-            raise AgentError(proc.redact(f"{self.name} failed: {detail[:300]}"))
+                raise Unavailable(f"{self.name}: {login}{proc.tail(proc.redact(detail), 600)}", self.name, seen.until or float("inf"))
+            raise AgentError(f"{self.name} failed: {proc.tail(proc.redact(detail), 600)}" if detail else
+                             f"{self.name} ended unexpectedly (exit code {result.code})")
         return seen.text.strip()
-
 
 @dataclass
 class Seen:
@@ -177,14 +179,11 @@ class Seen:
     session: str = ""
     tokens: int | None = None
 
-
 NAMES = {300: "5 h", 10080: "week"}
-
 
 def window(minutes: int, used: float, resets: float | None) -> dict:
     return {"name": NAMES.get(minutes, f"{minutes} min"), "minutes": minutes, "used": round(used, 1),
             "resets": resets or 0}
-
 
 def events(output: str) -> list[dict]:
     found = []
@@ -194,7 +193,6 @@ def events(output: str) -> list[dict]:
         except json.JSONDecodeError:
             continue
     return [e for e in found if isinstance(e, dict)]
-
 
 def read_claude(lines: list[dict], seen: Seen) -> None:
     result: dict = {}
@@ -224,7 +222,6 @@ def read_claude(lines: list[dict], seen: Seen) -> None:
     if usage := result.get("usage"):
         seen.tokens = sum(usage.get(f"{n}_tokens") or 0 for n in ("input", "cache_creation_input", "output"))
 
-
 def read_opencode(lines: list[dict], seen: Seen) -> None:
     for event in lines:
         part = event.get("part") or {}
@@ -235,13 +232,11 @@ def read_opencode(lines: list[dict], seen: Seen) -> None:
         elif event.get("type") == "error":
             seen.text, seen.failed = json.dumps(event.get("error")), True
 
-
 @dataclass
 class Verdict:
     approved: bool
     findings: list[str]
     notes: list[str] = field(default_factory=list)
-
 
 def parse_verdict(text: str) -> Verdict | None:
     """The last JSON object with a valid verdict, or None. Contradictions are not an approval."""

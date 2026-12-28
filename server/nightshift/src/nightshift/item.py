@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import shutil
 import textwrap
 import time
 from dataclasses import dataclass, field, replace
@@ -104,6 +105,7 @@ class Item:
     red: dict = field(default_factory=dict)  # (base commit, check) -> whether it fails there
     failed: dict = field(default_factory=dict)  # (commit, check) -> what failed in every run of it
     blocked: str = ""
+    preserve: bool = False  # a full disk may prevent committing; keep the worktree in that case
 
     @property
     def number(self) -> int:
@@ -117,6 +119,11 @@ class Item:
             (begun or self.begin)()
             self.finish(begun is not None)
         finally:
+            self.cleanup()
+
+    def cleanup(self) -> None:
+        shutil.rmtree(self.logs / "tmp", ignore_errors=True)
+        if not self.preserve:
             self.git.remove()
 
     def begin(self) -> None:
@@ -252,9 +259,11 @@ class Item:
     # --- agent, tests, review ---
 
     def prepare_env(self) -> None:
-        empty = self.logs / "no-login"
+        empty, tmp = self.logs / "no-login", self.logs / "tmp"
         empty.mkdir(exist_ok=True)
+        tmp.mkdir(exist_ok=True)
         self.env = proc.child_env(empty, tuple(self.repo.pass_env))
+        self.env.update(TMPDIR=str(tmp), JAVA_TOOL_OPTIONS=f'-Djava.io.tmpdir="{tmp}"')
 
     def log(self, name: str) -> Path:
         self.steps += 1
@@ -288,7 +297,11 @@ class Item:
             self.blocked = f"{WARNING}{name} could not run any command, so it tested nothing itself." * agent.blocked
         except AgentError as exc:
             raise Stop("agent", str(exc)) from None
-        except (Unavailable, KeyboardInterrupt):
+        except (Unavailable, KeyboardInterrupt, proc.LowSpace) as exc:
+            if isinstance(exc, proc.LowSpace):
+                self.preserve = True
+                self.cleanup()  # release item temporary files before trying to save its code
+                self.echo(f"  unfinished work kept in {self.git.tree}")
             if not conflicts:
                 self.keep(base)
             raise
@@ -323,13 +336,13 @@ class Item:
         """Save what an interrupted agent has done so far, for the next attempt."""
         if not self.branch.startswith("nightshift/"):
             return
-        before = self.head
         try:
             head = self.git.commit(UNFINISHED + self.title())
-            if head != before and self.git.contains(head, before) and not proc.has_secret(self.git.diff(base, head)):
+            if head != self.head and self.git.contains(head, self.head) and not proc.has_secret(self.git.diff(base, head)):
                 self.git.push(head, self.branch)
                 self.echo("  saved the unfinished work")
-        except git_mod.GitError as exc:
+        except (git_mod.GitError, OSError) as exc:
+            self.preserve = True
             self.echo(f"  could not save the unfinished work: {exc}")
 
     def count(self, code: str, reason: str, details: str) -> None:

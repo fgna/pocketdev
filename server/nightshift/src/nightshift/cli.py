@@ -31,8 +31,8 @@ from nightshift.quota import SHORT, WEEK, Quota
 from nightshift.repos import add, automerge, remove
 from nightshift.records import record, records, results
 
-
 def prepare(cfg, gh, data: Path, quota: Quota, slug: str, entry: dict, echo=print) -> Item:
+    proc.require_space(data, data / "logs", data / "repos")
     number = entry["number"]
     echo(f"{slug} {'PR' if entry.get('pull_request') else 'issue'} #{number}: {entry['title']}")
     record(data, slug, entry, "started")
@@ -44,7 +44,6 @@ def prepare(cfg, gh, data: Path, quota: Quota, slug: str, entry: dict, echo=prin
                 progress=lambda step, item: record(data, slug, entry, "started", step=step, pull=(item.pull or {}).get("number"), writer=item.writer, branch=item.branch if step == "writing" else None),
                 authors=lambda branch: {r["writer"] for r in records(data)
                                         if r["repo"] == slug and r.get("branch") == branch})
-
 
 class Ahead:
     """The next item, which an agent begins while the tests of the current one run. Never more than one."""
@@ -79,8 +78,7 @@ class Ahead:
         if self.item:
             item, begun = self.take()
             wait_for([begun])
-            item.git.remove()
-
+            item.cleanup()
 
 def process(cfg, gh, data: Path, quota: Quota, item: Item, begun: Future | None = None, echo=print) -> str:
     """`begun` is the work of an agent that has started on this item already."""
@@ -95,8 +93,9 @@ def process(cfg, gh, data: Path, quota: Quota, item: Item, begun: Future | None 
             outcome = code
     except (GitHubError, GitError) as exc:
         outcome, code, reason = "error", "github", str(exc)  # stays queued for the next run
-    except Unavailable as exc:
-        record(data, slug, entry, "unavailable", code="agent", reason=str(exc))
+    except (Unavailable, proc.LowSpace) as exc:
+        if not isinstance(exc, proc.LowSpace):
+            record(data, slug, entry, "unavailable", code="agent", reason=str(exc))
         raise
     except Exception as exc:
         (logs / "error.log").write_text(proc.redact(traceback.format_exc()))
@@ -133,17 +132,14 @@ def process(cfg, gh, data: Path, quota: Quota, item: Item, begun: Future | None 
         return "error"
     return outcome
 
-
 def queue(cfg, gh, only: str = "", echo=print) -> list[tuple[str, dict]]:
     """The persisted global order, filtered only after all repositories have been read."""
     _, _, found = queue_mod.pending(cfg, gh, lambda slug, exc: echo(f"{slug}: {exc}"))
     return [(slug, entry) for slug, entry in found if not only or slug == only]
 
-
 def wait(until: float, stopped=lambda: False) -> None:
     while (left := until - time.time()) > 0 and not stopped():
         time.sleep(min(left, 1))
-
 
 @contextmanager
 def locked(data: Path):
@@ -164,7 +160,6 @@ def locked(data: Path):
         lock.write(datetime.now(timezone.utc).isoformat(timespec="seconds"))  # for the board: older records are not of this run
         lock.flush()
         yield True
-
 
 def run(cfg, gh, data: Path, only: str = "", echo=print, spare: bool = False) -> int:
     with locked(data) as mine:
@@ -198,7 +193,6 @@ def run(cfg, gh, data: Path, only: str = "", echo=print, spare: bool = False) ->
             if planned:
                 control.set_spare(data, control.spare(data)["on"], control.PAUSE)
                 say("Run ended: Stopped after current PR.")
-
 
 def work(cfg, gh, data: Path, only: str, echo, spare: bool, ahead: Ahead) -> int:
     """Take the next item until nothing is left. Items queued during the run are included. With `spare`, every item
@@ -293,6 +287,9 @@ def work(cfg, gh, data: Path, only: str, echo, spare: bool, ahead: Ahead) -> int
                 echo(f"{slug} #{entry['number']}: {entry['title']}")
             item.echo, item.testing, item.alone = echo, partial(begin_next, item), ahead.alone
             finished[slug, entry["number"]] = process(cfg, gh, data, quota, item, begun, echo)
+        except proc.LowSpace as exc:
+            echo(f"Run ended: {exc} {left}")
+            return 1
         except Unavailable as exc:  # the same item again, with other agents or once the limit has reset
             echo(f"  {exc}")
             if exc.provider:
@@ -306,7 +303,6 @@ def work(cfg, gh, data: Path, only: str, echo, spare: bool, ahead: Ahead) -> int
             else:
                 echo(f"Run ended: {exc} {left}")
                 return 1
-
 
 def report(data: Path, since: str = "", echo=print) -> None:
     last, stopped = {}, set()
@@ -348,7 +344,6 @@ def report(data: Path, since: str = "", echo=print) -> None:
         elif row.get("notes"):
             echo(f"  {slug}#{number}: merged. " + " ".join(row["notes"]))
 
-
 def check_local(cfg) -> int:
     """Prove that the selected model can use a tool without exposing a project."""
     if not cfg.local.llama_url:
@@ -367,7 +362,6 @@ def check_local(cfg) -> int:
             raise config_mod.ConfigError("OpenCode did not read probe.txt. Check the model's tool support and chat template.")
     print("ok  OpenCode read a temporary file through llama.cpp")
     return 0
-
 
 def check(cfg, gh, echo=print) -> int:
     problems = 0
@@ -394,7 +388,6 @@ def check(cfg, gh, echo=print) -> int:
             line(False, f"{slug}: {exc}")
     return 1 if problems else 0
 
-
 def try_tests(cfg, gh, data: Path, only: str = "", echo=print) -> int:
     """What a run would do before and after an agent, on the default branch. It uses no quota."""
     failed = 0
@@ -416,11 +409,10 @@ def try_tests(cfg, gh, data: Path, only: str = "", echo=print) -> int:
         except (GitError, GitHubError) as exc:
             problem = str(exc)
         finally:
-            git.remove()
+            item.cleanup()
         echo(f"FAIL {slug}\n{problem}" if problem else f"ok   {slug}")
         failed += bool(problem)
     return 1 if failed else 0
-
 
 def show_quota(cfg, data: Path, echo=print) -> None:
     quota = Quota(cfg, data)
@@ -436,7 +428,6 @@ def show_quota(cfg, data: Path, echo=print) -> None:
         echo(f"{name}: {', '.join(parts) or 'not known before the first call'}")
         if takes:
             echo(f"  an item takes about {takes}")
-
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="nightshift", description=__doc__)
