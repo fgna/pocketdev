@@ -12,7 +12,7 @@ from nightshift import git as git_mod
 from nightshift import proc, prompts
 from nightshift.agents import Agent, AgentError, Unavailable, Verdict, parse_verdict
 from nightshift.checks import ERROR, FILE, Check, Rules, condensed, failures, parse
-from nightshift.config import EFFORTS, PROTECTED, PROVIDERS, SAME, Config, RepoConfig
+from nightshift.config import EFFORTS, PROTECTED, PROVIDERS, SAME, Config, RepoConfig, merges
 from nightshift.github import GitHubError, has_label
 
 TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
@@ -534,13 +534,16 @@ class Item:
             self.echo(f"  opened PR #{self.pull['number']}")
         self.progress("waiting", self)
 
+    def may_merge(self) -> None:
+        if not merges(self.slug, self.repo.merge):
+            raise Stop("manual", "Ready. Automatic merging is off for this repository.")
+
     def merge(self, base: str) -> None:
         number = self.pull["number"]
         if paths := protected(self.git.changed(base, self.head), self.repo.protected):
             raise Stop("protected", "Ready, but it changes protected files. Please merge it yourself.",
                        "\n".join(paths))
-        if not self.repo.merge:
-            raise Stop("manual", "Ready. Automatic merging is off for this repository.")
+        self.may_merge()
         latest = {}
         for review in self.gh.reviews(self.slug, number):
             if review["state"] in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED") and self.trusted(review):
@@ -564,6 +567,7 @@ class Item:
                 raise Stop("github", f"GitHub does not allow the merge (state: {pull.get('mergeable_state')}). "
                                      "Check required reviews, failed checks and branch rules.")
             time.sleep(10)
+        self.may_merge()  # waiting for GitHub can take minutes
         self.gh.merge(self.slug, number, self.head, f"{self.title()} (#{number})")
 
 

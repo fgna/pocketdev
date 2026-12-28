@@ -41,11 +41,12 @@ An update changes nothing while a run is active. If the new version does not wor
 
 To remove Nightshift, run `systemctl --user disable --now nightshift-board` and delete these files.
 
-The test command is detected for Android, Node and Python projects; otherwise add it as a second argument of `nightshift add`. Finished items are merged automatically; set `merge = false` for a repository if you want to merge there yourself.
+The test command is detected for Android, Node and Python projects; otherwise add it as a second argument of `nightshift add`. Finished items are merged automatically. If you want to merge yourself, for example because a merge publishes something at once, turn this off in PocketDev under **More → Projects** or with `nightshift automerge owner/name off`. It also applies to a run that is active.
 
 | Command | Purpose |
 | --- | --- |
-| `nightshift add owner/name` | Add another repository, optionally with `'TEST COMMAND'` |
+| `nightshift add owner/name` | Add another repository, optionally with `'TEST COMMAND'`, and with `--no-merge` to merge there yourself |
+| `nightshift automerge owner/name off` | Leave the merge of finished items to you; `on` is the default |
 | `nightshift remove owner/name` | Stop working on a repository. Its issues and branches stay |
 | `nightshift test` | Run setup and tests on the default branch, without an agent or quota |
 | `nightshift check` | Check tools, Git identity and repository access |

@@ -192,6 +192,7 @@ class World:
             (programs / name).chmod(0o755)
         monkeypatch.setenv("PATH", f"{programs}:{os.environ['PATH']}")
         monkeypatch.setenv("GH_TOKEN", "must-not-leak")
+        monkeypatch.setenv("NIGHTSHIFT_CONFIG", str(tmp / "none.toml"))  # never the real one of this machine
         for role in ("AUTHOR", "COMMITTER"):
             monkeypatch.setenv(f"GIT_{role}_NAME", "Test")
             monkeypatch.setenv(f"GIT_{role}_EMAIL", "test@example.invalid")

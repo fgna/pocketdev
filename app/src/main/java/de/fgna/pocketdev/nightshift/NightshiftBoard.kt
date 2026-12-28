@@ -144,6 +144,8 @@ data class NightshiftBoard(
     val stopAfterPr: Boolean = false,
     /** Idle with an empty queue and fresh, usable subscription capacity, as decided by the server. */
     val capacity: Boolean = false,
+    /** Those of [repositories] whose finished items are left for the owner to merge. */
+    val manual: List<String> = emptyList(),
 ) {
     /** Open issues that can be queued, each with what it lacks. */
     val candidates: List<BoardItem> = items.filter { it.column == Column.OPEN && it.canQueue && it.gap != null }
@@ -212,6 +214,7 @@ data class NightshiftBoard(
             return NightshiftBoard(
                 items = json.getJSONArray("cards").objects().mapNotNull(::item),
                 repositories = json.optJSONArray("repos").strings(),
+                manual = json.optJSONArray("manual").strings(),
                 problems = json.optJSONArray("errors").strings(),
                 agents = quota.keys().asSequence().map { agent(it, quota.getJSONObject(it)) }.toList(),
                 implementer = roles.optString("implementer", AUTOMATIC),
