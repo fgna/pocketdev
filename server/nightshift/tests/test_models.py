@@ -16,7 +16,9 @@ def refusal(code):
 
 
 @pytest.mark.parametrize("error", [refusal("model_not_found"), refusal("model_not_in_accessible_catalog"),
-                                 "ERROR: " + MESSAGE])
+                                 "ERROR: " + MESSAGE, 'ERROR: {"code": "model_not_found"}',
+                                 'ERROR: {"code": "model_not_in_accessible_catalog"}',
+                                 refusal("model_not_found") + "\nWarning: no last agent message"])
 def test_codex_refused_model_keeps_the_queue_and_ends_the_run(world, error):
     world.settings += f'implementer = "codex"\nreviewer = "claude"\n[codex]\nmodel = "{MODEL}"\n'
     world.gh.add(7)
@@ -34,6 +36,17 @@ def test_another_writer_can_take_over_after_a_model_refusal(world):
     world.gh.add(7)
     row = world.run(codex=[{"fail": refusal("model_not_found")}], claude=[WRITE], opencode=[APPROVE])
     assert row["outcome"] == "merged" and names(world) == ["codex", "claude", "opencode"]
+
+
+def test_refused_codex_is_not_used_for_later_items_in_the_run(world):
+    world.settings += ('implementer = ["codex", "claude"]\nreviewer = "openrouter"\n' + ROUTER
+                       + f'[codex]\nmodel = "{MODEL}"\n')
+    world.gh.add(7)
+    world.gh.add(8, body="Build on #7.")
+    world.run(codex=[{"fail": refusal("model_not_found")}], claude=[WRITE, {"shell": "echo done > next"}],
+              opencode=[APPROVE, APPROVE])
+    assert world.code == 0 and len(world.gh.merged) == 2
+    assert names(world) == ["codex", "claude", "opencode", "claude", "opencode"]
 
 
 def test_refused_review_model_keeps_the_work_and_can_resume_next_run(world):
