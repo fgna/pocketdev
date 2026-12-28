@@ -97,6 +97,22 @@ def test_running_needs_an_active_run_not_only_a_record(world):
         assert columns(found) == {7: "running"}
 
 
+def test_running_cards_have_their_own_step_and_current_pull(world):
+    for number in (7, 8):
+        world.gh.add(number)
+    _, found = make(world)
+    record(world.data, "o/r", {"number": 7}, "stopped", pull=99)
+    with cli.locked(world.data):
+        record(world.data, "o/r", {"number": 7}, "started", step="testing", pull=100)
+        record(world.data, "o/r", {"number": 8}, "started", step="writing")
+        cards = {c["number"]: c for c in found.state()["cards"]}
+        assert cards[7]["step"] == "testing" and cards[7]["pull_url"].endswith("/pull/100")
+        assert cards[8]["step"] == "writing" and cards[8]["pull_url"] == ""
+        record(world.data, "o/r", {"number": 7}, "merged", pull=100)
+        assert columns(found)[7] != "running"
+    assert all(c["step"] == "" for c in found.state()["cards"])
+
+
 def test_items_nightshift_would_refuse_cannot_be_queued(world):
     untagged(world, 5, login="stranger", association="NONE")
     untagged(world, 7)

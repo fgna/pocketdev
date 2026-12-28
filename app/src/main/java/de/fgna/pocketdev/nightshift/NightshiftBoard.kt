@@ -39,9 +39,20 @@ data class BoardItem(
     val gap: String? = null,
     /** Position in the whole queue, including repositories hidden by the filter. */
     val queuePosition: Int? = null,
+    /** The current step of this issue, independent of other issues in the run. */
+    val step: String = "",
 ) {
     /** For the owner, such as an acceptance issue. The words come from the board. */
     val forOwner: Boolean get() = gap == "for you, not for an agent"
+
+    val stepInWords: String get() = when (step) {
+        "writing" -> "Writing the change"
+        "waiting" -> "Waiting to be tested"
+        "testing" -> "Testing"
+        "reviewing" -> "Being reviewed"
+        "merging" -> "Merging"
+        else -> "Preparing the change"
+    }
 }
 
 /** What the items of a week or of a model came to. [corrections] and [used], in percent of the week, are for each item. */
@@ -146,6 +157,9 @@ data class NightshiftBoard(
 
     fun count(column: Column) = items.count { it.column == column }
 
+    val running: List<BoardItem> get() = if (active) items.filter { it.column == Column.RUNNING } else emptyList()
+    val workingTitle: String get() = if (running.isEmpty()) "A run is active" else "Working on ${running.size} ${if (running.size == 1) "issue" else "issues"}"
+
     /** Only for a role with a chosen agent. For the others, Nightshift looks for a free one itself. */
     fun shortage(now: Long): Shortage? = listOf(true to reviewer, false to implementer).firstNotNullOfOrNull { (reviews, id) ->
         val agent = agents.firstOrNull { it.id == id } ?: return@firstNotNullOfOrNull null
@@ -165,16 +179,15 @@ data class NightshiftBoard(
         return "${name(implementer)} implements, ${name(reviewer)} reviews".replaceFirstChar(Char::uppercase)
     }
 
-    /** Names only the limits that are running out. */
-    val limitsInWords: String get() {
-        val known = agents.flatMap { agent -> agent.windows.map { agent to 100 - it.used.coerceIn(0f, 100f) to it.name } }
+    /** Names only the limits that are running out and have not reset since the board was read. */
+    val scarceLimits: String? get() {
+        val now = System.currentTimeMillis()
+        val known = agents.flatMap { agent -> agent.windows.filter { it.resetsAtMs == null || it.resetsAtMs > now }.map { agent to 100 - it.used.coerceIn(0f, 100f) to it.name } }
         val low = known.filter { (limit, _) -> limit.second < LOW_PERCENT }
-        return when {
-            known.isEmpty() -> "Limits are not known yet"
-            low.isEmpty() -> "Limits: enough left"
-            else -> "Limits: " + low.joinToString { (limit, name) -> "${limit.first.label}, $name ${limit.second.roundToInt()} %" } + " left"
-        }
+        return if (low.isEmpty()) null else "Limits: " + low.joinToString { (limit, name) -> "${limit.first.label}, $name ${limit.second.roundToInt()} %" } + " left"
     }
+
+    val limitsInWords: String get() = scarceLimits ?: if (agents.all { it.windows.isEmpty() }) "Limits are not known yet" else "Limits: enough left"
 
     private val lastRun = log.substringAfterLast("Started nightshift.service").lines().map(String::trim)
 
@@ -251,6 +264,7 @@ data class NightshiftBoard(
                 model = card.optString("model"), used = card.number("used"),
                 gap = if (card.isNull("gap")) null else card.optString("gap"),
                 queuePosition = card.number("queue_position")?.toInt(),
+                step = card.optString("step"),
             )
         }
 

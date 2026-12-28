@@ -55,7 +55,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import de.fgna.pocketdev.R
 import de.fgna.pocketdev.nightshift.NightshiftState
-import de.fgna.pocketdev.nightshift.Column as NightshiftColumn
 import de.fgna.pocketdev.project.ApkApp
 import de.fgna.pocketdev.ui.HEADER_HEIGHT
 import de.fgna.pocketdev.ui.PocketDevTabs
@@ -156,10 +155,11 @@ internal fun OverviewContent(
                     if (board.active) {
                         Column(modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Open Nightshift") { onNightshift(false) }
                             .heightIn(min = 64.dp).padding(vertical = 8.dp), verticalArrangement = Arrangement.Center) {
-                            Text("Nightshift: run active", style = MaterialTheme.typography.titleMedium)
-                            Text(board.status.ifBlank { "Starting…" }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            board.items.firstOrNull { it.column == NightshiftColumn.RUNNING }?.let {
+                            Text(if (board.running.isEmpty()) "Nightshift: run active" else "Nightshift: ${board.workingTitle}", style = MaterialTheme.typography.titleMedium)
+                            if (board.running.isEmpty()) Text(board.status.ifBlank { "Starting…" }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            board.running.forEach {
                                 Text("${it.repository} #${it.number}: ${it.title}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(it.stepInWords, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     } else SuggestedButton(true, modifier = Modifier.fillMaxWidth(), onClick = { onNightshift(true) }) {

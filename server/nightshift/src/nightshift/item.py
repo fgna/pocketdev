@@ -78,7 +78,7 @@ class Item:
     echo: object = print
     pick: object = None  # authors of the branch, effort -> (implementer, reviewer)
     learn: object = None
-    wrote: object = None  # called with implementer and branch before an agent writes
+    progress: object = lambda step, item: None  # step, PR and branch writer for the board and history
     authors: object = None  # branch -> providers that wrote on it before
     testing: object = None  # called when the tests start, because no agent is needed for this item then
     alone: object = None  # called when the tests need all of the memory
@@ -276,7 +276,7 @@ class Item:
         before, name = self.head, self.writer
         self.model = getattr(self.config, name).writes_with(self.effort, self.stronger)
         self.echo(f"  {name} is working" + f" with {self.model}" * bool(self.model))
-        self.wrote(name, self.branch)
+        self.progress("writing", self)
         try:
             agent, counted = self.agent(name, self.model), self.session[3]
             summary = self.resume(agent, again) if again else None
@@ -444,6 +444,7 @@ class Item:
 
     def test(self, commit: str) -> str:
         """Return the first problem this change must solve. Ignore baseline failures only if another check passed."""
+        self.progress("testing", self)
         self.notes = [note for note in (self.rules_problem, self.blocked) if note]
         todo = checks = self.passed = self.wanted(commit)
         if own := self.own_scripts(commit):
@@ -484,6 +485,7 @@ class Item:
         return ""
 
     def review(self, task: str, base: str) -> Verdict:
+        self.progress("reviewing", self)
         self.still_open()
         self.git.pristine(self.head)  # the last test may have run on the base branch
         self.echo(f"  {self.review_name()} is reviewing")
@@ -530,6 +532,7 @@ class Item:
                     f"{clean(proc.tail(self.summary, 4000))}\n\n</details>\n\n{MARKER}")
             self.pull = self.gh.create_pull(self.slug, self.title(), body, self.branch, self.base_name)
             self.echo(f"  opened PR #{self.pull['number']}")
+        self.progress("waiting", self)
 
     def merge(self, base: str) -> None:
         number = self.pull["number"]
@@ -544,6 +547,7 @@ class Item:
                 latest[review["user"]["login"]] = review["state"]
         if blockers := [login for login, state in latest.items() if state == "CHANGES_REQUESTED"]:
             raise Stop("github", f"{', '.join(blockers)} requested changes on GitHub.")
+        self.progress("merging", self)
         if self.pull.get("draft"):
             self.gh.ready(self.slug, number)
         deadline = time.monotonic() + self.config.merge_wait_minutes * 60

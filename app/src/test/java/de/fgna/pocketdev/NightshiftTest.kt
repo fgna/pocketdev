@@ -279,7 +279,7 @@ class NightshiftTest {
                 board.runId = ""
                 board.active = true
                 model.refresh()
-                waitFor("A run is active")
+                waitFor("Working on 1 issue")
                 compose.onNodeWithText("Stop run").assertIsEnabled()
                 compose.onNodeWithText("Stop after this PR").assertDoesNotExist()
                 compose.onNodeWithText("Cancel stop after this PR").assertDoesNotExist()
@@ -475,6 +475,86 @@ class NightshiftTest {
     }
 
     @Test
+    @Config(qualifiers = "w411dp-h891dp-night-420dpi")
+    fun idleRunKeepsIssueTabsVisibleAndDetailsOneTapAway() = FakeBoard().use { fake ->
+        val model = NightshiftViewModel(app)
+        val board = NightshiftBoard.parse(fake.state(), "Last run output").copy(
+            nightly = "23:00", ownerSteps = listOf(OwnerSteps("example/weather-app", 12, 2)),
+            weeks = listOf(de.fgna.pocketdev.nightshift.Results("Week 52", 8, 5, 0.6, 3.2)),
+        )
+        ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { it.setContent { de.fgna.pocketdev.ui.PocketDevTheme {
+                androidx.compose.runtime.CompositionLocalProvider(de.fgna.pocketdev.ui.LocalNightshiftShown provides true) {
+                    NightshiftScreen(model, NightshiftState(enabled = true, board = board), listOf("example/weather-app"), {}, {})
+                }
+            } } }
+            compose.onNodeWithText("Open 1").assertIsDisplayed()
+            compose.onNodeWithText("Left for you in weather-app: 2 steps").assertIsDisplayed()
+            compose.onNodeWithText("Last 24 h: 2 merged, 1 stopped").assertDoesNotExist()
+            compose.onNodeWithText("Agents are chosen automatically").assertDoesNotExist()
+            compose.onNodeWithText("Limits: enough left").assertDoesNotExist()
+            compose.onNodeWithText("Run settings").performClick()
+            for (text in listOf("Implements", "Reviews", "Every night at 23:00", "Start before capacity expires", "Repositories (1)")) {
+                compose.onNodeWithText(text).assertExists()
+            }
+            compose.onNodeWithText("Every night at 23:00").performClick()
+            compose.onNodeWithText("Start every night").assertIsDisplayed()
+            compose.onNodeWithText("Cancel").performClick()
+            compose.onNodeWithText("Run settings").performClick()
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("History and limits"))
+            compose.onNodeWithText("History and limits").performClick()
+            for (text in listOf("Last 24 h: 2 merged, 1 stopped", "Week 52", "5 of 8 merged · 0.6 corrections · about 3.2 % of the week", "Claude, 5 h · 60 % left", "Last run output")) {
+                compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(text, substring = true))
+                compose.onNode(hasText(text, substring = true)).assertIsDisplayed()
+            }
+        }
+    }
+
+    @Test fun activeRunNamesEveryIssueWithItsOwnStepAndOpensItsPullRequest() = FakeBoard().use { fake ->
+        fake.active = true
+        fake.cards.clear()
+        fake.cards += card(7, "running", "Add forecasts").put("repo", "example/weather-app").put("step", "testing").put("pull_url", "https://github.com/example/weather-app/pull/17")
+        fake.cards += card(8, "running", "Add search").put("repo", "example/notes").put("step", "writing")
+        var state by androidx.compose.runtime.mutableStateOf(NightshiftState(enabled = true, board = NightshiftBoard.parse(fake.state(), "")))
+        val model = NightshiftViewModel(app)
+        ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { it.setContent { de.fgna.pocketdev.ui.PocketDevTheme { androidx.compose.runtime.CompositionLocalProvider(de.fgna.pocketdev.ui.LocalNightshiftShown provides true) { NightshiftScreen(model, state, emptyList(), {}, {}) } } } }
+            compose.onNodeWithText("Working on 2 issues").assertIsDisplayed()
+            compose.onNodeWithText("example/weather-app #7: Add forecasts").assertIsDisplayed().performClick()
+            scenario.onActivity { assertEquals("https://github.com/example/weather-app/pull/17", Shadows.shadowOf(it).nextStartedActivity.dataString) }
+            compose.onNodeWithText("Testing").assertIsDisplayed()
+            compose.onNodeWithText("example/notes #8: Add search").assertIsDisplayed()
+            compose.onNodeWithText("Writing the change").assertIsDisplayed()
+            val board = state.board!!
+            state = state.copy(board = board.copy(items = board.items.map { it.copy(step = if (it.number == 7) "merging" else "reviewing") }))
+            compose.onNodeWithText("Merging").assertIsDisplayed()
+            compose.onNodeWithText("Being reviewed").assertIsDisplayed()
+            compose.onNodeWithText("me/app issue #1: testing").assertDoesNotExist()
+        }
+    }
+
+    @Test fun scarceLimitStaysOnTheCardAndShortageReplacesTheScheduledStart() = FakeBoard().use { fake ->
+        fake.cards.clear()
+        fake.cards += card(1, "queued", "Add forecasts")
+        fake.codexUsed = 86.0
+        fake.roles = JSONObject().put("implementer", "claude").put("reviewer", "codex")
+        fake.spare = JSONObject().put("on", true).put("note", "Pauses until {at}.").put("at", fake.monday)
+        var state by androidx.compose.runtime.mutableStateOf(NightshiftState(enabled = true, board = NightshiftBoard.parse(fake.state(), "")))
+        val model = NightshiftViewModel(app)
+        ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { it.setContent { de.fgna.pocketdev.ui.PocketDevTheme { androidx.compose.runtime.CompositionLocalProvider(de.fgna.pocketdev.ui.LocalNightshiftShown provides true) { NightshiftScreen(model, state, emptyList(), {}, {}) } } } }
+            compose.onNodeWithText("Limits: Codex, week 14 % left").assertIsDisplayed()
+            fake.codexUsed = 100.0
+            state = state.copy(board = NightshiftBoard.parse(fake.state(), "Started nightshift.service\ncodex: Login missing or expired"))
+            compose.onAllNodes(hasText("no capacity left", substring = true)).assertCountEquals(1)
+            compose.onNode(hasText("no capacity left until", substring = true)).assertIsDisplayed()
+            compose.onNode(hasText("Pauses until", substring = true)).assertDoesNotExist()
+            compose.onNode(hasText("login of Codex", substring = true)).assertDoesNotExist()
+            compose.onNodeWithText("Limits: Codex, week 0 % left").assertDoesNotExist()
+        }
+    }
+
+    @Test
     @Config(qualifiers = "w411dp-h2400dp-night-420dpi")
     fun runComesBeforeBoardItemsAndNeedsYouComesLast() = FakeBoard().use { fake ->
         val model = NightshiftViewModel(app)
@@ -519,11 +599,13 @@ class NightshiftTest {
 
                 // The run comes first; owner actions are below the operational board.
                 waitFor("No run is active")
-                waitFor("Last 24 h: 2 merged, 1 stopped")
-                click("Limits: enough left")
-                waitFor("Claude, 5 h · 60 % left")
-                click("Limits: enough left")
                 val list = compose.onNode(hasScrollToIndexAction())
+                list.performScrollToNode(hasText("History and limits"))
+                click("History and limits")
+                waitFor("Last 24 h: 2 merged, 1 stopped")
+                waitFor("Claude, 5 h · 60 % left")
+                click("History and limits")
+                list.performScrollToIndex(0)
                 list.performScrollToNode(hasText("Merge") and hasClickAction())
                 compose.onNode(hasText("Merge") and hasClickAction()).assert(SemanticsMatcher.expectValue(SuggestedKey, true))
                 list.performScrollToNode(hasText("Start now"))
@@ -553,7 +635,7 @@ class NightshiftTest {
                 list.performScrollToIndex(0)
                 waitFor("#3 is merged.")
 
-                click("Agents are chosen automatically")
+                click("Run settings")
                 click("Automatic ▾"); click("Codex"); sent(3)
                 assertEquals("codex", board.requests[2].second.getString("reviewer"))
                 waitFor("Codex ▾")
@@ -820,7 +902,7 @@ class NightshiftTest {
 
             // A tap leads to the page.
             ActivityScenario.launch<InteractiveMainActivity>(Shadows.shadowOf(shown.contentIntent).savedIntent).use {
-                compose.waitUntilAtLeastOneExists(hasText("Last 24 h: 2 merged, 1 stopped"), 90_000)
+                compose.waitUntilAtLeastOneExists(hasText("No run is active"), 90_000)
             }
         }
     }
@@ -904,7 +986,7 @@ class NightshiftTest {
                 click("More"); click("Nightshift")
                 compose.onNode(hasText("Show Nightshift at the top")).performClick()
                 click("Nightshift")
-                compose.waitUntilAtLeastOneExists(hasText("Last 24 h: 2 merged, 1 stopped"), 90_000)
+                compose.waitUntilAtLeastOneExists(hasText("No run is active"), 90_000)
                 val list = compose.onNode(hasScrollToIndexAction())
                 list.performScrollToNode(hasText("Rename the button"))
                 click("Dismiss")
@@ -1051,7 +1133,11 @@ class NightshiftTest {
             command.writeText(command.readText().replace(program, "0".repeat(12)))
             ProcessBuilder(File(sshd.home, "tools/systemctl").path, "--user", "restart").apply {
                 // The server has its own home, whatever this machine has set, such as XDG_CONFIG_HOME on GitHub.
-                environment().apply { keys.removeAll { it.startsWith("XDG_") }; put("HOME", sshd.home.path) }
+                environment().apply {
+                    keys.removeAll { it.startsWith("XDG_") }
+                    put("HOME", sshd.home.path)
+                    put("PATH", File(sshd.home, "tools").path + File.pathSeparator + get("PATH").orEmpty())
+                }
             }.start().waitFor()
             await("the other version") { state -> if (!state.loading && !state.outdated) nightshift.refresh(); state.outdated }
             val lock = File(sshd.home, ".local/share/nightshift/lock")
@@ -1129,6 +1215,7 @@ class NightshiftTest {
                 }
                 click(hasText("Nightshift"))
                 startStandsOut(true)
+                click(hasText("Run settings"))
                 click(switch)
                 val starts = "Starts " + android.text.format.DateUtils.formatDateTime(app, board.spareAt * 1000, android.text.format.DateUtils.FORMAT_SHOW_WEEKDAY or android.text.format.DateUtils.FORMAT_ABBREV_WEEKDAY or android.text.format.DateUtils.FORMAT_SHOW_TIME) + " to use up"
                 waitFor(hasText(starts, substring = true))
@@ -1260,7 +1347,7 @@ class NightshiftTest {
                     compose.onAllNodes(button).onFirst().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
                 }
                 click(hasText("Nightshift"))
-                compose.waitUntilAtLeastOneExists(hasText("Last 24 h: 2 merged, 1 stopped"), 90_000)
+                compose.waitUntilAtLeastOneExists(hasText("No run is active"), 90_000)
                 compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasContentDescription("Options for #2"))
                 compose.onNodeWithContentDescription("Options for #2").performClick()
                 click(hasText("Copy task"))
@@ -1299,12 +1386,17 @@ class NightshiftTest {
                     compose.onAllNodes(button).onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
                 }
                 click("Nightshift")
-                click("Results: 5 of 8 merged in week 52")
+                waitFor("No run is active")
+                val list = compose.onNode(hasScrollToIndexAction())
+                list.performScrollToNode(hasText("History and limits"))
+                click("History and limits")
                 waitFor("opus, effort: high"); waitFor("what you use at the same time counts too.")
-                click("Limits: enough left"); waitFor("Claude, as of ")
+                waitFor("Claude, as of ")
                 picture(scenario, "n7")
                 // Closed again, so that the list below is on the screen.
-                click("Limits: enough left"); click("Results: 5 of 8"); click("Merged 1")
+                click("History and limits")
+                list.performScrollToNode(hasText("Merged 1"))
+                click("Merged 1")
                 waitFor("opus · about 4.2 % of the week")
                 picture(scenario, "n8")
             }
@@ -1404,7 +1496,7 @@ class NightshiftTest {
                     waitFor(button)
                     compose.onAllNodes(button).onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
                 }
-                click(hasText("Nightshift")); click(hasText("Repositories (1)"))
+                click(hasText("Nightshift")); click(hasText("Run settings")); click(hasText("Repositories (1)"))
                 compose.onNode(hasContentDescription("Remove me/app")).assertIsNotEnabled()
                 compose.onNode(hasContentDescription("Add Me/App")).assertDoesNotExist()
                 click(hasContentDescription("Add me/empty"))
@@ -1425,7 +1517,7 @@ class NightshiftTest {
                 waitFor(hasText("Repositories (1)"))
                 assertEquals(listOf("me/game"), board.repositories.readLines())
                 click(hasContentDescription("Back"))
-                waitFor(hasText("Last 24 h", substring = true))
+                waitFor(hasText("No run is active"))
             }
         }
     }
