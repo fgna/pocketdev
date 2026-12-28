@@ -81,7 +81,13 @@ internal fun InstallNightshift(state: NightshiftState, onInstall: () -> Unit) {
                     "The server needs Python 3.11, git, the GitHub command line tool gh, and Claude Code or Codex. What is missing is named afterwards.",
             )
         }
-        state.outdated -> Quiet("PocketDev brings another version of Nightshift along." + if (state.board?.active == true) " It can be updated when the run has ended." else " Settings, queue and results stay.")
+        state.outdated -> {
+            if (state.board?.active == true) {
+                Quiet("Update available after this run")
+                return
+            }
+            Quiet("PocketDev brings another version of Nightshift along. Settings, queue and results stay.")
+        }
         else -> return
     }
     val active = state.board?.active == true

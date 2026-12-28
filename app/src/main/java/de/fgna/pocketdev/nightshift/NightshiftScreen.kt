@@ -58,7 +58,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -398,27 +400,48 @@ internal fun <T> Choice(selected: String, options: List<Pair<T, String>>, enable
 }
 
 @Composable
-private fun WaitingCard(item: BoardItem, acting: Boolean, suggested: Boolean, vm: NightshiftViewModel, onTyping: (Boolean) -> Unit) = Card {
+internal fun WaitingCard(item: BoardItem, acting: Boolean, suggested: Boolean, vm: NightshiftViewModel, onTyping: (Boolean) -> Unit) = Card {
     val context = LocalContext.current
     var answer by rememberSaveable { mutableStateOf("") }
+    var details by rememberSaveable { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
     var confirmMerge by remember { mutableStateOf(false) }
-    Quiet(item.origin)
-    Text(item.title, style = MaterialTheme.typography.titleMedium)
-    if (item.note.isNotBlank()) Text(item.note, style = MaterialTheme.typography.bodyMedium)
-    if (!item.ready) OutlinedTextField(
-        value = answer, onValueChange = { answer = it; onTyping(it.isNotBlank()) }, modifier = Modifier.fillMaxWidth(), minLines = 2, enabled = !acting,
-        label = { Text(if (item.question) "Your answer" else "Hint for the next attempt (optional)") },
-        supportingText = { Text("Becomes a comment on GitHub.") },
+    Row(verticalAlignment = Alignment.Top) {
+        Column(modifier = Modifier.weight(1f)) {
+            Quiet("${item.repository} #${item.number}")
+            Text(item.title, style = MaterialTheme.typography.bodyLarge)
+        }
+        Box {
+            IconButton(onClick = { menu = true }) { Icon(painterResource(R.drawable.ic_more), contentDescription = "Options for #${item.number}") }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                @Composable fun entry(text: String, enabled: Boolean = true, action: () -> Unit) = DropdownMenuItem(text = { Text(text) }, enabled = enabled, onClick = { menu = false; action() })
+                entry(if (details) "Hide details" else if (item.ready) "Details" else "Retry details") { details = !details }
+                entry("Copy task", !acting) { vm.prepareTask(item) }
+                entry("Open on GitHub") { open(context, item.url) }
+                if (item.pullUrl.isNotEmpty()) entry("Pull request") { open(context, item.pullUrl) }
+            }
+        }
+    }
+    if (item.note.isNotBlank()) Text(
+        AnnotatedString(item.note), style = MaterialTheme.typography.bodyMedium,
+        maxLines = if (details) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis,
     )
+    if (details) {
+        Quiet(item.origin)
+        if (!item.ready) OutlinedTextField(
+            value = answer, onValueChange = { answer = it; onTyping(it.isNotBlank()) }, modifier = Modifier.fillMaxWidth(), minLines = 2, enabled = !acting,
+            label = { Text(if (item.question) "Your answer" else "Hint for the next attempt (optional)") },
+            supportingText = { Text("Becomes a comment on GitHub.") },
+        )
+    }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
         if (item.ready) SuggestedButton(suggested, enabled = !acting, onClick = { confirmMerge = true }) { Text("Merge") }
-        SuggestedButton(suggested && item.question && answer.isNotBlank(), enabled = !acting && (!item.question || answer.isNotBlank()), onClick = { vm.queue(item, true, answer = answer) }) {
+        SuggestedButton(suggested && item.question && answer.isNotBlank(), enabled = !acting && (!item.question || !details || answer.isNotBlank()), onClick = {
+            if (item.question && answer.isBlank()) details = true else vm.queue(item, true, answer = answer)
+        }) {
             Text(if (item.question) "Answer" else "Try again")
         }
         QuietButton(onClick = { vm.dismiss(item) }, enabled = !acting) { Text("Dismiss") }
-        QuietButton(onClick = { vm.prepareTask(item) }, enabled = !acting) { Text("Copy task") }
-        QuietButton(onClick = { open(context, item.url) }) { Text("Open on GitHub") }
-        if (item.pullUrl.isNotEmpty()) QuietButton(onClick = { open(context, item.pullUrl) }) { Text("Pull request") }
     }
     if (confirmMerge) AlertDialog(
         onDismissRequest = { confirmMerge = false },
