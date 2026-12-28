@@ -1,5 +1,8 @@
 package de.fgna.pocketdev
 
+import de.fgna.pocketdev.preview.WebPreviewService
+import de.fgna.pocketdev.preview.WebPreviewState
+import de.fgna.pocketdev.preview.WebPreviewTarget
 import android.app.Application
 import de.fgna.pocketdev.overview.OwnBranch
 import de.fgna.pocketdev.overview.Suggestion
@@ -179,6 +182,7 @@ data class ServerConnection(
 )
 
 data class PocketDevState(
+    val webPreview: WebPreviewState = WebPreviewState(),
     val servers: List<SshProfile> = emptyList(),
     val connections: Map<String, ServerConnection> = emptyMap(),
     /** The server for new projects and while no project is open. */
@@ -319,6 +323,22 @@ class PocketDevViewModel(
     private val _state = MutableStateFlow(loadInitialState())
     val state: StateFlow<PocketDevState> = _state.asStateFlow()
 
+    fun startWebPreview(projectId: String, directory: String? = null, url: String? = null) {
+        val state = _state.value
+        val project = state.projects.firstOrNull { it.id == projectId } ?: return
+        val profile = state.servers.firstOrNull { it.id == project.serverId } ?: return
+        val secret = repository.loadSecret(profile.id)?.takeIf { it.isNotBlank() } ?: return
+        if (profile.hostKeySha256.isBlank()) return
+        val target = when {
+            directory != null -> WebPreviewTarget.Static(directory)
+            url != null -> WebPreviewTarget.Existing.parse(url)
+            else -> return
+        }
+        WebPreviewService.start(getApplication(), project.id, project.name, profile, secret, target)
+    }
+
+    fun stopWebPreview() = WebPreviewService.stop()
+
     fun captureCommandInput(tabId: String): CommandInputHandle? {
         val state = _state.value
         val command = state.command
@@ -328,6 +348,7 @@ class PocketDevViewModel(
     }
 
     init {
+        viewModelScope.launch { WebPreviewService.state.collect { preview -> updateState { it.copy(webPreview = preview) } } }
         RemovedFeatures.clean(application)
         val initial = _state.value
         if (initial.sshStatus.state == CheckState.UNCHECKED && initial.profile?.hostKeySha256?.isNotBlank() == true) testSsh()

@@ -8,6 +8,7 @@ The [README](../README.md) gives the overview and shows the way [from an issue t
 |---|---|
 | [Overview](overview.md) | Which projects need something, and what their status means |
 | [Get APK](get-apk.md) | Check, test, build, download and install in one tap |
+| [Web Preview](web-preview.md) | Open a static website or localhost development server through SSH |
 | [Command input](command-input.md) | Terminal, keyboard and replies to running commands |
 | [Command favorites](command-favorites.md) | Commands you use often |
 | [Action profiles](action-profiles.md) | The buttons of a project |
