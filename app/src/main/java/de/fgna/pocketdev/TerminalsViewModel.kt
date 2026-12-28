@@ -15,7 +15,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** Where a terminal starts. [tabId] is the workspace tab it was opened from. */
+/** The origin of a terminal. [tabId] is the workspace tab it was opened from. */
 data class TerminalPlace(val tabId: String, val name: String, val profile: SshProfile, val directory: String) {
     companion object {
         fun homeOf(server: SshProfile) = TerminalPlace(serverSessionId(server.id), server.label, server, PtyTerminalSession.HOME)
@@ -87,16 +87,16 @@ class TerminalsViewModel(application: Application) : AndroidViewModel(applicatio
         if (open.none { it.id == _state.value.selectedId }) open.lastOrNull()?.let { select(it.id) } ?: add(place)
     }
 
-    /** Opens another terminal, by default where the selected one started. */
+    /** Opens another terminal in the home directory of the selected server. */
     fun add(place: TerminalPlace? = _state.value.selected?.place, draft: String = "") {
         if (place == null || _state.value.full) return
         val names = _state.value.open.map { it.title }
         val title = generateSequence(1) { it + 1 }.map { if (it == 1) place.name else "${place.name} $it" }.first { it !in names }
-        val terminal = OpenTerminal(++lastId, title, place, TerminalController(getApplication(), viewModelScope))
+        val terminal = OpenTerminal(++lastId, title, place.copy(directory = PtyTerminalSession.HOME), TerminalController(getApplication(), viewModelScope))
         terminal.controller.draft.value = draft
         terminal.preview.value = draft.isNotEmpty()
         _state.update { it.copy(open = it.open + terminal, selectedId = terminal.id) }
-        terminal.controller.start(place.profile, place.directory)
+        terminal.controller.start(place.profile)
         viewModelScope.launch {
             terminal.controller.state.map { it.output to it.running }.distinctUntilChanged().drop(1).collect {
                 if (onScreen != terminal.id) _state.update { if (terminal in it.open) it.copy(news = it.news + terminal.id) else it }

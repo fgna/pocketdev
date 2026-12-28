@@ -70,14 +70,13 @@ class TerminalController(private val application: Application, private val scope
     val draft = mutableStateOf("")
     /** The user said that nothing secret is asked for. Holds until the line is sent. */
     @Volatile private var noSecret = false
-    private data class Target(val profile: SshProfile, val directory: String)
-    private var target: Target? = null
+    private var target: SshProfile? = null
     @Volatile private var viewport = 80 to 24
     private var resizeJob: Job? = null
 
-    fun start(profile: SshProfile, directory: String) {
+    fun start(profile: SshProfile) {
         if (target != null) return
-        target = Target(profile, directory)
+        target = profile
         connect()
     }
 
@@ -85,14 +84,14 @@ class TerminalController(private val application: Application, private val scope
         val previous = target ?: return
         if (_state.value.running) return
         // The server may have been edited since.
-        val profile = SshProfileRepository(application).find(previous.profile.id)
+        val profile = SshProfileRepository(application).find(previous.id)
             ?: return _state.update { it.copy(error = "This server is no longer in PocketDev.") }
-        target = previous.copy(profile = profile)
+        target = profile
         connect()
     }
 
     private fun connect() {
-        val (profile, directory) = target ?: return
+        val profile = target ?: return
         val previous = session
         // Closing an SSH socket may block; never perform it from a Compose callback.
         cleanupScope.launch { previous.close() }
@@ -115,9 +114,10 @@ class TerminalController(private val application: Application, private val scope
                     SshProfileRepository(application).loadSecret(profile.id)
                 } ?: error("No SSH credentials stored")
                 if (token != generation) return@launch
-                current.run(profile, secret, directory, size = { viewport }) { chunk ->
+                current.run(profile, secret, size = { viewport }) { chunk ->
                     currentScreen.consume(chunk)
                     currentScreen.takeReplies().takeIf(String::isNotEmpty)?.let { current.reply(it) }
+                    if (current.initializing) return@run
                     val display = currentScreen.display()
                     val line = currentScreen.textBeforeCursor()
                     val asked = InputPromptDetector.asksForSecret(line)
@@ -133,6 +133,11 @@ class TerminalController(private val application: Application, private val scope
                             takesLine = activity != ShellActivity.RUNNING || currentScreen.bracketedPaste || InputPromptDetector.asksForLine(line),
                         ) else it
                     }
+                }
+                if (current.initializing) {
+                    // A failed startup has no shell report, but its diagnostic still belongs on screen.
+                    val output = currentScreen.display().text.trimEnd()
+                    _state.update { if (it.acceptsOutput(token)) it.copy(output = output, copyableOutput = output) else it }
                 }
                 finish(token, null)
             } catch (error: Exception) {
