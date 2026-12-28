@@ -192,7 +192,6 @@ class World:
             (programs / name).chmod(0o755)
         monkeypatch.setenv("PATH", f"{programs}:{os.environ['PATH']}")
         monkeypatch.setenv("GH_TOKEN", "must-not-leak")
-        monkeypatch.setenv("NIGHTSHIFT_CONFIG", str(tmp / "none.toml"))  # never the real one of this machine
         for role in ("AUTHOR", "COMMITTER"):
             monkeypatch.setenv(f"GIT_{role}_NAME", "Test")
             monkeypatch.setenv(f"GIT_{role}_EMAIL", "test@example.invalid")
@@ -229,6 +228,14 @@ class World:
 
     def show(self, spec):
         return sh(f"git show {spec}", self.remote)
+
+
+@pytest.fixture(autouse=True)
+def own_files(tmp_path_factory, monkeypatch):
+    """Never the settings, models and results of a Nightshift that is installed on this machine."""
+    own = tmp_path_factory.mktemp("own")
+    monkeypatch.setenv("NIGHTSHIFT_CONFIG", str(own / "config.toml"))
+    monkeypatch.setenv("NIGHTSHIFT_DATA", str(own / "data"))
 
 
 @pytest.fixture
