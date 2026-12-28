@@ -162,6 +162,37 @@ class OverviewSummaryTest {
         assertEquals("1 new commit on main", several.copy(steps = steps.copy(sync = open, missing = 1)).line.reason)
     }
 
+    @Test fun incomingPullRequestsStayCompactAndCanBeExpandedAndOpened() {
+        val pulls = listOf(IncomingPullRequest(12, "Rain forecasts"), IncomingPullRequest(13, "Snow forecasts"),
+            IncomingPullRequest(14, "A longer title for detailed forecasts on the map"))
+        var row by mutableStateOf(project("weather", steps.copy(sync = Step(StepState.PENDING, "3 commits of origin/main missing"), missing = 3))
+            .copy(incomingPullRequests = pulls, pullRequestsUrl = "https://github.com/example/weather-app/pulls"))
+        compose.setContent {
+            PocketDevTheme { OverviewContent(OverviewState(listOf(row)), {}, {}, { _, _ -> }, {}, {}, { _, _ -> }, {}, {}) }
+        }
+        compose.onNodeWithText("3 new commits on main").assertExists()
+        compose.onNodeWithText("#12 · Rain forecasts").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Details of weather").performClick()
+        compose.onNodeWithText("Sync · 3 commits of origin/main missing").assertExists()
+        compose.onNodeWithText("#12 · Rain forecasts").assertIsDisplayed()
+        compose.onNodeWithText("#13 · Snow forecasts").assertIsDisplayed()
+        compose.onNodeWithText("#14 · ${pulls[2].title}").assertDoesNotExist()
+        compose.onNodeWithText("Show all 3 pull requests").performClick()
+        compose.onNodeWithText("#14 · ${pulls[2].title}").performClick()
+        val intent = org.robolectric.Shadows.shadowOf(compose.activity).nextStartedActivity
+        assertEquals(android.content.Intent.ACTION_VIEW, intent.action)
+        assertEquals("https://github.com/example/weather-app/pull/14", intent.dataString)
+        compose.onNodeWithText("Show fewer pull requests").performClick()
+        compose.onNodeWithText("#14 · ${pulls[2].title}").assertDoesNotExist()
+        row = row.copy(incomingPullRequests = pulls.take(1))
+        compose.onNodeWithText("#12 · Rain forecasts").assertExists()
+        compose.onNodeWithText("Show all 3 pull requests").assertDoesNotExist()
+        row = row.copy(incomingPullRequests = emptyList())
+        compose.onNodeWithText("#12 · Rain forecasts").assertDoesNotExist()
+        compose.onNodeWithText("Sync · 3 commits of origin/main missing").assertExists()
+        compose.onNodeWithText("3 new commits on main").assertExists()
+    }
+
     @Test fun whatIsNewComesFirstWithItsNextStepHighlighted() {
         val got = mutableListOf<Pair<String, ApkApp?>>()
         val opened = mutableListOf<String>()

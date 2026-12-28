@@ -245,6 +245,7 @@ data class ProjectOverview(
     val localApk: String? = null,
     /** A Godot game whose app Get APK could build. Whether it already does is up to its settings. */
     val godot: GodotApp? = null,
+    val incomingPullRequests: List<IncomingPullRequest> = emptyList(),
 ) {
     /** Older values are shown, but never counted as the current state. */
     val status: OverviewStatus get() = if (error != null || steps == null) OverviewStatus.UNKNOWN else steps.status

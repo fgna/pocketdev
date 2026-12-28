@@ -80,6 +80,53 @@ class OverviewViewModelTest {
         id = name, serverId = server, actionProfileId = profile,
     )
 
+    @Test fun incomingPullRequestsRefreshWithTheStatusAndSurviveReadingTheCachedReport() = LocalSshd().use { sshd ->
+        SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+        checkout(sshd, "weather")
+        publish(sshd, "weather")
+        val projects = ProjectConfigRepository(app)
+        val config = project(sshd, "weather", "docker-compose").copy(githubRepository = "example/weather-app")
+        projects.upsert(config)
+        val tools = File(sshd.home, "tools").apply { mkdirs() }
+        val metadata = File(sshd.home, "incoming")
+        File(tools, "gh").apply {
+            writeText("""
+                #!/bin/bash
+                case "${'$'}*" in
+                  *associatedPullRequests*) test -f '$metadata' || exit 1; cat '$metadata' ;;
+                  *) echo 'counts:2 0' ;;
+                esac
+            """.trimIndent() + "\n")
+            setExecutable(true)
+        }
+        for (profile in listOf(".profile", ".zshenv")) File(sshd.home, profile).writeText("export PATH='$tools':\"${'$'}PATH\"\n")
+        fun title(value: String) = metadata.writeText("incoming:{\"number\":12,\"title\":\"$value\"}\n")
+        val overview = OverviewViewModel(app)
+        fun refreshed() = overview.refreshed().getValue("weather")
+        fun shown() = overview.state.value.projects.single()
+        title("Rain forecasts")
+        val first = refreshed()
+        assertEquals(listOf(IncomingPullRequest(12, "Rain forecasts")), first.incomingPullRequests)
+        assertEquals("https://github.com/example/weather-app/pulls", first.pullRequestsUrl)
+        title("Updated forecasts")
+        projects.upsert(config.copy(name = "Weather"))
+        overview.rereadInstalled("weather")
+        await("cached report") { shown().name == "Weather" }
+        assertEquals(first.incomingPullRequests, shown().incomingPullRequests)
+        assertEquals(listOf(IncomingPullRequest(12, "Updated forecasts")), refreshed().incomingPullRequests)
+        metadata.delete()
+        val unavailable = refreshed()
+        assertEquals(emptyList<IncomingPullRequest>(), unavailable.incomingPullRequests)
+        assertEquals("1 new commit on main", unavailable.headline)
+        assertNull(unavailable.error)
+        title("Rain forecasts")
+        assertEquals(1, refreshed().incomingPullRequests.size)
+        sshd.shell("cd weather && git pull -q")
+        val current = refreshed()
+        assertEquals(OverviewStatus.CURRENT, current.status)
+        assertEquals(emptyList<IncomingPullRequest>(), current.incomingPullRequests)
+    }
+
     /** #399 */
     @Test fun aConnectionThatIsLostDuringTheCheckIsReplacedWithoutShowingAnError() = LocalSshd().use { sshd ->
         SshProfileRepository(app).save(sshd.profile, sshd.clientKey)

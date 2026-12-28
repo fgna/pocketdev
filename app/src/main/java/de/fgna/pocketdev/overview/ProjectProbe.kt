@@ -1,9 +1,12 @@
 package de.fgna.pocketdev.overview
 
+import com.google.gson.JsonParser
 import de.fgna.pocketdev.project.GodotApp
 import de.fgna.pocketdev.project.ProjectCommandBuilder
 import de.fgna.pocketdev.workflow.ApkWorkflowScripts
 import de.fgna.pocketdev.workflow.ServerUpdateRunner
+
+data class IncomingPullRequest(val number: Int, val title: String)
 
 /** What the server reported about one checkout. */
 data class ProjectProbe(
@@ -45,6 +48,8 @@ data class ProjectProbe(
     val serverScript: Boolean = false,
     /** What changed since the commits of interest. A commit that the repository does not have is missing. */
     val since: Map<String, Since> = emptyMap(),
+    /** Merged PRs associated with commits in HEAD..upstream, resolved by the signed-in server tool. */
+    val incomingPullRequests: List<IncomingPullRequest> = emptyList(),
 ) {
     /** [missing] counts the commits of upstream main that came later. [app] tells whether the app folder is different, null without one. */
     data class Since(val missing: Int, val app: Boolean?)
@@ -144,6 +149,21 @@ internal object ProjectProbeScript {
             done
           fi
         ); }
+        pocketdev_incoming() { (
+          [ -n "@1" ] && command -v gh >/dev/null 2>&1 || exit
+          # Only commits missing in this checkout are queried, never a list of open PRs.
+          commits="@(git rev-list "HEAD..@2" 2>/dev/null)"
+          [ -n "@commits" ] || exit
+          objects="@(printf '%s\n' "@commits" | while IFS= read -r sha; do
+            printf 'c%s:object(oid:"%s"){... on Commit{associatedPullRequests(first:100){nodes{number title merged baseRefName repository{nameWithOwner}}}}}' "@sha" "@sha"
+          done)"
+          # Batch the commit lookups into one authenticated request. JSON keeps titles on one report line.
+          if incoming="@(pocketdev_limit gh api graphql -f owner="@{1%%/*}" -f name="@{1#*/}" -f branch="refs/heads/@3" \
+            -f query="query(\@owner:String!,\@name:String!,\@branch:String!){repository(owner:\@owner,name:\@name){nameWithOwner ref(qualifiedName:\@branch){name} @objects}}" \
+            --jq '.data.repository as @repo | @repo | to_entries[] | select(.key | startswith("c")) | .value.associatedPullRequests.nodes[]? | select(.merged and .baseRefName == @repo.ref.name and .repository.nameWithOwner == @repo.nameWithOwner) | "incoming:\({number,title} | tojson)"' </dev/null 2>/dev/null)"; then
+            printf '%s\n' "@incoming"
+          fi
+        ); }
         pocketdev_overview() { (
           cd "@1" 2>/dev/null || { echo state:MISSING; exit; }
           git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo state:NO_GIT; exit; }
@@ -180,6 +200,7 @@ internal object ProjectProbeScript {
           printf 'head:%s\n' "@(git rev-parse -q --verify HEAD)"
           printf 'branch:%s\n' "@(git symbolic-ref --short -q HEAD)"
           printf 'distance:%s\n' "@(git rev-list --left-right --count "HEAD...@upstream" 2>/dev/null)"
+          pocketdev_incoming "@2" "@upstream" "@main"
           pocketdev_own "@upstream" "@main" "@2"
           if git cat-file -e "@upstream:./${ServerUpdateRunner.SCRIPT}" 2>/dev/null; then echo serverscript:yes; fi
           edited="@(git status --porcelain 2>/dev/null | head -n 2)"
@@ -213,8 +234,8 @@ internal object ProjectProbeScript {
     """.trimIndent().replace("@", "$").replace("__ARGS__", "$@")
 
     /** Projects whose report is incomplete, for example after a lost connection, are left out. */
-    fun reports(output: String): Map<String, String> = output.split(PROJECT).drop(1).filter { "\n$END" in it }.associate { section ->
-        section.substringBefore('\n').trim() to section.substringAfter('\n').substringBefore(END)
+    fun reports(output: String): Map<String, String> = output.split(Regex("(?m)^$PROJECT")).drop(1).filter { "\n$END" in it }.associate { section ->
+        section.substringBefore('\n').trim() to section.substringAfter('\n').substringBefore("\n$END")
     }
 
     fun probe(report: String): ProjectProbe {
@@ -248,6 +269,13 @@ internal object ProjectProbeScript {
                 val missing = fields.getOrNull(1)?.toIntOrNull() ?: return@mapNotNull null
                 fields[0] to ProjectProbe.Since(missing, fields.getOrNull(2)?.let { it == "changed" })
             }.toMap(),
+            incomingPullRequests = report.lineSequence().filter { it.startsWith("incoming:") }.mapNotNull { line ->
+                runCatching {
+                    val json = JsonParser.parseString(line.removePrefix("incoming:")).asJsonObject
+                    IncomingPullRequest(json.get("number").asInt, json.get("title").asString)
+                        .takeIf { it.number > 0 && it.title.isNotBlank() }
+                }.getOrNull()
+            }.distinctBy { it.number }.toList(),
         )
     }
 }
