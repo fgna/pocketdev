@@ -447,6 +447,7 @@ private fun PocketDevInteractiveApp(
                 if (!checked.refreshing && !checked.projects.map { it.projectId }.containsAll(ids)) overview.refresh()
             }
             PocketDevApp(
+                transfers = transfers,
                 onPrepare = ::prepareBranch,
                 overview = checked.projects,
                 tabsWithNews = news,

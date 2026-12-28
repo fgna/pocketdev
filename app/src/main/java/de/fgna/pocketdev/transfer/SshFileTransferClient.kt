@@ -7,6 +7,8 @@ import de.fgna.pocketdev.ssh.SshProfile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import net.schmizz.sshj.SSHClient
+import net.schmizz.sshj.sftp.FileMode
+import net.schmizz.sshj.sftp.SFTPClient
 import java.io.File
 import java.util.UUID
 import net.schmizz.sshj.xfer.TransferListener
@@ -16,6 +18,7 @@ data class RemoteTransferFile(
     val name: String,
     val sizeBytes: Long,
     val directory: Boolean,
+    val regular: Boolean = !directory,
 )
 
 data class RemoteDirectoryListing(
@@ -45,6 +48,29 @@ class SshFileTransferClient {
             }
             RemoteDirectoryListing(path, files)
         }
+    }
+
+    /** Workspace never creates a directory and never interprets shell-formatted names. */
+    suspend fun listWorkspace(profile: SshProfile, secret: String, directory: String): RemoteDirectoryListing =
+        withContext(Dispatchers.IO) {
+            SshConnectionFactory.withClient(profile, secret) { ssh ->
+                ssh.newSFTPClient().use { sftp ->
+                    val path = existingDirectory(sftp, directory)
+                    RemoteDirectoryListing(path, sftp.ls(path)
+                        .filterNot { it.name.startsWith(".") }
+                        .map { item ->
+                            RemoteTransferFile(item.name, item.attributes.size, item.isDirectory,
+                                item.attributes.type == FileMode.Type.REGULAR)
+                        }.sortedBy { it.name })
+                }
+            }
+        }
+
+    private fun existingDirectory(sftp: SFTPClient, directory: String): String {
+        require(directory.startsWith("/")) { "Workspace directory must be absolute." }
+        val path = sftp.canonicalize(directory)
+        require(sftp.stat(path).type == FileMode.Type.DIRECTORY) { "Workspace source is not a directory." }
+        return path
     }
 
     suspend fun upload(
@@ -93,14 +119,18 @@ class SshFileTransferClient {
         configuredPath: String,
         names: List<String>,
         destinationDir: File,
+        workspace: Boolean = false,
         checkCancelled: () -> Unit = {},
         onProgress: (Int, Int, String) -> Unit,
     ): List<File> = withContext(Dispatchers.IO) {
         SshConnectionFactory.withClient(profile, secret) { ssh ->
-            val path = resolveDirectory(ssh, configuredPath)
             destinationDir.deleteRecursively()
             destinationDir.mkdirs()
+            val filesPath = if (workspace) null else resolveDirectory(ssh, configuredPath)
             ssh.newSFTPClient().use { sftp ->
+                val path = filesPath ?: existingDirectory(sftp, configuredPath).also {
+                    require(it == configuredPath) { "Workspace source directory changed. Run ls again." }
+                }
                 names.mapIndexed { index, rawName ->
                     checkCancelled()
                     val name = transferName(rawName)
@@ -109,7 +139,28 @@ class SshFileTransferClient {
                     }
                     onProgress(index + 1, names.size, name)
                     val target = File(destinationDir, name)
-                    sftp.get("$path/$name", target.absolutePath)
+                    val source = "${path.trimEnd('/')}/$name"
+                    if (workspace) {
+                        require(sftp.lstat(source).type == FileMode.Type.REGULAR) { "$name is no longer a regular file. Run ls again." }
+                        // Open a file handle rather than using recursive SFTP get.
+                        sftp.open(source).use { remote ->
+                            val attributes = remote.fetchAttributes()
+                            require(attributes.type == FileMode.Type.REGULAR &&
+                                sftp.lstat(source).type == FileMode.Type.REGULAR) { "$name is no longer a regular file. Run ls again." }
+                            target.outputStream().use { output ->
+                                val buffer = ByteArray(32 * 1024)
+                                var offset = 0L
+                                while (true) {
+                                    checkCancelled()
+                                    val count = remote.read(offset, buffer, 0, buffer.size)
+                                    if (count <= 0) break
+                                    output.write(buffer, 0, count)
+                                    offset += count
+                                    onProgress(index + 1, names.size, "$name · $offset/${attributes.size} bytes")
+                                }
+                            }
+                        }
+                    } else sftp.get(source, target.absolutePath)
                     require(target.isFile) { "Downloaded file is not readable: $name" }
                     target
                 }

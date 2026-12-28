@@ -141,6 +141,90 @@ class FileTransferFlowTest {
         saveServerPath()
     }
 
+    @Test fun workspaceLsDownloadsOneAndManyFromOriginDespiteProjectAndServerSwitch() = LocalSshd().use { first ->
+        LocalSshd().use { second ->
+            val repository = SshProfileRepository(app)
+            repository.save(first.profile, first.clientKey)
+            val secondProfile = second.profile.copy(id = "second")
+            repository.save(secondProfile, second.clientKey)
+            val dir = File(first.home, "project dir").apply { mkdirs() }
+            val other = File(second.home, "other project").apply { mkdirs() }
+            val special = "it's a \"file\" \$HOME.txt"
+            File(dir, special).writeText("from first")
+            File(dir, "second.txt").writeText("second file")
+            File(dir, ".hidden").writeText("hidden")
+            File(dir, "folder").mkdir()
+            java.nio.file.Files.createSymbolicLink(File(dir, "link").toPath(), File(dir, special).toPath())
+            File(other, special).writeText("wrong server")
+            val projects = de.fgna.pocketdev.data.ProjectConfigRepository(app)
+            projects.upsert(de.fgna.pocketdev.project.ProjectConfig("first", dir.path, "", "", id = "first"))
+            projects.upsert(de.fgna.pocketdev.project.ProjectConfig("second", other.path, "", "", id = "second", serverId = secondProfile.id))
+            val workspace = de.fgna.pocketdev.PocketDevViewModel(app, de.fgna.pocketdev.openedTabs(app))
+            fun await(condition: () -> Boolean) {
+                val deadline = System.nanoTime() + 90_000_000_000
+                while (!condition()) {
+                    assertTrue("Workspace timed out: ${workspace.state.value}", System.nanoTime() < deadline)
+                    Shadows.shadowOf(Looper.getMainLooper()).idleFor(20, TimeUnit.MILLISECONDS)
+                    Thread.sleep(10)
+                }
+            }
+            workspace.selectTab("first")
+            workspace.setCommand("ls")
+            workspace.runCommand()
+            await { workspace.state.value.sessions["first"]?.workspaceListing != null }
+            val listing = workspace.state.value.sessions.getValue("first").workspaceListing!!
+            assertEquals(dir.canonicalPath, listing.directory.absolutePath)
+            assertEquals(setOf(special, "second.txt"), listing.selectableNames)
+            assertTrue(listing.directory.files.single { it.name == "folder" }.directory)
+            assertFalse(listing.directory.files.any { it.name == ".hidden" })
+            assertTrue(workspace.state.value.command.combinedOutput.contains("second.txt"))
+            workspace.selectTab("second")
+            assertNull(workspace.state.value.sessions["second"]?.workspaceListing)
+
+            val vm = FileTransferViewModel(app)
+            vm.selectServer(secondProfile.id)
+            vm.finish()
+            vm.refresh()
+            assertNull(vm.finish().error)
+            val before = vm.state.value
+            // No phone folder configured: opening the picker keeps the exact source selection.
+            assertTrue(vm.requestWorkspaceDownload(listing, setOf(special)))
+            vm.chooseWorkspaceFolder(DocumentsContract.buildTreeDocumentUri(FolderProvider.AUTHORITY, "root"))
+            assertNull(vm.finish().error)
+            assertEquals("from first", File(phone, special).readText())
+            assertFalse(vm.requestWorkspaceDownload(listing, listing.selectableNames))
+            assertNull(vm.finish().error)
+            assertEquals("second file", File(phone, "second.txt").readText())
+            assertEquals("from first", File(phone, special.removeSuffix(".txt") + " (1).txt").readText())
+            assertEquals(before.serverId, vm.state.value.serverId)
+            assertEquals(before.serverPath, vm.state.value.serverPath)
+            assertEquals(before.resolvedServerPath, vm.state.value.resolvedServerPath)
+            assertEquals(before.serverFiles, vm.state.value.serverFiles)
+
+            // Replaced by a directory: no recursive get and no phone file.
+            File(dir, "second.txt").delete()
+            File(dir, "second.txt").mkdir()
+            vm.requestWorkspaceDownload(listing, setOf("second.txt"))
+            assertNotNull(vm.finish().error)
+            assertFalse(File(phone, "second (1).txt").exists())
+            File(dir, "second.txt").delete()
+            java.nio.file.Files.createSymbolicLink(File(dir, "second.txt").toPath(), File(dir, special).toPath())
+            vm.requestWorkspaceDownload(listing, setOf("second.txt"))
+            assertNotNull(vm.finish().error)
+            assertFalse(File(phone, "second (1).txt").exists())
+
+            dir.deleteRecursively()
+            vm.requestWorkspaceDownload(listing, setOf(special))
+            assertNotNull(vm.finish().error)
+            assertFalse(dir.exists())
+            workspace.selectTab("first")
+            workspace.setCommand("pwd")
+            workspace.runCommand()
+            await { !workspace.state.value.command.running }
+            assertNull(workspace.state.value.sessions.getValue("first").workspaceListing)
+        }
+    }
+
     @Test fun filesTravelBothWaysAndCanBeDeleted() = LocalSshd().use { sshd ->
         val server = File(sshd.home, "Downloads/PocketDevTransfer")
         val vm = connect(sshd)

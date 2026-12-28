@@ -88,6 +88,9 @@ import java.io.File
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import de.fgna.pocketdev.ui.StaysOpen
+import de.fgna.pocketdev.transfer.FileTransferState
+import de.fgna.pocketdev.transfer.WorkspaceListing
+import de.fgna.pocketdev.transfer.WorkspaceDownloads
 
 /** The output fills the page. What is used often stays at the bottom, the rest is in the menu. */
 @Composable
@@ -130,6 +133,10 @@ internal fun WorkspaceScreen(
     onRefreshGitKey: () -> Unit,
     onIssueDraft: () -> Unit,
     onPrepare: (String, String) -> Unit = { _, _ -> },
+    transferState: FileTransferState = FileTransferState(),
+    onWorkspaceDownload: (WorkspaceListing, Set<String>) -> Unit = { _, _ -> },
+    onCancelTransfer: () -> Unit = {},
+    onRetryTransfer: () -> Unit = {},
 ) {
     val profile = state.profile
     val project = state.project
@@ -403,6 +410,9 @@ internal fun WorkspaceScreen(
                     artifact.problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
                 }
             }
+            val session = state.commandSessionId?.let { state.sessions[it] }
+            WorkspaceDownloads(session?.workspaceListing, session?.workspaceListingError, transferState,
+                onWorkspaceDownload, onCancelTransfer, onRetryTransfer)
             Output(state, visibleOutput, onCopy, onIssueDraft)
         }
     }
