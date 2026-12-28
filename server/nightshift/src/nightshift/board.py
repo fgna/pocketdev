@@ -182,9 +182,13 @@ class Board:
                 "repos": list(self.cfg.repos), "quota": self.quota.overview(),
                 "roles": choice(self.cfg, self.data), "nightly": control.nightly(self.data),
                 "spare": self.spare(waiting, active),
+                "capacity": not active and not errors and not any(c["column"] == "queued" for c in found) and any(
+                    not at and set(pair) <= {*SUBSCRIPTIONS, "local"} and set(pair) & set(SUBSCRIPTIONS) and
+                    all(self.quota.fresh(p) and self.quota.windows(p) for p in pair if p in SUBSCRIPTIONS) for pair, at in self.quota.times(set()).items()),
                 "models": {name: {"model": getattr(self.cfg, name).model,
                                   "review_model": getattr(self.cfg, name).review_model,
-                                  "models": getattr(self.cfg, name).models} for name in SUBSCRIPTIONS},
+                                  "models": getattr(self.cfg, name).models,
+                                  "choices": self.quota.snapshot(name).get("models", [])} for name in SUBSCRIPTIONS},
                 "results": results(last.values()),
                 "run": run,
                 "day": {name: sum(r["outcome"] == name for r in recent) for name in ("merged", "stopped")}}
@@ -211,8 +215,7 @@ class Board:
             found["ready"] = True
             note = f"Starts within {SPARE_SECONDS // 60} minutes, because the week of {name} ends soon."
         else:
-            if any(now - quota.snapshot(p).get("at", 0) > (900 if p == "codex" else 86400)
-                   for p in pair if p in SUBSCRIPTIONS):
+            if any(not quota.fresh(p) for p in pair if p in SUBSCRIPTIONS):
                 return {**found, "note": "Refresh the agent limits to check spare capacity."}
             week = next(w for w in quota.windows(writer) if w["minutes"] == WEEK)
             found.update(prompt=writer, at=week["resets"])

@@ -18,7 +18,8 @@ board_port = 8790
 [claude]
 model = ""                 # empty: the CLI's default
 review_model = ""          # e.g. model = "opus" and review_model = "sonnet": Claude may then review its own work
-                           # with the other model if no other subscription is free; also for [codex]
+                           # with the other model if no other subscription is free; also for [codex].
+                           # "same": with the same model, also if model is empty
 args = []
 # models = { instant = "haiku", medium = "sonnet", high = "opus" }   # which model writes, by the label "effort: …"
 

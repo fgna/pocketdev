@@ -10,7 +10,7 @@ You queue an issue or pull request on the board, or add the label `nightshift` i
 
 1. **One agent** does the whole task in its own Git worktree. It plans a large task itself and works in steps, and if useful tests are missing, it writes them too. An issue needs no preparation for this. Nightshift pushes the result and opens a pull request.
 2. **Your tests** run on the exact commit, in a clean worktree: one command, or [those that fit the change](#tests-that-fit-the-change).
-3. **A different agent**, or at least a different model, reviews that commit once. Only serious problems block: the core of the task is missing, normal use fails, data is lost, security suffers, a test was removed or made useless, or no test covers the core of the change. Everything smaller becomes a note on the pull request.
+3. **A different agent**, or the same one in a separate call if you allow it, reviews that commit once. Only serious problems block: the core of the task is missing, normal use fails, data is lost, security suffers, a test was removed or made useless, or no test covers the core of the change. Everything smaller becomes a note on the pull request.
 4. If the tests fail, the agent works on them **until they are green**. It stops if two corrections in a row leave the same failure, or after five. For what the review finds, it gets **at most two corrections**. A correction continues the earlier session of the agent, so the project is not read again. Every correction is tested and reviewed again. That review concentrates on the open problems and the correction.
 5. Nightshift **merges**, or it comments with one reason and changes the label to `nightshift-stopped`.
 
@@ -119,15 +119,18 @@ Codex reports its limits on request. Claude reports them with each answer, so wh
 
 The reported time of the weekly reset can be wrong, for example after you have used a limit reset. In PocketDev, under **More > Nightshift**, you can set weekday and time for each subscription. Your time then counts everywhere, in the time zone of your phone, also when the clocks change. What is used still comes from the subscription. Nightshift never uses a limit reset itself.
 
-To keep working while the other subscription is empty, an agent may review its own work with another model:
+To keep working while the other subscription is empty, an agent may review its own work, with another model or with the same one:
 
 ```toml
 [claude]
 model = "opus"
 review_model = "sonnet"
+
+[codex]
+review_model = "same"    # its `model`, also if that is empty and means the default
 ```
 
-PocketDev sets the same under **More → Nightshift**. A model chosen there counts instead of the one in the file. This happens only if no other subscription is free. It comes before OpenRouter. Models of one provider tend to miss the same mistakes, so it is a weaker check.
+PocketDev sets the same under **More → Nightshift** and lists the models Codex names. A model chosen there counts instead of the one in the file. This happens only if no other subscription is free. It comes before OpenRouter. Models of one provider tend to miss the same mistakes, and the same model even more so. It is a weaker check. The review is always a separate call that may only read and does not know the conversation of the writer.
 
 The model can also fit the task. The label `effort: instant`, `effort: medium` or `effort: high` of the issue then decides who writes:
 
@@ -136,7 +139,7 @@ The model can also fit the task. The label `effort: instant`, `effort: medium` o
 models = { instant = "haiku", medium = "sonnet", high = "opus" }
 ```
 
-If a correction does not help, the next one uses the stronger model. Without a label, `model` counts. If an effort is missing here, the next higher one is used. A `review_model` must not be one of these. PocketDev sets these models under **More → Nightshift** too. `nightshift report` shows for each model how many items were merged, how many corrections they needed and about how much of the weekly limit they took. Your own use at the same time is included in that. It also compares the weeks, so you can see whether items become cheaper. PocketDev shows the same on its Nightshift page.
+If a correction does not help, the next one uses the stronger model. Without a label, `model` counts. If an effort is missing here, the next higher one is used. PocketDev sets these models under **More → Nightshift** too. `nightshift report` shows for each model how many items were merged, how many corrections they needed and about how much of the weekly limit they took. Your own use at the same time is included in that. It also compares the weeks, so you can see whether items become cheaper. PocketDev shows the same on its Nightshift page.
 
 ### Qwen on llama.cpp
 
@@ -209,7 +212,7 @@ Queue membership stays in GitHub labels. The shared order is stored in commit me
 ## What always holds
 
 - Only a commit that passed the review and its tests is merged. The only exceptions are checks from the repository's rules that also fail without the change; they are named, and at least one other check has passed. Changes to `lowRisk` files alone need no test. GitHub refuses the merge if the branch has changed since.
-- No model reviews its own work. An agent reviews a branch it has worked on only if you set a different `review_model` for it. Nightshift swaps the roles where needed, also for branches named `claude/…` or `codex/…`.
+- No agent reviews its own work unless you allow it with `review_model`. Even then the review is a separate, read-only call. Nightshift swaps the roles where needed, also for branches named `claude/…` or `codex/…`.
 - Changes to workflows, agent instructions, `.env` files and your own `protected` paths are left for you to merge.
 - Issues and comments from people outside the repository are not passed to an agent.
 - Nightshift never force-pushes and never merges against GitHub's branch rules.

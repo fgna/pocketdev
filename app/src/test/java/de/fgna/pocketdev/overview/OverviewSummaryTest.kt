@@ -19,6 +19,10 @@ import de.fgna.pocketdev.ServerConnection
 import de.fgna.pocketdev.ServiceStatus
 import de.fgna.pocketdev.SettingsMenu
 import de.fgna.pocketdev.nightshift.NightshiftState
+import de.fgna.pocketdev.nightshift.NightshiftBoard
+import de.fgna.pocketdev.nightshift.NightshiftSetup
+import org.json.JSONArray
+import org.json.JSONObject
 import de.fgna.pocketdev.project.ApkApp
 import de.fgna.pocketdev.ssh.SshProfile
 import de.fgna.pocketdev.ui.PocketDevTheme
@@ -61,6 +65,71 @@ class OverviewSummaryTest {
     private val blocked = project("diverged", steps.copy(sync = Step(StepState.BLOCKED, "Diverged from origin/main")))
     private val offline = project("offline", steps, error = "Server unreachable")
     private val current = listOf("notes", "pocketdev", "nightshift").map { project(it, steps) }
+
+    private fun nightshift(active: Boolean = false, capacity: Boolean = false, status: String = "") = NightshiftState(
+        enabled = true,
+        board = NightshiftBoard.parse(JSONObject().put("cards", JSONArray()).put("repos", JSONArray(listOf("example/weather-app")))
+            .put("run", JSONObject().put("active", active).put("status", status)).put("capacity", capacity), ""),
+    )
+
+    @Test fun activeNightshiftShowsStatusAndOpensTheRunQuietly() {
+        var state by mutableStateOf(nightshift(active = true, status = "example/weather-app issue #12: testing (2/3)"))
+        val opened = mutableListOf<Boolean>()
+        compose.setContent {
+            PocketDevTheme {
+                OverviewContent(OverviewState(listOf(build)), {}, {}, { _, _ -> }, {}, {}, { _, _ -> }, {}, {},
+                    nightshift = state, onNightshift = { opened += it })
+            }
+        }
+        compose.onNodeWithText("Nightshift: run active").assertExists()
+        compose.onNodeWithText("example/weather-app issue #12: testing (2/3)").assertExists().performClick()
+        assertEquals(listOf(false), opened)
+        compose.onAllNodes(SemanticsMatcher.expectValue(SuggestedKey, true)).assertCountEquals(1)
+        state = nightshift(active = true).copy(loading = true)
+        compose.onNodeWithText("Starting…").assertExists()
+        state = state.copy(board = state.board!!.copy(items = NightshiftBoard.parse(JSONObject().put("cards", JSONArray().put(
+            JSONObject().put("repo", "example/weather-app").put("number", 12).put("title", "Add forecasts").put("column", "running"),
+        )), "").items))
+        compose.onNodeWithText("example/weather-app #12: Add forecasts").assertExists()
+        state = state.copy(enabled = false)
+        compose.onNodeWithText("Nightshift: run active").assertDoesNotExist()
+        state = nightshift()
+        compose.onNodeWithText("Nightshift: run active").assertDoesNotExist()
+        compose.onNodeWithText("Get APK").assertExists()
+    }
+
+    @Test fun idleCapacityOffersTheQueueAndUnknownOrDisabledNightshiftStaysQuiet() {
+        val available = nightshift(capacity = true)
+        var state by mutableStateOf(available)
+        val opened = mutableListOf<Boolean>()
+        val notice = "Nightshift: capacity available — queue issues"
+        compose.setContent {
+            PocketDevTheme {
+                OverviewContent(OverviewState(listOf(current[0])), {}, {}, { _, _ -> }, {}, {}, { _, _ -> }, {}, {},
+                    nightshift = state, onNightshift = { opened += it })
+            }
+        }
+        compose.onNodeWithText(notice).assertExists().performClick()
+        assertEquals(listOf(true), opened)
+        compose.onAllNodes(SemanticsMatcher.expectValue(SuggestedKey, true)).assertCountEquals(1)
+        val projectBounds = compose.onNodeWithText(current[0].name).fetchSemanticsNode().boundsInRoot
+        state = available.copy(loading = true)
+        compose.onNodeWithText(notice).assertIsDisplayed().assertIsEnabled().performClick()
+        assertEquals(listOf(true, true), opened)
+        assertEquals(projectBounds, compose.onNodeWithText(current[0].name).fetchSemanticsNode().boundsInRoot)
+        state = available
+        assertEquals(projectBounds, compose.onNodeWithText(current[0].name).fetchSemanticsNode().boundsInRoot)
+        for (hidden in listOf(
+            nightshift(), available.copy(enabled = false), available.copy(board = null), available.copy(board = null, loading = true),
+            available.copy(setup = NightshiftSetup.MISSING), available.copy(setup = NightshiftSetup.EMPTY),
+            available.copy(error = "Server unavailable"), available.copy(acting = true),
+            available.copy(board = available.board!!.copy(repositories = emptyList())),
+        )) {
+            state = hidden
+            compose.onNodeWithText(notice).assertDoesNotExist()
+            compose.onAllNodes(SemanticsMatcher.expectValue(SuggestedKey, true)).assertCountEquals(0)
+        }
+    }
 
     private fun picture(name: String) = System.getenv("POCKETDEV_SCREENSHOTS")?.let { folder ->
         compose.waitForIdle()

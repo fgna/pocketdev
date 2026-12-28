@@ -58,8 +58,7 @@ class GitHub:
 
     def write_order(self, slug: str, revision: str, order: list) -> str:
         # Sibling commits cannot fast-forward this ref: a concurrent writer gets an error, never lost work.
-        tree = (self.api("GET", f"repos/{slug}/git/commits/{revision}")["tree"]["sha"] if revision else
-                self.api("GET", f"repos/{slug}/git/trees/HEAD")["sha"])
+        tree = self.api("GET", f"repos/{slug}/commits/{revision or 'HEAD'}")["commit"]["tree"]["sha"]
         commit = self.api("POST", f"repos/{slug}/git/commits",
                           {"message": json.dumps(order), "tree": tree, "parents": [revision] if revision else []})
         path = f"repos/{slug}/git/refs"

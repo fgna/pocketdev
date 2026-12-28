@@ -73,19 +73,23 @@ data class Agent(val id: String, val windows: List<QuotaWindow>, val usd: Double
 /** Why a run would end at once: [agent] is chosen for a role, but has no capacity until [untilMs], if that is known. */
 data class Shortage(val agent: Agent, val reviews: Boolean, val untilMs: Long?, val substitute: Substitute?)
 
-/** Another agent for the role. [needsModel]: it would review its own work and has no second model for that yet. */
+/** Another agent for the role. [needsModel]: it would review its own work and has no model for that yet. */
 data class Substitute(val agent: Agent, val needsModel: Boolean)
 
-/** Empty means the default of the agent. With [review], it may also review its own work. */
+/** Empty means the default of the agent. With [review], it may also review its own work: a model or [SAME]. */
 data class AgentModels(
     val agent: Agent, val model: String, val review: String,
     /** The model that writes for a label `effort: …`. */
     val byEffort: Map<String, String> = emptyMap(),
+    /** The models the agent offers, by the name it understands. Empty if it does not tell. */
+    val choices: List<Pair<String, String>> = emptyList(),
 ) {
     /** The effort whose model is used, which is the next higher one if [effort] has none. Null means [model]. */
     fun source(effort: String): String? = EFFORTS.dropWhile { it != effort }.firstOrNull { it in byEffort }
 
     companion object {
+        /** Reviews with the model above, also if that is the default without a name. */
+        const val SAME = "same"
         /** From the simplest task to the hardest. */
         val EFFORTS = listOf("instant", "medium", "high")
     }
@@ -127,6 +131,8 @@ data class NightshiftBoard(
     /** Empty for older versions, which cannot stop after the current PR either. */
     val runId: String = "",
     val stopAfterPr: Boolean = false,
+    /** Idle with an empty queue and fresh, usable subscription capacity, as decided by the server. */
+    val capacity: Boolean = false,
 ) {
     /** Open issues that can be queued, each with what it lacks. */
     val candidates: List<BoardItem> = items.filter { it.column == Column.OPEN && it.canQueue && it.gap != null }
@@ -211,6 +217,7 @@ data class NightshiftBoard(
                         AgentModels(
                             Agent(id, emptyList(), 0.0, null), chosen.optString("model"), chosen.optString("review_model"),
                             chosen.optJSONObject("models")?.let { all -> all.keys().asSequence().associateWith(all::getString) }.orEmpty(),
+                            chosen.optJSONArray("choices")?.objects()?.map { it.getString("id") to it.getString("name") }.orEmpty(),
                         )
                     }.toList()
                 }.orEmpty(),
@@ -223,6 +230,7 @@ data class NightshiftBoard(
                 version = json.optString("version"),
                 queueRevision = json.optString("queue_revision"),
                 ownerSteps = json.optJSONArray("steps").objects().map { OwnerSteps(it.getString("repo"), it.getInt("number"), it.getInt("count")) },
+                capacity = json.optBoolean("capacity"),
                 spare = json.optJSONObject("spare")?.let { SpareStart(it.optBoolean("on"), it.optString("note"), (it.optDouble("at", 0.0) * 1000).toLong(), it.optString("prompt")) } ?: SpareStart(false, ""),
             )
         }

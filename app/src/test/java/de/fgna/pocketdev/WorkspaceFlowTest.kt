@@ -456,8 +456,8 @@ class WorkspaceFlowTest {
             click("Use text field")
             input().performTextInput("draft")
             compose.onNodeWithContentDescription("New terminal").performClick()
-            // There are two servers, so it asks. The current one keeps the folder.
-            compose.onNode(hasText(project.path) and hasClickAction()).performClick()
+            // There are two servers, so it asks. Another terminal on this server starts at home.
+            compose.onNode(hasText(sshd.profile.label) and hasText("~") and hasClickAction()).performClick()
             waitFor("app 2")
             // A draft stays with its terminal.
             assertTrue(compose.onAllNodesWithText("draft").fetchSemanticsNodes().isEmpty())

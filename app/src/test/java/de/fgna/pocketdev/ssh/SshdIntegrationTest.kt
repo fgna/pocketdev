@@ -149,7 +149,7 @@ class SshdIntegrationTest {
                 val screen = TerminalScreen(80, 24)
                 val session = PtyTerminalSession()
                 val job = launch(Dispatchers.IO) {
-                    session.run(sshd.profile, sshd.clientKey, "/tmp", { 80 to 24 }) { screen.accept(it) }
+                    session.run(sshd.profile, sshd.clientKey, { 80 to 24 }) { screen.accept(it) }
                 }
                 while (!session.send("read -r -p 'Reply: ' x; echo \"got:\$x\"\n")) delay(1)
                 while (screen.render().lines().none { it.startsWith("Reply:") }) delay(1)

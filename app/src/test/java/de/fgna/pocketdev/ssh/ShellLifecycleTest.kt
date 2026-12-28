@@ -51,10 +51,13 @@ class ShellLifecycleTest {
 
     @Test fun followsCommandsFromPromptToPrompt() {
         assertEquals(ShellActivity.UNKNOWN, lifecycle.activity)
+        assertTrue(lifecycle.initializing)
         event("S;bash")
         assertEquals(1, sent.size)
+        assertTrue(lifecycle.initializing)
         assertEquals("a known shell is not a ready one", ShellActivity.UNKNOWN, lifecycle.activity)
         event("R")
+        assertFalse(lifecycle.initializing)
         assertEquals(ShellActivity.READY, lifecycle.activity)
         event("C")
         screen.accept("output\n$ ")
@@ -96,6 +99,35 @@ class ShellLifecycleTest {
         screen.accept("ls\nfile\n")
         event("R")
         assertEquals("Welcome\n$ ls\nfile", screen.render())
+    }
+
+    @Test fun startupAndHookEchoesAreHiddenBeforeTheFirstPrompt() {
+        for (shell in listOf("bash", "dash")) for (resize in listOf(false, true)) {
+            val startupScreen = TerminalScreen()
+            val startup = ShellLifecycle("startup")
+            val earlier = (1..12).joinToString("\n", postfix = "\n") { "earlier $it" }
+            startupScreen.consume(earlier.replace("\n", "\r\n"))
+            startupScreen.mark()
+            startupScreen.onControlString = { control ->
+                startup.accept(control,
+                    install = { startupScreen.mark(); true },
+                    installed = { startupScreen.rewind() },
+                    reported = { startupScreen.rewind() },
+                )
+            }
+            startupScreen.consume("$ cd || internal startup command\r\n")
+            assertTrue(startup.initializing)
+            if (resize) startupScreen.resize(40, 8)
+            startupScreen.consume("\u001b]7203;startup;S;$shell\u0007")
+            if (shell == "bash") {
+                assertTrue(startup.initializing)
+                if (resize) startupScreen.resize(60, 12)
+                startupScreen.consume("$ PROMPT_COMMAND=internal hooks\r\n\u001b]7203;startup;R\u0007")
+            }
+            assertFalse(startup.initializing)
+            startupScreen.consume("$ pwd\r\n/home/example\r\n$ ")
+            assertEquals(shell, earlier + "$ pwd\n/home/example\n$", startupScreen.renderWithScrollback())
+        }
     }
 
     @Test fun setupIsNotTypedIntoARunningProgram() {

@@ -20,6 +20,10 @@ if sys.argv[1:] == ["app-server"]:
         if json.loads(line).get("id") == 2:
             print(json.dumps({{"id": 2, "result": {{"rateLimits": json.loads(limits.read_text())}}}} if limits.exists()
                              else {{"id": 2, "error": {{}}}}), flush=True)
+        if json.loads(line).get("id") == 3:
+            models = state / "codex-models.json"
+            print(json.dumps({{"id": 3, "result": {{"data": json.loads(models.read_text())}}}} if models.exists()
+                             else {{"id": 3, "error": {{}}}}), flush=True)
     sys.exit()
 if sys.argv[1:] == ["features", "list"]:
     print("" if (state / "old-codex").exists() else "network_proxy  experimental  false")
@@ -88,7 +92,7 @@ class FakeGitHub(GitHub):
 
     def api(self, method, path, body=None):
         """Git data endpoints use the real bare remote, including atomic fast-forward checks."""
-        kind, _, tail = path.split("/git/", 1)[1].partition("/")
+        kind, _, tail = path.split("/", 3)[3].removeprefix("git/").partition("/")
         def git(*args, stdin=None):
             result = subprocess.run(["git", *args], cwd=self.remote, input=stdin, text=True, capture_output=True)
             if result.returncode:
@@ -98,8 +102,10 @@ class FakeGitHub(GitHub):
             return [{"ref": ref, "object": {"sha": git("rev-parse", ref)}}
                     for ref in git("for-each-ref", "--format=%(refname)", "refs/" + tail).splitlines()]
         if kind == "trees":
-            return {"sha": git("rev-parse", tail + "^{tree}")}
+            return {"sha": git("rev-parse", tail)}  # as on GitHub: of a ref this is the commit, not its tree
         if kind == "commits":
+            if method == "GET" and "/git/" not in path:
+                return {"commit": {"tree": {"sha": git("rev-parse", tail + "^{tree}")}}}
             if method == "GET":
                 return {"message": git("show", "-s", "--format=%B", tail), "tree": {"sha": git("rev-parse", tail + "^{tree}")}}
             return {"sha": git("commit-tree", body["tree"], *[a for p in body["parents"] for a in ("-p", p)],

@@ -369,16 +369,15 @@ private fun NightshiftModels(nightshift: NightshiftState, onModels: (AgentModels
 @Composable
 private fun ModelsOf(chosen: AgentModels, enabled: Boolean, onModels: (AgentModels) -> Unit) {
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
-    val names = if (chosen.agent.id == "claude") CLAUDE_MODELS else emptyList()
+    val names = if (chosen.agent.id == "claude") CLAUDE_MODELS else chosen.choices
     val other = null to "Other…"
     fun label(model: String) = names.toMap()[model] ?: model.ifEmpty { "Default" }
     fun withEffort(effort: String, model: String) =
         chosen.copy(byEffort = if (model.isEmpty()) chosen.byEffort - effort else chosen.byEffort + (effort to model))
     // What the name is for, what it is now, and what to save with a new one.
     var typing by remember(chosen) { mutableStateOf<Triple<String, String, (String) -> AgentModels>?>(null) }
-    // Whoever writes must not review, so the one is not offered for the other.
-    val writers = names.filter { it.first != chosen.review }
-    val reviewers = names.filter { it.first != chosen.model && it.first !in chosen.byEffort.values }
+    // The same model is an entry of its own, because the default has no name.
+    val reviewers = listOf("" to "Never", AgentModels.SAME to "The same model") + names.filter { it.first != chosen.model }
 
     @Composable
     fun line(title: String, value: String, options: List<Pair<String?, String>>, current: String, field: String, change: (String) -> AgentModels) =
@@ -390,17 +389,15 @@ private fun ModelsOf(chosen: AgentModels, enabled: Boolean, onModels: (AgentMode
     PocketDevHairlineSurface(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)) {
             Text(chosen.agent.label, style = MaterialTheme.typography.titleMedium)
-            // Only a named model can be told apart from the one that reviews.
-            line("Model", label(chosen.model), listOf("" to "Default") + writers, chosen.model, "Name of the model") {
-                chosen.copy(model = it, review = if (it.isEmpty()) "" else chosen.review)
-            }
-            if (chosen.model.isEmpty()) Text(
-                "Name a model to let ${chosen.agent.label} review its own work with a second one.",
-                modifier = Modifier.padding(end = 10.dp), style = MaterialTheme.typography.bodySmall, color = quiet,
-            ) else line(
-                "Reviews its own work with", if (chosen.review.isEmpty()) "Never" else label(chosen.review),
-                listOf("" to "Never") + reviewers, chosen.review, "Model for its own reviews",
+            line("Model", label(chosen.model), listOf("" to "Default") + names, chosen.model, "Name of the model") { chosen.copy(model = it) }
+            line(
+                "Reviews its own work with", reviewers.toMap()[chosen.review] ?: label(chosen.review),
+                reviewers, chosen.review.takeIf { it != AgentModels.SAME }.orEmpty(), "Model for its own reviews",
             ) { chosen.copy(review = it) }
+            if (chosen.review.isNotEmpty()) Text(
+                "This is a weaker check than one by another agent.",
+                modifier = Modifier.padding(end = 10.dp), style = MaterialTheme.typography.bodySmall, color = quiet,
+            )
             chosen.byEffort.let { byEffort ->
                 Text(
                     "The effort label of an issue can choose who writes. If a correction does not help, the next higher model takes over.",
@@ -410,11 +407,11 @@ private fun ModelsOf(chosen: AgentModels, enabled: Boolean, onModels: (AgentMode
                     val source = chosen.source(effort)
                     val unset = if (source == null || source == effort) "Model above" else "Same as $source"
                     line(
-                        "effort: $effort", byEffort[effort]?.let(::label) ?: unset, listOf("" to "None") + writers,
+                        "effort: $effort", byEffort[effort]?.let(::label) ?: unset, listOf("" to "None") + names,
                         byEffort[effort].orEmpty(), "Model for effort: $effort",
                     ) { withEffort(effort, it) }
                 }
-                val suggested = AgentModels.EFFORTS.zip(CLAUDE_MODELS.reversed()).filter { (_, model) -> model in writers }
+                val suggested = AgentModels.EFFORTS.zip(CLAUDE_MODELS.reversed()).filter { (_, model) -> model in names && model.first != chosen.review }
                 if (byEffort.isEmpty() && suggested.isNotEmpty()) QuietButton(
                     enabled = enabled, onClick = { onModels(chosen.copy(byEffort = suggested.associate { (effort, model) -> effort to model.first })) },
                 ) { Text("Use " + suggested.joinToString { (_, model) -> model.second }) }
