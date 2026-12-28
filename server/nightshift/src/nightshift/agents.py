@@ -35,10 +35,10 @@ def sandbox_problem(cfg) -> str:
 
 class Unavailable(RuntimeError):
     """Quota, login or installation: nothing about the item, which stays queued.
-    `provider` cannot be used before `until`. Without a provider, no choice of agents is free before `until`.
+    `provider` waits until `until` (None: this whole run). Without a provider, no agents are free before `until`.
     """
 
-    def __init__(self, reason: str, provider: str = "", until: float = float("inf")):
+    def __init__(self, reason: str, provider: str = "", until: float | None = float("inf")):
         super().__init__(reason)
         self.provider, self.until = provider, until
 
@@ -150,7 +150,11 @@ class Agent:
                 return "The agent reached its time limit."
             raise AgentError(f"{self.name} did not finish within {self.timeout / 60:.0f} minutes")
         if seen.failed or not result.ok:
-            # Only the end of the output: earlier lines can quote the repository itself.
+            errors = re.findall(r"^ERROR: (.+)$", result.err, re.M)  # earlier errors may quote the repository
+            if self.name == "codex" and errors and re.search(
+                    r"model_not_found|model_not_in_accessible_catalog|model is not supported", errors[-1], re.I):
+                raise Unavailable(f"{self.name}: model {self.settings.model or '(default)'} was refused. "
+                                  "Choose another under More → Nightshift.", self.name, None)
             detail = "\n".join(filter(None, (seen.text.strip()[-500:], result.err.strip()[-500:]))) or "no output"
             if "ProviderModelNotFoundError" in result.err:  # opencode says this without a login, too
                 raise Unavailable(f"{self.name}: no login, or unknown model {self.settings.model}", self.name)
