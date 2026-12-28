@@ -336,13 +336,13 @@ class Item:
         """Save what an interrupted agent has done so far, for the next attempt."""
         if not self.branch.startswith("nightshift/"):
             return
-        before = self.head
         try:
             head = self.git.commit(UNFINISHED + self.title())
-            if head != before and self.git.contains(head, before) and not proc.has_secret(self.git.diff(base, head)):
+            if head != self.head and self.git.contains(head, self.head) and not proc.has_secret(self.git.diff(base, head)):
                 self.git.push(head, self.branch)
                 self.echo("  saved the unfinished work")
         except (git_mod.GitError, OSError) as exc:
+            self.preserve = True
             self.echo(f"  could not save the unfinished work: {exc}")
 
     def count(self, code: str, reason: str, details: str) -> None:

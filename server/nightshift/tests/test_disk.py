@@ -65,6 +65,40 @@ def test_space_exhausted_during_agent_keeps_work_and_ends_run(world, monkeypatch
         assert next((world.data / "logs").glob("*/tree/new")).read_text() == "half\n"
 
 
+@pytest.mark.parametrize("save_stage,save_error", [
+    ("commit", GitError), ("commit", OSError), ("push", GitError), ("push", OSError), ("", None),
+])
+def test_low_space_shutdown_keeps_overlapping_work_if_saving_fails(world, monkeypatch, save_stage, save_error):
+    world.settings += 'implementer = "claude"\nreviewer = "codex"\n'
+    world.gh.add(7)
+    world.gh.add(8)
+    ready, full = world.state / "ready", world.state / "full"
+    space(monkeypatch, lambda path: full.exists())
+    world.repo = (f"test = 'for i in $(seq 100); do [ -e {ready} ] && exit 0; sleep 0.1; done; exit 1'\n")
+    if save_error:
+        save = getattr(cli.Git, save_stage)
+
+        def no_room(git, *args):
+            if full.exists() and (git.tree / "unfinished").exists():
+                raise save_error("No space left on device")
+            return save(git, *args)
+
+        monkeypatch.setattr(cli.Git, save_stage, no_room)
+    world.run(claude=[{"shell": "echo all > first"},
+                      {"shell": f'echo half > unfinished; touch "$TMPDIR/junk"; touch {ready}; sleep 60'}],
+              codex=[{"shell": f"touch {full}", "fail": "", "exit": 101}])
+    assert world.code == 1 and len(world.calls) == 3
+    assert world.gh.labels(7) == world.gh.labels(8) == ["nightshift"] and not world.gh.said
+    assert any("Run ended:" in line and "150 MiB" in line for line in world.out)
+    assert not list((world.data / "logs").glob("*/tmp"))
+    if save_error:
+        kept = list((world.data / "logs").glob("*/tree/unfinished"))
+        assert len(kept) == 1 and kept[0].read_text() == "half\n"
+    else:
+        assert world.show("nightshift/issue-8:unfinished") == "half"
+        assert not list((world.data / "logs").glob("*/tree"))
+
+
 @pytest.mark.parametrize("output", ["", "diff --git a/foo b/foo\n+def example():\n+    return 101\n",
                                    '+    sandbox = "usage limit"\n'])
 @pytest.mark.parametrize("agent,reviewer", [("codex", "claude"), ("claude", "codex")])
