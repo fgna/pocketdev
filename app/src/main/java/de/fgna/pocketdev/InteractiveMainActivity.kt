@@ -77,6 +77,8 @@ import de.fgna.pocketdev.checks.ChecksViewModel
 import de.fgna.pocketdev.checks.ProjectChecks
 import de.fgna.pocketdev.diagnostics.DiagnosticIssueDraft
 import de.fgna.pocketdev.transfer.FileTransferScreen
+import de.fgna.pocketdev.transfer.FileTransferViewModel
+import de.fgna.pocketdev.transfer.sharedFileUris
 import de.fgna.pocketdev.transfer.TransferActivityRegistry
 import de.fgna.pocketdev.ui.LocalNightshiftShown
 import de.fgna.pocketdev.ui.MORE_PAGE
@@ -89,6 +91,8 @@ import kotlinx.coroutines.withContext
 import de.fgna.pocketdev.ui.StaysOpen
 
 class InteractiveMainActivity : ComponentActivity() {
+    private val transfers: FileTransferViewModel by viewModels()
+    private var openFiles by mutableStateOf(false)
     private val overview: OverviewViewModel by viewModels()
     private val checks: ChecksViewModel by viewModels()
     private val acceptance: AcceptanceViewModel by viewModels()
@@ -106,6 +110,16 @@ class InteractiveMainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleNightshift(intent)
+        handleSharedFiles(intent)
+    }
+
+    private fun handleSharedFiles(intent: Intent) {
+        if (intent.action != Intent.ACTION_SEND && intent.action != Intent.ACTION_SEND_MULTIPLE) return
+        openFiles = true
+        val uris = intent.sharedFileUris()
+        if (uris.isEmpty()) transfers.reportPhoneFolderError("No readable files were shared. Use Choose files in File Exchange.")
+        else if (transfers.state.value.busy) transfers.reportPhoneFolderError("A file operation is running. Share the files again when it finishes.")
+        else transfers.receiveFiles(uris)
     }
 
     override fun onStart() {
@@ -117,7 +131,10 @@ class InteractiveMainActivity : ComponentActivity() {
         // Consistent insets and readable system bar icons in light and dark mode on every Android version.
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) handleNightshift(intent)
+        if (savedInstanceState == null) {
+            handleNightshift(intent)
+            handleSharedFiles(intent)
+        }
         // Every screen draws behind the button bar; without this Android tints it with a color of its own.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) window.isNavigationBarContrastEnforced = false
         setContent {
@@ -125,7 +142,9 @@ class InteractiveMainActivity : ComponentActivity() {
             PocketDevTheme {
                 val nightshiftState by nightshift.state.collectAsState()
                 CompositionLocalProvider(LocalNightshiftShown provides nightshiftState.enabled) {
-                    PocketDevInteractiveApp(vm, overview, checks, acceptance, nightshift, nightshiftState, openNightshift && nightshiftState.enabled) { openNightshift = false }
+                    PocketDevInteractiveApp(vm, overview, checks, acceptance, nightshift, nightshiftState, openNightshift && nightshiftState.enabled,
+                        transfers, openFiles, { openFiles = false },
+                    ) { openNightshift = false }
                 }
             }
         }
@@ -153,6 +172,9 @@ private fun PocketDevInteractiveApp(
     nightshift: NightshiftViewModel,
     nightshiftState: NightshiftState,
     openNightshift: Boolean,
+    transfers: FileTransferViewModel,
+    openFiles: Boolean,
+    onFilesOpened: () -> Unit,
     onNightshiftOpened: () -> Unit,
 ) {
     val state by vm.state.collectAsState()
@@ -167,7 +189,7 @@ private fun PocketDevInteractiveApp(
     var promptedText by remember(activeTabId, command.startedAtMs) { mutableStateOf<String?>(null) }
     val anyCommandRunning = state.sessions.values.any { it.command.running } || checksState.values.any { it.running != null }
     val anyArtifactDownloading = state.sessions.values.any { it.artifact.downloading }
-    var showFiles by remember { mutableStateOf(false) }
+    var showFiles by rememberSaveable { mutableStateOf(false) }
     val terminals: TerminalsViewModel = viewModel()
     val terminalsState by terminals.state.collectAsState()
     var showTerminal by rememberSaveable { mutableStateOf(false) }
@@ -225,6 +247,13 @@ private fun PocketDevInteractiveApp(
         checks.openBranch(projectId, branch)
         checksFromOverview = fromOverview
         checksProjectId = projectId
+    }
+
+    LaunchedEffect(openFiles) {
+        if (openFiles) {
+            navigate("Files")
+            onFilesOpened()
+        }
     }
 
     LaunchedEffect(openNightshift) {
@@ -367,6 +396,7 @@ private fun PocketDevInteractiveApp(
         } else if (showFiles) {
             FileTransferScreen(
                 onNavigate = ::navigate,
+                vm = transfers,
             )
         } else if (showNightshift) {
             NightshiftScreen(nightshift, nightshiftState, state.projects.gitHubRepositories(), ::navigate) { steps ->

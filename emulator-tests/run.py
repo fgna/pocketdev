@@ -517,13 +517,13 @@ class Scenarios:
             phone.tap("Allow")
         else:  # Android 8 calls it differently and asks nothing more
             phone.tap("Select")
-        phone.tap("[ ] hello.txt", exact=False)
+        phone.tap("hello.txt", exact=False)
         phone.tap("Phone → Server")
         target = folder / "hello.txt"
         wait("the file arrives on the server", target.exists, 60)
         wait("the file is complete", lambda: target.read_text() == "from-the-phone\n")
         phone.see("Upload completed")
-        phone.tap("[ ] news.bin", exact=False)
+        phone.tap("news.bin", exact=False)
         phone.tap("Server → Phone")
         wait("the file arrives complete on the phone", lambda: phone.sha256("/sdcard/0-files/news.bin") == sha256(folder / "news.bin"), 60)
 

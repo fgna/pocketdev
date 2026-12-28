@@ -13,6 +13,7 @@ import de.fgna.pocketdev.checks.MergeRevision
 import de.fgna.pocketdev.checks.ProjectChecks
 import de.fgna.pocketdev.transfer.FileTransferState
 import de.fgna.pocketdev.transfer.TransferButtons
+import de.fgna.pocketdev.transfer.PhoneTransferFile
 import de.fgna.pocketdev.ui.SuggestedKey
 import org.junit.Rule
 import org.junit.Test
@@ -44,7 +45,11 @@ class DarkCockpitTest {
         compose.onNodeWithText("Phone → Server").assertIsEnabled()
         state = state.copy(selectedServerFiles = emptySet())
         assertSuggested("Phone → Server")
-        state = state.copy(busy = true)
+        state = state.copy(pendingUploads = listOf(PhoneTransferFile("external.txt", 1, false, "content://external")))
+        assertSuggested()
+        state = state.copy(pendingUploads = emptyList(), canRetry = true)
+        assertSuggested()
+        state = state.copy(canRetry = false, busy = true)
         assertSuggested()
     }
 
