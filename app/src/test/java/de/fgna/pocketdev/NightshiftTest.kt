@@ -91,6 +91,8 @@ class NightshiftTest {
     /** Keeps what a board keeps: columns, roles and whether a run is active. */
     private inner class FakeBoard : AutoCloseable {
         val repositories: File = File.createTempFile("repositories", "").apply { writeText("me/app\n"); deleteOnExit() }
+        /** Repositories without automatic merging. */
+        val manual: File = File.createTempFile("manual", "").apply { deleteOnExit() }
         val requests = CopyOnWriteArrayList<Pair<String, JSONObject>>()
         val cards = mutableListOf(
             card(1, "open", "Add a dark theme"),
@@ -147,7 +149,7 @@ class NightshiftTest {
             fun agent(windows: JSONArray) = JSONObject().put("windows", windows).put("usd", 0).put("max_usd", JSONObject.NULL)
             val queued = cards.filter { it.getString("column") == "queued" }
             cards.forEach { it.put("queue_position", queued.indexOf(it).takeIf { position -> position >= 0 } ?: JSONObject.NULL) }
-            return JSONObject().put("queue_revision", queueRevision()).put("version", version).put("cards", JSONArray(cards)).put("repos", JSONArray(repositories.readLines())).put("errors", JSONArray())
+            return JSONObject().put("queue_revision", queueRevision()).put("version", version).put("cards", JSONArray(cards)).put("repos", JSONArray(repositories.readLines())).put("manual", JSONArray(manual.readLines())).put("errors", JSONArray())
                 .put("quota", JSONObject().put("claude", agent(windows).put("at", readAt ?: JSONObject.NULL)).put("codex", agent(if (codexUsed == 0.0) JSONArray() else JSONArray().put(JSONObject().put("name", "week").put("used", codexUsed).put("resets", monday).put("set", reset != null))).put("reset", reset ?: JSONObject.NULL)))
                 .put("roles", roles).put("models", models).put("nightly", nightly).put("spare", spare).put("results", results).put("day", JSONObject().put("merged", 2).put("stopped", 1))
                 .put("run", JSONObject().put("active", active).put("id", runId).put("stop_after_pr", active && stopAfterPr).put("status", if (active) "me/app issue #1: testing" else ended)).put("capacity", capacity)
@@ -1190,11 +1192,17 @@ class NightshiftTest {
 
             File(sshd.home, ".config/nightshift").mkdirs()
             File(sshd.home, ".config/nightshift/config.toml").writeText("board_port = $port\n[repos.\"example/other\"]\ntest = \"true\"\n")
-            nightshift.addRepository("example/weather-app")
+            nightshift.addRepository("example/weather-app", automerge = true)
             await("the repository") { !it.acting }
             assertEquals(File(sshd.home, "board.log").takeIf { it.exists() }?.readText(), null, nightshift.state.value.error)
             assertEquals(listOf("example/other", "example/weather-app"), nightshift.state.value.board!!.repositories)
             assertFalse("the version of the app", nightshift.state.value.outdated)
+            for (on in listOf(false, true)) {
+                nightshift.setAutomerge("example/other", on)
+                await("the change") { !it.acting }
+                assertEquals(null, nightshift.state.value.error)
+                assertEquals(if (on) emptyList() else listOf("example/other"), nightshift.state.value.board!!.manual)
+            }
 
             // Whatever else is there is replaced, but not during a run.
             val command = File(sshd.home, ".local/bin/nightshift")
@@ -1550,7 +1558,8 @@ class NightshiftTest {
             install(sshd, """
                 case "@1" in
                   board) echo '${board.url}' ;;
-                  add) if [ "@3" = me/empty ]; then echo 'nightshift: no known test setup in me/empty.' >&2; exit 2; fi; echo "@3" >> $list ;;
+                  add) if [ "@2" = --no-merge ]; then shift; echo "@3" >> '${board.manual.path}'; fi
+                    if [ "@3" = me/empty ]; then echo 'nightshift: no known test setup in me/empty.' >&2; exit 2; fi; echo "@3" >> $list ;;
                   remove) grep -vxF -- "@3" $list > $list.new; mv $list.new $list ;;
                 esac
             """.trimIndent().replace("@", "$"))
@@ -1572,8 +1581,11 @@ class NightshiftTest {
                 compose.onNode(hasContentDescription("Add Me/App")).assertDoesNotExist()
                 click(hasContentDescription("Add me/empty"))
                 waitFor(hasText("no known test setup in me/empty."))
+                assertEquals("", board.manual.readText())
+                click(hasText("Merge new repositories automatically") and isOn())
                 click(hasContentDescription("Add me/game"))
-                waitFor(hasText("Repositories (2)")); waitFor(hasContentDescription("Remove me/game"))
+                waitFor(hasText("Repositories (2)")); waitFor(hasContentDescription("Remove me/game")); waitFor(hasText("me · merged by you"))
+                assertEquals(listOf("me/game"), board.manual.readLines())
                 waitFor(hasContentDescription("Add you/game") and isEnabled())
                 System.getenv("POCKETDEV_SCREENSHOTS")?.let { folder ->
                     scenario.onActivity { activity ->
@@ -1591,6 +1603,59 @@ class NightshiftTest {
                 waitFor(hasText("No run is active"))
             }
         }
+    }
+
+    /** #430: the switch shows what the server has set, also after a change that failed. */
+    @Test fun automaticMergingIsSetInTheProject(): Unit = LocalSshd().use { sshd ->
+        FakeBoard().use { board ->
+            board.repositories.writeText("me/app\nme/site\n")
+            val refuse = File(sshd.home, "refuse")
+            install(sshd, """
+                case "@1" in
+                  board) echo '${board.url}' ;;
+                  automerge) if [ -e '${refuse.path}' ]; then echo 'nightshift: the disk is full' >&2; exit 2; fi
+                    echo "@*" >> '${sshd.home.path}/calls'; if [ "@4" = off ]; then echo "@3" > '${board.manual.path}'; else : > '${board.manual.path}'; fi ;;
+                esac
+            """.trimIndent().replace("@", "$"))
+            SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+            for ((id, name) in listOf("Shop" to "Me/Site", "Other" to "me/other")) ProjectConfigRepository(app).upsert(
+                ProjectConfig(id = id, name = id, remotePath = "/srv/$id", testCommand = "", buildCommand = "", githubRepository = name), makeActive = false,
+            )
+            app.getSharedPreferences("pocketdev-nightshift", Context.MODE_PRIVATE).edit().putBoolean("enabled", true).commit()
+            ActivityScenario.launch(InteractiveMainActivity::class.java).use { scenario ->
+                fun waitFor(matcher: SemanticsMatcher) = compose.waitUntilAtLeastOneExists(matcher, 90_000)
+                fun click(matcher: SemanticsMatcher) {
+                    val button = matcher and hasClickAction() and isEnabled()
+                    waitFor(button)
+                    compose.onAllNodes(button).onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+                }
+                val merges = hasText("Nightshift merges automatically")
+                val vm = androidx.lifecycle.ViewModelProvider(activityOf(scenario))[PocketDevViewModel::class.java]
+                click(hasText("Workspace"))
+                scenario.onActivity { vm.openProjectEditor("Shop") }
+                click(merges and isOn())
+                waitFor(merges and isOff() and isEnabled())
+                screenshot(scenario, "project-automerge")
+                assertEquals(listOf("automerge -- me/site off"), File(sshd.home, "calls").readLines())
+                refuse.createNewFile()
+                click(merges and isOff())
+                waitFor(hasText("the disk is full"))
+                compose.onNode(merges).assertIsOff()
+                refuse.delete()
+                click(merges and isOff())
+                waitFor(merges and isOn() and isEnabled())
+                compose.onNode(hasText("the disk is full")).assertDoesNotExist()
+                scenario.onActivity { vm.closeProjectEditor(); vm.openProjectEditor("Other") }
+                waitFor(hasText("Edit project"))
+                compose.onNode(merges).assertDoesNotExist()
+            }
+        }
+    }
+
+    private fun activityOf(scenario: ActivityScenario<InteractiveMainActivity>): InteractiveMainActivity {
+        lateinit var found: InteractiveMainActivity
+        scenario.onActivity { found = it }
+        return found
     }
 
     @Test fun theKeyIsNoArgumentAndProblemsAreNamed() {

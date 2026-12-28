@@ -29,12 +29,19 @@ internal object NightshiftScripts {
 
     fun post(path: String, body: JSONObject): String = request(path, body.toString())
 
-    /** Adds a repository to Nightshift's configuration or removes it. The board restarts then, so this waits until it answers again. */
-    fun repository(name: String, add: Boolean): String {
+    /** Adds a repository to Nightshift's configuration. */
+    fun add(name: String, automerge: Boolean) = configure(if (automerge) "add" else "add --no-merge", name)
+
+    fun remove(name: String) = configure("remove", name)
+
+    fun automerge(name: String, on: Boolean) = configure("automerge", name, if (on) "on" else "off")
+
+    /** The board restarts after a change of the configuration, so this waits until it answers again. */
+    private fun configure(command: String, name: String, value: String = ""): String {
         require(RepositoryEndpoint.validName(name)) { "$name is no GitHub repository." }
         return """
             $FIND
-            nightshift ${if (add) "add" else "remove"} -- ${ProjectCommandBuilder.shellQuote(name)} </dev/null || exit 4
+            nightshift $command -- ${ProjectCommandBuilder.shellQuote(name)} $value </dev/null || exit 4
             $WAIT_FOR_BOARD
         """.trimIndent().replace("@", "$")
     }

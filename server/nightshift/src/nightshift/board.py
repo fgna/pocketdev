@@ -178,7 +178,8 @@ class Board:
                    "stop_after_pr": active and state.get("stop_after_pr", False)}
         return {"version": PAGE.parents[1].name, "cards": found, "errors": list(dict.fromkeys(errors)), "queue_revision": revision,
                 "steps": sorted(left, key=lambda s: s["repo"]),
-                "repos": list(self.cfg.repos), "quota": self.quota.overview(),
+                "repos": list(self.cfg.repos), "manual": [slug for slug, repo in self.cfg.repos.items() if not repo.merge],
+                "quota": self.quota.overview(),
                 "roles": choice(self.cfg, self.data), "nightly": control.nightly(self.data),
                 "spare": self.spare(waiting, active),
                 "capacity": not active and not errors and not any(c["column"] == "queued" for c in found) and any(

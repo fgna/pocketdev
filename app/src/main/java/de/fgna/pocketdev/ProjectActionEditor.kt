@@ -24,6 +24,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import de.fgna.pocketdev.nightshift.NightshiftState
+import de.fgna.pocketdev.nightshift.ProjectAutomerge
+import de.fgna.pocketdev.project.GitProvider
 import de.fgna.pocketdev.project.RepositorySettings
 import de.fgna.pocketdev.ssh.SshProfile
 import de.fgna.pocketdev.project.RepositoryEndpoint
@@ -44,6 +47,8 @@ internal fun ProjectEditorPage(
     state: ProjectEditorState,
     servers: List<SshProfile>,
     repositories: RepositorySettings,
+    nightshift: NightshiftState,
+    onAutomerge: (String, Boolean) -> Unit,
     editingExisting: Boolean,
     profiles: List<ActionProfile>,
     profileUseCount: Int,
@@ -106,6 +111,7 @@ internal fun ProjectEditorPage(
             supportingText = { Text("owner/name; leave empty for an existing directory") },
             isError = !repositoryValid, singleLine = true,
         )
+        if (state.provider == GitProvider.GitHub) ProjectAutomerge(state.githubRepository, nightshift, onAutomerge)
         OutlinedTextField(
             modifier = Modifier.fillMaxWidth(),
             value = state.webPage,

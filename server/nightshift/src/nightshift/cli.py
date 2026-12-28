@@ -28,7 +28,7 @@ from nightshift.git import Git, GitError
 from nightshift.github import GitHub, GitHubError, has_label
 from nightshift.item import MARKER, WARNING, Item, Stop, clean, close_merged, effort_of, leave_steps
 from nightshift.quota import SHORT, WEEK, Quota
-from nightshift.repos import add, remove
+from nightshift.repos import add, automerge, remove
 from nightshift.records import record, records, results
 
 
@@ -446,6 +446,10 @@ def main(argv: list[str] | None = None) -> int:
     adding.add_argument("slug", metavar="OWNER/NAME")
     adding.add_argument("test", nargs="?", default="", metavar="TEST COMMAND")
     adding.add_argument("--setup", default="", metavar="COMMAND")
+    adding.add_argument("--no-merge", action="store_true", help="leave the merge of finished items to you")
+    merging = commands.add_parser("automerge", help="whether finished items of a repository are merged without you")
+    merging.add_argument("slug", metavar="OWNER/NAME")
+    merging.add_argument("value", choices=("on", "off"))
     commands.add_parser("remove", help="remove a repository").add_argument("slug", metavar="OWNER/NAME")
     for name, text in (("test", "run setup and tests on the default branch, without an agent"),
                        ("list", "show the queue"), ("run", "work through the queue once")):
@@ -467,8 +471,9 @@ def main(argv: list[str] | None = None) -> int:
         signal.signal(signal.SIGTERM, signal.default_int_handler)  # a stopped run cleans up and saves its work
     data = config_mod.data_dir()
     try:
-        if args.command in ("add", "remove"):
-            print(add(GitHub(), args.slug, args.test, args.setup) if args.command == "add" else remove(args.slug))
+        if args.command in ("add", "remove", "automerge"):
+            print(add(GitHub(), args.slug, args.test, args.setup, not args.no_merge) if args.command == "add" else
+                  remove(args.slug) if args.command == "remove" else automerge(args.slug, args.value == "on"))
             for action in ("enable", "restart"):  # the first repository starts the board
                 proc.run(["systemctl", "--user", action, "nightshift-board"], timeout=30)
             return 0
