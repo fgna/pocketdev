@@ -85,6 +85,7 @@ PocketDev is written in Kotlin with Jetpack Compose and uses [SSHJ](https://gith
 ## Documentation
 
 - [Documentation index](docs/README.md)
+- [Product/help website](docs/site/README.md): shared source, preview and release synchronization
 - [Repository guidelines](AGENTS.md): product scope and architecture
 - [Release process](RELEASING.md): versioning and publishing
 - [F-Droid](docs/fdroid.md): submission status

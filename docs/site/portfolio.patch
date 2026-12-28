@@ -1,0 +1,20 @@
+diff --git a/sites/de/index.html b/sites/de/index.html
+--- a/sites/de/index.html
++++ b/sites/de/index.html
+@@ -65,5 +65,6 @@
+         <p><strong>Der Gedanke dahinter:</strong> Mein Entwicklungsworkflow soll zu meinem Alltag passen. Je niedriger die Hürden zwischen einer Idee und dem nächsten Arbeitsschritt sind, desto leichter kann ich meine Zeit zum Entwickeln, Experimentieren und Lernen nutzen.</p>
+         <p class="status">Android · Developer Tool · SSH</p>
++        <p><a href="../pocketdev/" hreflang="en">PocketDev: Produkt und Hilfe (Englisch)</a></p>
+         <p><a href="https://github.com/fgna/pocketdev">Öffentliches Repository ansehen</a></p>
+       </div>
+       <div class="phone"><img src="../assets/pocketdev.webp" width="690" height="1377" loading="lazy" alt="PocketDev auf einem Android-Smartphone: Projekt wechseln, Tests und Builds starten, Ausgabe ansehen"></div>
+diff --git a/sites/en/index.html b/sites/en/index.html
+--- a/sites/en/index.html
++++ b/sites/en/index.html
+@@ -65,5 +65,6 @@
+         <p><strong>The idea behind it:</strong> My development workflow should fit my everyday life. The lower the barriers between an idea and the next step, the easier it becomes to use my time for developing, experimenting and learning.</p>
+         <p class="status">Android · Developer Tool · SSH</p>
++        <p><a href="../pocketdev/">PocketDev product and help</a></p>
+         <p><a href="https://github.com/fgna/pocketdev">View public repository</a></p>
+       </div>
+       <div class="phone"><img src="../assets/pocketdev.webp" width="690" height="1377" loading="lazy" alt="PocketDev showing a sample weather app project, buttons to test and build it, and the output of a successful build"></div>

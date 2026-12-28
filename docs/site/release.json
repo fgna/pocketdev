@@ -1,0 +1,36 @@
+{
+  "version": "1.3.0",
+  "version_code": 6,
+  "status": "unreleased",
+  "published_version": "1.2.0",
+  "apk_available": false,
+  "images": [
+    "site-overview.png",
+    "site-branches.png"
+  ],
+  "reviewed_sha256": "61dc2e7c3beb4007ea081572790784f116125dda9b042fccf55a62421b085183",
+  "pages": [
+    "README.md",
+    "getting-started.md",
+    "workflows.md",
+    "overview.md",
+    "servers.md",
+    "git-hosting.md",
+    "git-key-agent.md",
+    "agent-sign-in.md",
+    "codex-remote-tmux.md",
+    "codex-progress.md",
+    "command-input.md",
+    "command-favorites.md",
+    "action-profiles.md",
+    "shell-and-output.md",
+    "checks-before-merge.md",
+    "owner-checks.md",
+    "get-apk.md",
+    "emulator-tests.md",
+    "files.md",
+    "remote-access.md",
+    "nightshift.md",
+    "troubleshooting.md"
+  ]
+}
