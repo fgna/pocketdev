@@ -31,6 +31,8 @@ class FileTransferShareActivityTest {
             File(FolderProvider.folder(app), name).writeText(name)
             DocumentsContract.buildDocumentUri(FolderProvider.AUTHORITY, "root/$name")
         }
+        // What a session leaves behind if Android ends the app before the upload.
+        val leftover = File(app.cacheDir, "incoming/earlier/0/private.txt").apply { parentFile!!.mkdirs(); writeText("old") }
         val share = fileShareIntent(app, uris).setClass(app, InteractiveMainActivity::class.java)
         val controller = Robolectric.buildActivity(InteractiveMainActivity::class.java, share).setup()
         try {
@@ -44,6 +46,7 @@ class FileTransferShareActivityTest {
                 }
             }
             awaitPending(2)
+            assertFalse(leftover.exists())
             assertEquals(listOf("one.txt", "two.txt"), vm.state.value.pendingUploads.map { it.name })
             vm.state.value.pendingUploads.forEach { assertEquals(it.name, File(Uri.parse(it.uri).path!!).readText()) }
             controller.newIntent(fileShareIntent(app, listOf(uris.first())))

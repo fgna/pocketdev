@@ -62,6 +62,9 @@ class FileTransferViewModel(application: Application) : AndroidViewModel(applica
     private val client = SshFileTransferClient()
     private val cancelled = AtomicBoolean(false)
     private var retry: (() -> Unit)? = null
+    private val incoming = File(application.cacheDir, "incoming")
+    /** Prepared files are listed only in memory, so nothing can use the copies of an earlier session anymore. */
+    private val clearLeftovers = viewModelScope.launch(Dispatchers.IO) { incoming.deleteRecursively() }
 
     private val _state = MutableStateFlow(
         withServer(FileTransferState(phoneTreeUri = prefs.getString(KEY_PHONE_TREE, null), phonePath = prefs.getString(KEY_PHONE_LABEL, null) ?: "No folder selected"), prefs.getString(KEY_SERVER, null)),
@@ -186,9 +189,10 @@ class FileTransferViewModel(application: Application) : AndroidViewModel(applica
         viewModelScope.launch {
             val activity = TransferActivityRegistry.begin()
             val imported = mutableListOf<PhoneTransferFile>()
-            val directory = File(getApplication<Application>().cacheDir, "incoming/${UUID.randomUUID()}")
+            val directory = File(incoming, UUID.randomUUID().toString())
             val result = try {
                 runCatchingIo {
+                    clearLeftovers.join()
                     require(uris.isNotEmpty() && uris.all { it.scheme == "content" }) { "Drop files from a compatible app, or use Choose files." }
                     val resolver = getApplication<Application>().contentResolver
                     uris.distinct().forEachIndexed { index, uri ->
