@@ -280,6 +280,8 @@ class Files:
         self.folders = folders
 
     def contents(self, slug, path=""):
+        if path == ".pocketdev/checks.json":
+            return {"content": base64.b64encode(self.folders[path].encode())}
         if path == "package.json":
             return {"content": base64.b64encode(json.dumps({"scripts": {"test": "x", "build": "y"}}).encode())}
         return [{"name": name} for name in self.folders[path or "root"]]
@@ -306,6 +308,56 @@ def test_added_repository_gets_detected_commands(tmp_path, monkeypatch, files, s
     with pytest.raises(ConfigError, match="no known test"):
         repos.add(Files(root=["README.md"]), "o/third")
     assert path.read_text() == before
+
+
+@pytest.mark.parametrize("root", [[".pocketdev"], [".pocketdev", "gradlew"]])
+def test_add_uses_required_checks_and_setup(tmp_path, monkeypatch, root):
+    monkeypatch.setenv("NIGHTSHIFT_CONFIG", str(tmp_path / "config.toml"))
+    files = Files(root=root, **{
+        ".pocketdev": ["checks.json"], ".pocketdev/checks.json": json.dumps({
+            "version": 1, "setup": "python3 scripts/setup.py", "checks": [
+                {"id": "unit", "command": "python3 scripts/check.py", "required": True, "paths": ["src/**"]},
+                {"id": "optional", "command": "false"},
+                {"id": "game", "command": "godot --headless --script tests.gd", "required": True},
+            ]})})
+    repos.add(files, "example/island-game", merge=False)
+    repo = config.load().repos["example/island-game"]
+    assert repo.setup == "python3 scripts/setup.py"
+    assert repo.test == "python3 scripts/check.py && godot --headless --script tests.gd"
+    assert not repo.merge
+    repos.add(files, "example/other-game", setup="custom setup")
+    assert config.load().repos["example/other-game"].setup == "custom setup"
+
+
+@pytest.mark.parametrize("text", ["{", '{"version": 2}', json.dumps({"version": 1, "checks": [
+    {"id": "test", "command": "true", "required": "yes"}]})])
+def test_add_names_invalid_checks_and_explicit_command_wins(tmp_path, monkeypatch, text):
+    path = tmp_path / "config.toml"
+    monkeypatch.setenv("NIGHTSHIFT_CONFIG", str(path))
+    files = Files(root=[".pocketdev", "gradlew"], **{
+        ".pocketdev": ["checks.json"], ".pocketdev/checks.json": text})
+    with pytest.raises(ConfigError, match=r"\.pocketdev/checks.json"):
+        repos.add(files, "example/island-game")
+    assert not path.exists()
+    command = "printf '%s' \"quoted\" && python3 scripts/check.py\necho done"
+    repos.add(files, "example/island-game", command, setup="prepare")
+    repo = config.load().repos["example/island-game"]
+    assert (repo.setup, repo.test) == ("prepare", command)
+
+
+@pytest.mark.parametrize("root,folders", [([], {}), ([".pocketdev"], {".pocketdev": []}),
+    ([".pocketdev"], {".pocketdev": ["checks.json"], ".pocketdev/checks.json": json.dumps({
+        "version": 1, "setup": "ignored", "checks": [{"id": "optional", "command": "false", "required": False}]})})])
+def test_add_falls_back_without_required_checks(tmp_path, monkeypatch, root, folders):
+    path = tmp_path / "config.toml"
+    monkeypatch.setenv("NIGHTSHIFT_CONFIG", str(path))
+    with pytest.raises(ConfigError, match="no known test setup"):
+        repos.add(Files(root=root, **folders), "example/island-game")
+    assert not path.exists()
+    repos.add(Files(root=root + ["pyproject.toml"], **folders), "example/island-game")
+    repo = config.load().repos["example/island-game"]
+    assert repo.setup == "python3 -m venv .venv && .venv/bin/pip install -q -e . pytest"
+    assert repo.test == ".venv/bin/python -m pytest"
 
 
 def test_trying_the_tests_needs_no_agent(world):

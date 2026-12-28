@@ -30,7 +30,7 @@ internal object NightshiftScripts {
     fun post(path: String, body: JSONObject): String = request(path, body.toString())
 
     /** Adds a repository to Nightshift's configuration. */
-    fun add(name: String, automerge: Boolean) = configure(if (automerge) "add" else "add --no-merge", name)
+    fun add(name: String, automerge: Boolean, test: String = "") = configure(if (automerge) "add" else "add --no-merge", name, test)
 
     fun remove(name: String) = configure("remove", name)
 
@@ -41,9 +41,9 @@ internal object NightshiftScripts {
         require(RepositoryEndpoint.validName(name)) { "$name is no GitHub repository." }
         return """
             $FIND
-            nightshift $command -- ${ProjectCommandBuilder.shellQuote(name)} $value </dev/null || exit 4
+            nightshift $command -- ${ProjectCommandBuilder.shellQuote(name)} %VALUE% </dev/null || exit 4
             $WAIT_FOR_BOARD
-        """.trimIndent().replace("@", "$")
+        """.trimIndent().replace("@", "$").replace("%VALUE%", if (value.isEmpty()) "" else ProjectCommandBuilder.shellQuote(value))
     }
 
     private fun request(path: String, body: String?): String {

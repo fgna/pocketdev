@@ -1694,6 +1694,9 @@ class NightshiftTest {
                 compose.onNode(hasContentDescription("Add Me/App")).assertDoesNotExist()
                 click(hasContentDescription("Add me/empty"))
                 waitFor(hasText("no known test setup in me/empty."))
+                waitFor(hasText("Test command"))
+                compose.onNode(hasText("Add") and hasClickAction()).assertIsNotEnabled()
+                click(hasText("Cancel"))
                 assertEquals("", board.manual.readText())
                 click(hasText("Merge new repositories automatically") and isOn())
                 click(hasContentDescription("Add me/game"))
@@ -1717,6 +1720,86 @@ class NightshiftTest {
                 screenshot(scenario, "nightshift-filter")
                 click(hasText("Run settings")); click(hasText("Repositories (1)"))
                 waitFor(hasContentDescription("Add you/game"))
+            }
+        }
+    }
+
+    @Test fun aMissingTestCommandIsAddedOverSshWithTheMergeChoice(): Unit = LocalSshd().use { sshd ->
+        FakeBoard().use { board ->
+            val command = "printf '%s' \"quoted @value\" && python3 scripts/check.py\necho \"\$(pwd)\""
+            val captured = File(sshd.home, "test-command")
+            install(sshd, """
+                case "@1" in
+                  board) echo '${board.url}' ;;
+                  add) if [ "@2" = --no-merge ]; then shift; merge=no; fi
+                    if [ -z "@4" ]; then echo 'nightshift: no known test setup in example/island-game.' >&2; exit 2; fi
+                    printf '%s' "@4" > '${captured.path}'
+                    echo "@3" >> '${board.repositories.path}'
+                    if [ "@merge" = no ]; then echo "@3" >> '${board.manual.path}'; fi ;;
+                esac
+            """.trimIndent().replace("@", "$"))
+            SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+            val model = NightshiftViewModel(app)
+            model.setEnabled(true)
+            ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { it.setContent {
+                    val state by model.state.collectAsState()
+                    de.fgna.pocketdev.ui.PocketDevTheme {
+                        androidx.compose.runtime.CompositionLocalProvider(de.fgna.pocketdev.ui.LocalNightshiftShown provides true) {
+                            NightshiftScreen(model, state, listOf("example/island-game"), {}, {})
+                        }
+                    }
+                } }
+                fun click(matcher: SemanticsMatcher) {
+                    val button = matcher and hasClickAction() and isEnabled()
+                    compose.waitUntilAtLeastOneExists(button, 90_000)
+                    compose.onNode(button).performClick()
+                }
+                click(hasText("All repositories ▾")); click(hasText("Add or remove…"))
+                click(hasText("Merge new repositories automatically") and isOn())
+                click(hasContentDescription("Add example/island-game"))
+                compose.waitUntilAtLeastOneExists(hasText("Test command"), 90_000)
+                compose.onNode(hasText("Test command")).performTextInput(command)
+                click(hasText("Add"))
+                compose.waitUntilAtLeastOneExists(hasContentDescription("Remove example/island-game"), 90_000)
+                assertEquals(command, captured.readText())
+                assertEquals(listOf("example/island-game"), board.manual.readLines())
+                assertTrue(board.requests.isEmpty())
+                click(hasContentDescription("Back"))
+                compose.waitUntilAtLeastOneExists(hasText("No run is active"), 90_000)
+                compose.onNodeWithText("The values below are older.").assertDoesNotExist()
+            }
+        }
+    }
+
+    @Test fun onlyAFailedBoardLoadMarksTheValuesAsOlder(): Unit = LocalSshd().use { sshd ->
+        FakeBoard().use { board ->
+            val fail = File(sshd.home, "fail-board")
+            install(sshd, "[ ! -e '${fail.path}' ] || { echo 'board unavailable' >&2; exit 2; }; echo '${board.url}'")
+            SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+            val model = NightshiftViewModel(app)
+            model.setEnabled(true)
+            ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { it.setContent {
+                    val state by model.state.collectAsState()
+                    de.fgna.pocketdev.ui.PocketDevTheme {
+                        androidx.compose.runtime.CompositionLocalProvider(de.fgna.pocketdev.ui.LocalNightshiftShown provides true) {
+                            NightshiftScreen(model, state, emptyList(), {}, {})
+                        }
+                    }
+                } }
+                fun waitFor(text: String) = compose.waitUntilAtLeastOneExists(hasText(text), 90_000)
+                waitFor("No run is active")
+                model.choose("claude", "claude")
+                waitFor("To review its own work, claude needs a review_model.")
+                compose.onNodeWithText("The values below are older.").assertDoesNotExist()
+                fail.createNewFile()
+                model.refresh()
+                waitFor("The values below are older.")
+                assertTrue(model.state.value.board != null)
+                fail.delete()
+                model.refresh()
+                compose.waitUntilDoesNotExist(hasText("The values below are older."), 90_000)
             }
         }
     }

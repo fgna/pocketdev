@@ -119,7 +119,7 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, p
         }
     }
     if (choosing && (state.board != null || state.setup == NightshiftSetup.EMPTY)) {
-        NightshiftRepositories(state.board?.repositories.orEmpty(), state.board?.manual.orEmpty(), projects, state, vm::addRepository, vm::removeRepository) { choosing = false }
+        NightshiftRepositories(state.board?.repositories.orEmpty(), state.board?.manual.orEmpty(), projects, state, vm::addRepository, vm::removeRepository, vm::cancelRepositoryTest) { choosing = false }
         return
     }
     val candidates = state.board?.candidates
@@ -154,14 +154,14 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, p
         val next = (waiting.firstOrNull { it.question && it.key == answering } ?: waiting.firstOrNull { it.ready })?.key
         val needsModel = state.error?.let { "review_model" in it || "model for reviews" in it } == true
         // Not part of the list: the card whose button was tapped may be far down.
-        if (state.error != null || state.message != null) Column(
+        if (state.error != null || state.message != null || state.boardLoadFailed) Column(
             modifier = Modifier.fillMaxWidth().heightIn(max = 200.dp).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             // An agent needs a model to review its own work.
             if (needsModel) TextButton(onClick = { onNavigate(SettingsPage.NIGHTSHIFT.title) }) { Text("Choose models") }
-            if (state.error != null && board != null) Quiet("The values below are older.")
+            if (state.boardLoadFailed && board != null) Quiet("The values below are older.")
             state.message?.let { Quiet(it) }
         }
         LazyColumn(
