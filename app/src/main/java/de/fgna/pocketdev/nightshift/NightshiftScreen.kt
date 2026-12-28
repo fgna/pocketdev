@@ -189,10 +189,10 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, p
                         Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                             lists.forEach { entry -> FilterChip(entry == selected, { column = entry }, { Text("${entry.label} ${shown.count { it.column == entry }}") }) }
                         }
-                        if (board.repositories.size > 1) Choice(
+                        Choice(
                             repository?.substringAfter('/') ?: "All repositories",
-                            listOf(null to "All repositories") + board.repositories.map { it to it.substringAfter('/') },
-                        ) { repository = it }
+                            listOf(null to "All repositories") + board.repositories.map { it to it.substringAfter('/') } + (MANAGE to "Add or remove…"),
+                        ) { if (it == MANAGE) choosing = true else repository = it }
                         if (shown.none { it.column == selected }) Quiet(selected.empty)
                     }
                 }
@@ -206,6 +206,9 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, p
         }
     }
 }
+
+/** In the repository filter, opens the page where repositories are added and removed. No repository has this name. */
+private const val MANAGE = "+"
 
 private val BoardItem.key get() = "$repository#$number"
 

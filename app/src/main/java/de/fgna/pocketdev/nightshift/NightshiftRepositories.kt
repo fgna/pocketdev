@@ -61,8 +61,7 @@ internal fun NightshiftRepositories(
         Group("Selected", selected.found(), "✕", "Remove", !state.acting && selected.size > 1, manual) { removing = it }
         if (others.isNotEmpty() && !state.outdated) AutomergeSwitch("Merge new repositories automatically", automerge, !state.acting) { automerge = it }
         Group("Projects", others.found(), "+", "Add", !state.acting) { onAdd(it, automerge) }
-        if (projects.isEmpty()) Quiet("Projects with a GitHub repository appear here.")
-        else if (others.isEmpty()) Quiet("All GitHub projects are selected.")
+        Quiet("Not in the list? Add it as a project with its GitHub repository under More → Projects.")
     }
     removing?.let { repository ->
         AlertDialog(

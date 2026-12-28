@@ -831,10 +831,12 @@ class NightshiftTest {
 
                 // What does not need the owner is one line with a menu.
                 picture("n4")
+                list.performScrollToNode(hasContentDescription("Move #2 up"))
                 compose.onNodeWithContentDescription("Move #2 up").performScrollTo().assertIsNotEnabled()
                 compose.onNodeWithContentDescription("Move #2 down").assertIsNotEnabled()
                 compose.onNodeWithContentDescription("Options for #2").performClick()
                 waitFor("Remove from the queue"); click("Open on GitHub")
+                list.performScrollToIndex(0)
 
                 // The models are the next step while they are in the way.
                 waitFor(hasText("Start now") and isEnabled() and SemanticsMatcher.expectValue(SuggestedKey, false))
@@ -1687,7 +1689,7 @@ class NightshiftTest {
                     waitFor(button)
                     compose.onAllNodes(button).onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
                 }
-                click(hasText("Nightshift")); click(hasText("Run settings")); click(hasText("Repositories (1)"))
+                click(hasText("Nightshift")); click(hasText("All repositories ▾")); click(hasText("Add or remove…"))
                 compose.onNode(hasContentDescription("Remove me/app")).assertIsNotEnabled()
                 compose.onNode(hasContentDescription("Add Me/App")).assertDoesNotExist()
                 click(hasContentDescription("Add me/empty"))
@@ -1712,6 +1714,9 @@ class NightshiftTest {
                 assertEquals(listOf("me/game"), board.repositories.readLines())
                 click(hasContentDescription("Back"))
                 waitFor(hasText("No run is active"))
+                screenshot(scenario, "nightshift-filter")
+                click(hasText("Run settings")); click(hasText("Repositories (1)"))
+                waitFor(hasContentDescription("Add you/game"))
             }
         }
     }
