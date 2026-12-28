@@ -39,10 +39,11 @@ def test_failed_local_call_does_not_retry_with_another_provider(world):
     world.data.mkdir()
     choose(config.parse(LOCAL + REPO), world.data, "local", "claude")
     world.gh.add(7)
-    row = world.run(opencode=[{"fail": "ProviderModelNotFoundError private detail"}])
+    row = world.run(opencode=[{"fail": "ProviderModelNotFoundError private detail", "exit": 101}])
     assert row["outcome"] == "stopped"
     assert [c["name"] for c in world.calls] == ["opencode"]
     assert "check-local" in row["reason"] and "private detail" not in row["reason"]
+    assert "ended unexpectedly (exit code 101)" in row["reason"]
 
 
 @pytest.mark.parametrize("url", ["http://example.org:8080/v1", "http://user:pass@127.0.0.1:8080/v1",

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -27,9 +28,18 @@ SECRETS = [re.compile(p) for p in (
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
 )]
 
-
 here = threading.local()  # `stop`: an event that ends what this thread runs, like the signal does in the main thread
 
+class LowSpace(RuntimeError):
+    pass
+
+def require_space(*folders: Path) -> None:
+    for folder in (Path(tempfile.gettempdir()), *folders):
+        existing = folder
+        while not existing.exists():
+            existing = existing.parent
+        if (free := shutil.disk_usage(existing).free) < 1024**3:
+            raise LowSpace(f"Too little disk space in {folder}: {free / 1024**2:.0f} MiB left (need 1024 MiB).")
 
 @dataclass
 class Result:
@@ -42,14 +52,14 @@ class Result:
     def ok(self) -> bool:
         return self.code == 0 and not self.timed_out
 
-
 def run(argv: list[str], *, cwd: Path | None = None, env: dict | None = None,
         stdin: str = "", timeout: float = 120) -> Result:
     """Run without a shell. The whole process group ends with the command or the timeout.
 
     Output goes to files instead of pipes, so a surviving grandchild cannot keep us waiting.
     """
-    with tempfile.TemporaryFile() as inp, tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+    tmp = (env or {}).get("TMPDIR")
+    with tempfile.TemporaryFile(dir=tmp) as inp, tempfile.TemporaryFile(dir=tmp) as out, tempfile.TemporaryFile(dir=tmp) as err:
         inp.write(stdin.encode())
         inp.seek(0)
         try:
@@ -73,7 +83,6 @@ def run(argv: list[str], *, cwd: Path | None = None, env: dict | None = None,
             texts.append(stream.read().decode(errors="replace"))
         return Result(process.returncode, *texts, timed_out)
 
-
 def _wait(process: subprocess.Popen, timeout: float) -> None:
     end = time.monotonic() + timeout
     while stop := getattr(here, "stop", None):
@@ -88,13 +97,11 @@ def _wait(process: subprocess.Popen, timeout: float) -> None:
                 raise
     process.wait(timeout)
 
-
 def _signal(group: int, sig: int) -> None:
     try:
         os.killpg(group, sig)
     except (ProcessLookupError, PermissionError):
         pass
-
 
 def killed_for_memory() -> int:
     """How many processes of this run Linux has ended for lack of memory. 0 if the system does not tell."""
@@ -103,7 +110,6 @@ def killed_for_memory() -> int:
         return int(re.search(r"^oom_kill (\d+)$", Path(f"/sys/fs/cgroup{group}/memory.events").read_text(), re.M)[1])
     except (OSError, TypeError):
         return 0
-
 
 def child_env(empty_dir: Path, extra: tuple[str, ...] = ()) -> dict[str, str]:
     """Environment for agents and repository commands: no GitHub login, no SSH agent, Git settings of their own."""
@@ -117,10 +123,8 @@ def child_env(empty_dir: Path, extra: tuple[str, ...] = ()) -> dict[str, str]:
                GIT_COMMITTER_NAME="nightshift", GIT_COMMITTER_EMAIL="nightshift@localhost")
     return env
 
-
 def has_secret(text: str) -> bool:
     return any(p.search(text) for p in SECRETS)
-
 
 def redact(text: str) -> str:
     """For logs and GitHub: no secrets, and no path that names the account on this machine."""
@@ -128,7 +132,6 @@ def redact(text: str) -> str:
     for pattern in SECRETS:
         text = pattern.sub("[REDACTED]", text)
     return text
-
 
 def tail(text: str, limit: int = 6000) -> str:
     return text if len(text) <= limit else "[...]\n" + text[-limit:]
