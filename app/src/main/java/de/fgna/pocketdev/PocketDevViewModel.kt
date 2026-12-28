@@ -1693,8 +1693,7 @@ class PocketDevViewModel(
      * Stops the command that runs in this tab now. It first checks its folder over a connection of its own, and a
      * Stop between the two connections finds nothing, so this repeats it until that run is over.
      */
-    suspend fun stopCommand(tabId: String): Boolean = withContext(Dispatchers.IO) {
-        val run = _state.value.sessions[tabId]?.run
+    suspend fun stopCommand(tabId: String, run: Int? = _state.value.sessions[tabId]?.run): Boolean = withContext(Dispatchers.IO) {
         fun running() = _state.value.sessions[tabId]?.let { it.run == run && it.command.running } == true
         var found = false
         withTimeoutOrNull(STOP_TIMEOUT_MS) {

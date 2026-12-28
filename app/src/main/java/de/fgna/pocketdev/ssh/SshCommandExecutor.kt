@@ -129,13 +129,12 @@ class SshjCommandExecutor : SshCommandExecutor {
             // Own scope: a dropped connection fails the readers. It must end as ConnectionFailed below
             // instead of cancelling the whole flow and crashing its collector.
             coroutineScope {
-                val stdoutJob = launch(Dispatchers.IO) {
-                    stream(remote.inputStream) { text -> send(CommandEvent.Output(OutputStreamKind.STDOUT, text)) }
-                }
-                val stderrJob = launch(Dispatchers.IO) {
+                suspend fun readOutput(input: InputStream, kind: OutputStreamKind) {
                     if (interactiveSudo) {
                         val events = mutableListOf<CommandEvent>()
-                        val parser = SudoPromptParser { events.add(it) }
+                        val parser = SudoPromptParser { event ->
+                            events.add(if (event is CommandEvent.Output) event.copy(stream = kind) else event)
+                        }
                         suspend fun flushEvents() {
                             for (event in events) {
                                 if (event == CommandEvent.SudoPasswordRequired) sudoGeneration.incrementAndGet()
@@ -143,16 +142,18 @@ class SshjCommandExecutor : SshCommandExecutor {
                             }
                             events.clear()
                         }
-                        stream(remote.errorStream) { text ->
+                        stream(input) { text ->
                             parser.accept(text)
                             flushEvents()
                         }
                         parser.finish()
                         flushEvents()
                     } else {
-                        stream(remote.errorStream) { text -> send(CommandEvent.Output(OutputStreamKind.STDERR, text)) }
+                        stream(input) { text -> send(CommandEvent.Output(kind, text)) }
                     }
                 }
+                val stdoutJob = launch(Dispatchers.IO) { readOutput(remote.inputStream, OutputStreamKind.STDOUT) }
+                val stderrJob = launch(Dispatchers.IO) { readOutput(remote.errorStream, OutputStreamKind.STDERR) }
 
                 withContext(Dispatchers.IO) { remote.join() }
                 stdoutJob.join()
@@ -269,12 +270,21 @@ class SshjCommandExecutor : SshCommandExecutor {
             }
         }
 
-        fun captureInputFor(commandId: String): CommandInputHandle? {
+        fun captureInputFor(commandId: String, sudoGeneration: Long? = null): CommandInputHandle? {
             val active = activeCommands[commandId] ?: return null
+            val submitted = AtomicBoolean(false)
             return CommandInputHandle(
                 writer = active.writer,
-                isCurrent = { activeCommands[commandId] === active && !cancelledCommands.contains(commandId) },
-                onSent = {},
+                isCurrent = {
+                    activeCommands[commandId] === active && !cancelledCommands.contains(commandId) &&
+                        (sudoGeneration == null || !submitted.get() && active.sudoGeneration.get() == sudoGeneration)
+                },
+                onSent = {
+                    if (sudoGeneration != null) {
+                        submitted.set(true)
+                        active.emit(CommandEvent.SudoPasswordSubmitted(sudoGeneration))
+                    }
+                },
             )
         }
 

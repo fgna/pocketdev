@@ -7,6 +7,7 @@ import android.provider.DocumentsContract
 import androidx.lifecycle.ViewModelProvider
 import de.fgna.pocketdev.FakeAndroidKeyStore
 import de.fgna.pocketdev.InteractiveMainActivity
+import de.fgna.pocketdev.forgetEarlierApplication
 import java.io.File
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
@@ -24,6 +25,7 @@ import org.robolectric.annotation.ConscryptMode
 @ConscryptMode(ConscryptMode.Mode.OFF)
 class FileTransferShareActivityTest {
     @Test fun coldAndWarmAndroidSharesPrepareFilesInTheSameActivityViewModel() {
+        forgetEarlierApplication()
         val app = RuntimeEnvironment.getApplication()
         FakeAndroidKeyStore.install()
         Robolectric.setupContentProvider(FolderProvider::class.java, FolderProvider.AUTHORITY)
@@ -37,6 +39,7 @@ class FileTransferShareActivityTest {
         val controller = Robolectric.buildActivity(InteractiveMainActivity::class.java, share).setup()
         try {
             val vm = ViewModelProvider(controller.get())[FileTransferViewModel::class.java]
+            assertSame(app, vm.getApplication())
             fun awaitPending(count: Int) {
                 val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
                 while (vm.state.value.busy || vm.state.value.pendingUploads.size != count) {
