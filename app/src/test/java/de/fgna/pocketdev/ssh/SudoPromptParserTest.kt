@@ -42,4 +42,39 @@ class SudoPromptParserTest {
         assertEquals(2, events.count { it == CommandEvent.SudoPasswordRequired })
         assertEquals("try again\n", events.filterIsInstance<CommandEvent.Output>().joinToString("") { it.text })
     }
+
+    @Test fun nativeSudoPromptWorksAtEverySplitIncludingRetries() {
+        val prompt = "[sudo] password for example: "
+        for (split in 0..prompt.length) {
+            val events = mutableListOf<CommandEvent>()
+            val parser = SudoPromptParser(events::add)
+            parser.accept("warning\n" + prompt.take(split))
+            parser.accept(prompt.drop(split))
+            assertEquals("split $split", 1, events.count { it == CommandEvent.SudoPasswordRequired })
+            parser.accept("Sorry, try again.\n" + prompt)
+            assertEquals(2, events.count { it == CommandEvent.SudoPasswordRequired })
+            parser.finish()
+            assertEquals("warning\n${prompt}Sorry, try again.\n$prompt", events.filterIsInstance<CommandEvent.Output>().joinToString("") { it.text })
+        }
+    }
+
+    @Test fun sudoMessagesAndIncompleteNativePromptRemainOutput() {
+        val text = "[sudo] lecture\n[sudo] password for example"
+        val events = mutableListOf<CommandEvent>()
+        val parser = SudoPromptParser(events::add)
+        text.forEach { parser.accept(it.toString()) }
+        parser.finish()
+        assertEquals(text, events.filterIsInstance<CommandEvent.Output>().joinToString("") { it.text })
+        assertFalse(events.contains(CommandEvent.SudoPasswordRequired))
+    }
+
+    @Test fun ordinaryOutputDoesNotRequestSudoAuthentication() {
+        for (text in listOf("Password: ", "log mentions [sudo] password for example: ", "[sudo] password for example:\n")) {
+            val events = mutableListOf<CommandEvent>()
+            val parser = SudoPromptParser(events::add)
+            parser.accept(text)
+            parser.finish()
+            assertEquals(listOf(CommandEvent.Output(OutputStreamKind.STDERR, text)), events)
+        }
+    }
 }
