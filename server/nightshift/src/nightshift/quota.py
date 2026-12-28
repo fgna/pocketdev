@@ -99,15 +99,14 @@ class Quota:
         for provider in PAID:
             self._path(provider).unlink(missing_ok=True)
 
-    def block(self, provider: str, until: float) -> None:
-        """A limit or failure ended a call. Without a known reset, the provider is out for this run."""
+    def block(self, provider: str, until: float | None) -> None:
+        """A limit or failure ended a call. None disables the provider for this run, regardless of quota resets."""
         if until == float("inf"):
             self.refresh()  # Codex names its reset only here
-            until = max([w["resets"] for w in self.windows(provider) if w["used"] >= 100 and w["resets"]],
-                        default=until)
-        elif own := self.own_reset(provider, time.time()):
+            until = max((w["resets"] for w in self.windows(provider) if w["used"] >= 100 and w["resets"]), default=until)
+        elif until is not None and (own := self.own_reset(provider, time.time())):
             until = min(until, own)  # the reported time may be too late
-        self.blocked[provider] = max(until, time.time() + 300)  # never retry in a tight loop
+        self.blocked[provider] = max(time.time() + 300, float("inf") if until is None else until)
 
     def own_reset(self, provider: str, after: float) -> float:
         """The first weekly reset after a time, if the owner has set one: always at the same local time, also when the
