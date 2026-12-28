@@ -1,5 +1,7 @@
 package de.fgna.pocketdev
 
+import de.fgna.pocketdev.preview.WebPreviewControls
+import de.fgna.pocketdev.preview.previewOutputUrls
 import android.os.Build
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -130,6 +132,9 @@ internal fun WorkspaceScreen(
     onRefreshGitKey: () -> Unit,
     onIssueDraft: () -> Unit,
     onPrepare: (String, String) -> Unit = { _, _ -> },
+    onStartWebPreview: (String) -> Unit = {},
+    onPreviewUrl: (String) -> Unit = {},
+    onStopWebPreview: () -> Unit = {},
 ) {
     val profile = state.profile
     val project = state.project
@@ -139,6 +144,19 @@ internal fun WorkspaceScreen(
     val busy = execution.running || artifact.downloading
     var renamingTabId by remember { mutableStateOf<String?>(null) }
     var tabName by remember { mutableStateOf("") }
+    var selectedPreviewUrl by remember(project?.id) { mutableStateOf<String?>(null) }
+    selectedPreviewUrl?.let { url ->
+        AlertDialog(
+            onDismissRequest = { selectedPreviewUrl = null },
+            title = { Text("Open localhost preview?") },
+            text = { Text("Forward this HTTP URL through the project's SSH server:\n\n$url") },
+            confirmButton = { TextButton(enabled = !state.webPreview.busy, onClick = {
+                selectedPreviewUrl = null
+                onPreviewUrl(url)
+            }) { Text("Start preview") } },
+            dismissButton = { TextButton(onClick = { selectedPreviewUrl = null }) { Text("Cancel") } },
+        )
+    }
 
     if (renamingTabId != null) {
         AlertDialog(
@@ -403,7 +421,10 @@ internal fun WorkspaceScreen(
                     artifact.problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
                 }
             }
-            Output(state, visibleOutput, onCopy, onIssueDraft)
+            WebPreviewControls(state.webPreview, project?.id, canConnect, onStartWebPreview, onStopWebPreview)
+            Output(state, visibleOutput, onCopy, onIssueDraft,
+                onPreviewUrl = if (project != null && canConnect && !state.webPreview.busy) ({ url -> selectedPreviewUrl = url }) else null,
+            )
         }
     }
 }
@@ -486,7 +507,7 @@ private fun GitKeyLine(status: GitKeyStatus, onUnlock: () -> Unit, onCheck: () -
 }
 
 @Composable
-internal fun Output(state: PocketDevState, output: String, onCopy: (String) -> Unit, onIssueDraft: () -> Unit) {
+internal fun Output(state: PocketDevState, output: String, onCopy: (String) -> Unit, onIssueDraft: () -> Unit, onPreviewUrl: ((String) -> Unit)? = null) {
     val execution = state.command
     val failed = execution.connectionError != null || (execution.exitCode != null && execution.exitCode != 0)
     val command = execution.executedCommand?.trim()?.lineSequence()?.firstOrNull().orEmpty()
@@ -537,6 +558,9 @@ internal fun Output(state: PocketDevState, output: String, onCopy: (String) -> U
     }
     if (output.isBlank()) { if (result.isNotEmpty()) Text("No output yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     else SelectionContainer { Text(output, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
+    if (onPreviewUrl != null) remember(output) { previewOutputUrls(output) }.forEach { url ->
+        QuietButton(onClick = { onPreviewUrl(url) }) { Text("Web Preview · $url", maxLines = 2, overflow = TextOverflow.Ellipsis) }
+    }
 }
 
 /** [content] gets a function for an entry and one for a line between groups. */

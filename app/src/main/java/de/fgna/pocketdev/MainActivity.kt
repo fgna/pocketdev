@@ -226,6 +226,9 @@ fun PocketDevApp(
                 branches!!, busy = vm.checkoutBusy(branches!!.projectId), onSwitch = { withLanPermission { vm.switchBranch(it) } },
                 onRefresh = vm::openBranches, onBack = vm.branches::close,
             ) else WorkspaceScreen(
+                onStartWebPreview = { directory -> state.project?.id?.let { id -> withLanPermission { vm.startWebPreview(id, directory = directory) } } },
+                onPreviewUrl = { url -> state.project?.id?.let { id -> withLanPermission { vm.startWebPreview(id, url = url) } } },
+                onStopWebPreview = vm::stopWebPreview,
                 onPrepare = onPrepare,
                 onBranches = { withLanPermission { vm.openBranches() } },
                 state = state,
