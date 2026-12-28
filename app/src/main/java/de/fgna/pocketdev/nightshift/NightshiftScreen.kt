@@ -224,7 +224,7 @@ private fun Line(text: String, expanded: Boolean? = null, enabled: Boolean = tru
         modifier = Modifier.fillMaxWidth().clickable(enabled = enabled, role = Role.Button, onClick = onClick).heightIn(min = 48.dp).padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(text, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Text(text, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
         Text(when (expanded) { null -> "›"; true -> "▴"; false -> "▾" }, style = MaterialTheme.typography.titleLarge, color = quiet, modifier = Modifier.clearAndSetSemantics { })
     }
 }
@@ -232,6 +232,7 @@ private fun Line(text: String, expanded: Boolean? = null, enabled: Boolean = tru
 @Composable
 private fun RunCard(board: NightshiftBoard, acting: Boolean, mayStandOut: Boolean, vm: NightshiftViewModel, onNavigate: (String) -> Unit, onOwnerSteps: (OwnerSteps) -> Unit, onQueue: () -> Unit) = Card {
     val context = LocalContext.current
+    var details by rememberSaveable { mutableStateOf<String?>(null) }
     val queued = board.count(Column.QUEUED)
     val shortage = if (board.active || queued == 0) null else board.shortage(System.currentTimeMillis())
     val runTitle = when {
@@ -299,7 +300,22 @@ private fun RunCard(board: NightshiftBoard, acting: Boolean, mayStandOut: Boolea
         Text("In the last run, the login of ${loggedOut.label} on the server was missing or expired.$login", style = MaterialTheme.typography.bodyMedium)
         QuietButton(onClick = { onNavigate("Terminal") }) { Text("Open terminal") }
     }
-    if (shortage == null) board.scarceLimits?.let { Quiet(it) }
+    Line(board.limitsInWords, onClick = { details = "Provider usage" })
+    if (board.active) Line("Current run log", onClick = { details = "Current run log" })
+    if (details != null) AlertDialog(
+        onDismissRequest = { details = null },
+        properties = StaysOpen,
+        title = { Text(details.orEmpty()) },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (details == "Provider usage") Limits(board)
+                else SelectionContainer {
+                    Text(board.log.ifBlank { "No log output available yet" }, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                }
+            }
+        },
+        confirmButton = { QuietButton(onClick = { details = null }) { Text("Close") } },
+    )
     board.ownerSteps.forEach { steps -> Line(steps.inWords) { onOwnerSteps(steps) } }
     if (!board.needsWork) Line(if (board.candidates.isEmpty()) "Queue issues" else "Queue issues: ${board.readyCount} ready", onClick = onQueue)
 }
@@ -406,6 +422,9 @@ private fun ResultRow(result: Results) = Column {
 @Composable
 private fun Limits(board: NightshiftBoard) {
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    for ((id, label) in listOf("codex" to "Codex", "claude" to "Claude")) {
+        if (board.agents.none { it.id == id }) Quiet("$label · limits not known yet")
+    }
     board.agents.forEach { agent ->
         agent.maxUsd?.let { Quiet(String.format(Locale.ROOT, "%s · $%.2f of $%.2f in the last run", agent.label, agent.usd, it)) }
         if (agent.windows.isEmpty() && agent.maxUsd == null && agent.id != "local") Quiet("${agent.label} · limits not known yet")
