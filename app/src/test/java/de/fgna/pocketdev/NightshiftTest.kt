@@ -583,7 +583,7 @@ class NightshiftTest {
         }
     }
 
-    @Test fun activeRunNamesEveryIssueWithItsOwnStepAndOpensItsPullRequest() = FakeBoard().use { fake ->
+    @Test fun activeRunNamesEveryIssueWithItsOwnStepAndOpensItsPullRequest(): Unit = FakeBoard().use { fake ->
         fake.active = true
         fake.cards.clear()
         fake.cards += card(7, "running", "Add forecasts").put("repo", "example/weather-app").put("step", "testing").put("pull_url", "https://github.com/example/weather-app/pull/17")
@@ -602,7 +602,16 @@ class NightshiftTest {
             state = state.copy(board = board.copy(items = board.items.map { it.copy(step = if (it.number == 7) "merging" else "reviewing") }))
             compose.onNodeWithText("Merging").assertIsDisplayed()
             compose.onNodeWithText("Being reviewed").assertIsDisplayed()
-            compose.onNodeWithText("me/app issue #1: testing").assertDoesNotExist()
+            compose.onNodeWithText("me/app issue #1: testing").assertIsDisplayed()
+            // #432: a Nightshift from before #418 names no step, so the app claims none and still shows what the run does.
+            fake.cards.forEach { it.remove("step") }
+            state = state.copy(board = NightshiftBoard.parse(fake.state(), ""))
+            compose.onNodeWithText("example/notes #8: Add search").assertIsDisplayed()
+            compose.onNodeWithText("Preparing the change").assertDoesNotExist()
+            compose.onNodeWithText("me/app issue #1: testing").assertIsDisplayed()
+            fake.cards.forEach { it.put("step", "") }
+            state = state.copy(board = NightshiftBoard.parse(fake.state(), ""))
+            compose.onAllNodes(hasText("Preparing the change")).assertCountEquals(2)
         }
     }
 

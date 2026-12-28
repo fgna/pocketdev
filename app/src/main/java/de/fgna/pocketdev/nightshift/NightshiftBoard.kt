@@ -39,13 +39,14 @@ data class BoardItem(
     val gap: String? = null,
     /** Position in the whole queue, including repositories hidden by the filter. */
     val queuePosition: Int? = null,
-    /** The current step of this issue, independent of other issues in the run. */
-    val step: String = "",
+    /** The current step of this issue, independent of other issues in the run. Null if the server does not tell it. */
+    val step: String? = null,
 ) {
     /** For the owner, such as an acceptance issue. The words come from the board. */
     val forOwner: Boolean get() = gap == "for you, not for an agent"
 
-    val stepInWords: String get() = when (step) {
+    val stepInWords: String? get() = when (step) {
+        null -> null
         "writing" -> "Writing the change"
         "waiting" -> "Waiting to be tested"
         "testing" -> "Testing"
@@ -160,6 +161,8 @@ data class NightshiftBoard(
     fun count(column: Column) = items.count { it.column == column }
 
     val running: List<BoardItem> get() = if (active) items.filter { it.column == Column.RUNNING } else emptyList()
+    /** What the run does right now, such as the check that is being run or what it waits for. */
+    val doing: String? get() = status.trim().ifEmpty { "Starting…".takeIf { running.isEmpty() } }.takeIf { active }
     val workingTitle: String get() = if (running.isEmpty()) "A run is active" else "Working on ${running.size} ${if (running.size == 1) "issue" else "issues"}"
 
     /** Only for a role with a chosen agent. For the others, Nightshift looks for a free one itself. */
@@ -267,7 +270,7 @@ data class NightshiftBoard(
                 model = card.optString("model"), used = card.number("used"),
                 gap = if (card.isNull("gap")) null else card.optString("gap"),
                 queuePosition = card.number("queue_position")?.toInt(),
-                step = card.optString("step"),
+                step = if (card.has("step")) card.getString("step") else null,
             )
         }
 

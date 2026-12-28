@@ -242,7 +242,7 @@ private fun RunCard(board: NightshiftBoard, acting: Boolean, mayStandOut: Boolea
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(modifier = Modifier.weight(1f)) {
             Text(runTitle, style = MaterialTheme.typography.titleMedium)
-            if (board.active && board.running.isEmpty()) Text(board.status.ifBlank { "Starting…" }, style = MaterialTheme.typography.bodyMedium)
+            board.doing?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
             if (!board.active && shortage == null && board.loggedOut == null) Quiet(when {
                 board.whyEnded != null && queued > 0 -> "Last run: ${board.whyEnded}"
                 board.spare.note.isNotEmpty() -> board.spare.note.replace("{at}", weekdayAndTime(board.spare.atMs))
@@ -263,7 +263,7 @@ private fun RunCard(board: NightshiftBoard, acting: Boolean, mayStandOut: Boolea
             }.padding(vertical = 6.dp),
         ) {
             Text("${item.repository} #${item.number}: ${item.title}", style = MaterialTheme.typography.bodyMedium)
-            Quiet(item.stepInWords)
+            item.stepInWords?.let { Quiet(it) }
         }
     }
     if (board.active && board.runId.isNotEmpty()) {
