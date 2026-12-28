@@ -41,7 +41,7 @@ def prepare(cfg, gh, data: Path, quota: Quota, slug: str, entry: dict, echo=prin
     logs = Path(tempfile.mkdtemp(prefix=f"{stamp}-{slug.replace('/', '-')}-{number}-", dir=data / "logs"))
     git = Git(data / "repos" / f"{slug.replace('/', '--')}.git", gh.url(slug))
     return Item(slug, entry, cfg, cfg.repos[slug], gh, git, logs, echo, pick=quota.pick, learn=quota.learn,
-                wrote=lambda name, branch: record(data, slug, entry, "started", writer=name, branch=branch),
+                progress=lambda step, item: record(data, slug, entry, "started", step=step, pull=(item.pull or {}).get("number"), writer=item.writer, branch=item.branch if step == "writing" else None),
                 authors=lambda branch: {r["writer"] for r in records(data)
                                         if r["repo"] == slug and r.get("branch") == branch})
 

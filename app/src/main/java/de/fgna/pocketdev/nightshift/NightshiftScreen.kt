@@ -60,6 +60,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -138,7 +139,6 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, p
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Nightshift", style = MaterialTheme.typography.titleLarge)
-                    state.board?.let { Quiet("Last 24 h: ${it.mergedToday} merged, ${it.stoppedToday} stopped") }
                 }
                 QuietButton(onClick = { vm.refresh(fresh = true) }, enabled = !state.loading && !state.acting) { Text("Refresh") }
             }
@@ -184,7 +184,8 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, p
                 item(key = "run") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Section("Run")
-                        RunCard(board, state.acting, mayStandOut = next == null && !needsModel && !state.outdated, vm, onNavigate, onOwnerSteps, onQueue = { queueing = true }) { choosing = true }
+                        RunCard(board, state.acting, mayStandOut = next == null && !needsModel && !state.outdated, vm, onNavigate, onOwnerSteps, onQueue = { queueing = true })
+                        RunSettings(board, state.acting, vm) { choosing = true }
                         Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                             lists.forEach { entry -> FilterChip(entry == selected, { column = entry }, { Text("${entry.label} ${shown.count { it.column == entry }}") }) }
                         }
@@ -201,6 +202,7 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, p
             items(waiting, key = { it.key }) { item ->
                 WaitingCard(item, state.acting, suggested = next == item.key, vm) { typed -> if (typed) answering = item.key else if (answering == item.key) answering = null }
             }
+            if (board != null) item(key = "history") { HistoryAndLimits(board) }
         }
     }
 }
@@ -227,33 +229,42 @@ private fun Line(text: String, expanded: Boolean? = null, enabled: Boolean = tru
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RunCard(board: NightshiftBoard, acting: Boolean, mayStandOut: Boolean, vm: NightshiftViewModel, onNavigate: (String) -> Unit, onOwnerSteps: (OwnerSteps) -> Unit, onQueue: () -> Unit, onRepositories: () -> Unit) = Card {
-    var choosingTime by remember { mutableStateOf(false) }
-    var showLog by rememberSaveable { mutableStateOf(false) }
-    var showAgents by rememberSaveable { mutableStateOf(false) }
-    var showResults by rememberSaveable { mutableStateOf(false) }
-    var showLimits by rememberSaveable { mutableStateOf(false) }
+private fun RunCard(board: NightshiftBoard, acting: Boolean, mayStandOut: Boolean, vm: NightshiftViewModel, onNavigate: (String) -> Unit, onOwnerSteps: (OwnerSteps) -> Unit, onQueue: () -> Unit) = Card {
+    val context = LocalContext.current
     val queued = board.count(Column.QUEUED)
     val shortage = if (board.active || queued == 0) null else board.shortage(System.currentTimeMillis())
     val runTitle = when {
         board.active && board.stopAfterPr -> "Stopping after current PR"
-        board.active -> "A run is active"
-        board.nightly.isEmpty() -> "No run is active"
-        else -> "Next run at ${board.nightly}"
+        board.active -> board.workingTitle
+        else -> "No run is active"
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(modifier = Modifier.weight(1f)) {
             Text(runTitle, style = MaterialTheme.typography.titleMedium)
-            if (board.active) Text(board.status.ifBlank { "Starting…" }, style = MaterialTheme.typography.bodyMedium)
-            else Quiet(if (queued == 0) "Nothing is queued" else "$queued queued")
-            board.spare.note.takeIf { it.isNotEmpty() }?.let { Quiet(it.replace("{at}", weekdayAndTime(board.spare.atMs))) }
+            if (board.active && board.running.isEmpty()) Text(board.status.ifBlank { "Starting…" }, style = MaterialTheme.typography.bodyMedium)
+            if (!board.active && shortage == null && board.loggedOut == null) Quiet(when {
+                board.whyEnded != null && queued > 0 -> "Last run: ${board.whyEnded}"
+                board.spare.note.isNotEmpty() -> board.spare.note.replace("{at}", weekdayAndTime(board.spare.atMs))
+                board.nightly.isNotEmpty() -> "Next run at ${board.nightly}"
+                queued == 0 -> "Nothing is queued"
+                else -> "$queued queued"
+            })
         }
         if (!board.needsWork) SuggestedButton(
             mayStandOut && shortage == null && !board.active && board.nightly.isEmpty() && !board.spare.on && queued > 0,
             enabled = !acting, onClick = { vm.start(!board.active) },
         ) { Text(if (board.active) "Stop run" else "Start now") }
+    }
+    board.running.forEach { item ->
+        Column(
+            modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = if (item.pullUrl.isEmpty()) "Open issue" else "Open pull request") {
+                open(context, item.pullUrl.ifEmpty { item.url })
+            }.padding(vertical = 6.dp),
+        ) {
+            Text("${item.repository} #${item.number}: ${item.title}", style = MaterialTheme.typography.bodyMedium)
+            Quiet(item.stepInWords)
+        }
     }
     if (board.active && board.runId.isNotEmpty()) {
         QuietButton(enabled = !acting, onClick = { vm.stopAfterPr(!board.stopAfterPr) }) {
@@ -278,7 +289,7 @@ private fun RunCard(board: NightshiftBoard, acting: Boolean, mayStandOut: Boolea
             }) { Text(if (needsModel) "Choose a model for reviews by ${free.label}" else "Let ${free.label} ${if (shortage.reviews) "review" else "implement"}") }
         }
     }
-    val loggedOut = board.loggedOut
+    val loggedOut = board.loggedOut?.takeIf { shortage == null }
     if (loggedOut != null) {
         val login = when (loggedOut.id) {
             "claude" -> " Run claude there and enter /login."
@@ -287,41 +298,35 @@ private fun RunCard(board: NightshiftBoard, acting: Boolean, mayStandOut: Boolea
         }
         Text("In the last run, the login of ${loggedOut.label} on the server was missing or expired.$login", style = MaterialTheme.typography.bodyMedium)
         QuietButton(onClick = { onNavigate("Terminal") }) { Text("Open terminal") }
-    } else if (shortage == null) board.whyEnded?.let { Quiet("Last run: $it") }
+    }
+    if (shortage == null) board.scarceLimits?.let { Quiet(it) }
     board.ownerSteps.forEach { steps -> Line(steps.inWords) { onOwnerSteps(steps) } }
-    if (!board.needsWork && board.candidates.isNotEmpty()) Line("Queue issues: ${board.readyCount} ready", onClick = onQueue)
-    Line(board.rolesInWords, showAgents, onClick = { showAgents = !showAgents })
-    if (showAgents) Roles(board, acting, vm::choose)
-    if (board.agents.isNotEmpty()) {
-        Line(board.limitsInWords, showLimits, onClick = { showLimits = !showLimits })
-        if (showLimits) Limits(board)
-    }
-    board.weeks.firstOrNull()?.let { latest ->
-        Line("Results: ${latest.merged} of ${latest.items} merged in ${latest.title.replaceFirstChar(Char::lowercase)}", showResults, onClick = { showResults = !showResults })
-        if (showResults) {
-            board.weeks.take(4).forEach { ResultRow(it) }
-            if (board.byModel.isNotEmpty()) PocketDevSectionLabel("Models")
-            board.byModel.forEach { ResultRow(it) }
-            if (board.byRepository.size > 1) PocketDevSectionLabel("Projects")
-            if (board.byRepository.size > 1) board.byRepository.forEach { ResultRow(it) }
-            Quiet("Corrections and the share of the week are for one item. The share is approximate: what you use at the same time counts too. What chats outside Nightshift use is not known here, but it counts towards the limits above.")
+    if (!board.needsWork) Line(if (board.candidates.isEmpty()) "Queue issues" else "Queue issues: ${board.readyCount} ready", onClick = onQueue)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RunSettings(board: NightshiftBoard, acting: Boolean, vm: NightshiftViewModel, onRepositories: () -> Unit) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    var choosingTime by remember { mutableStateOf(false) }
+    Column {
+        Line("Run settings", expanded, onClick = { expanded = !expanded })
+        if (expanded) Card {
+            Quiet(board.rolesInWords)
+            Roles(board, acting, vm::choose)
+            Line(if (board.nightly.isEmpty()) "Start every night…" else "Every night at ${board.nightly}", enabled = !acting, onClick = { choosingTime = true })
+            board.spare.let { spare ->
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Row(
+                    modifier = Modifier.fillMaxWidth().toggleable(spare.on, enabled = !acting, role = Role.Switch, onValueChange = vm::setSpare).heightIn(min = 48.dp).padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("Start before capacity expires", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    Switch(checked = spare.on, onCheckedChange = null, enabled = !acting)
+                }
+            }
+            Line("Repositories (${board.repositories.size})", onClick = onRepositories)
         }
-    }
-    Line(if (board.nightly.isEmpty()) "Start every night…" else "Every night at ${board.nightly}", enabled = !acting, onClick = { choosingTime = true })
-    board.spare.let { spare ->
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Row(
-            modifier = Modifier.fillMaxWidth().toggleable(spare.on, enabled = !acting, role = Role.Switch, onValueChange = vm::setSpare).heightIn(min = 48.dp).padding(vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text("Start before capacity expires", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            Switch(checked = spare.on, onCheckedChange = null, enabled = !acting)
-        }
-    }
-    Line("Repositories (${board.repositories.size})", onClick = onRepositories)
-    if (board.log.isNotBlank()) {
-        Line(if (board.active) "Log" else "Log of the last runs", showLog, onClick = { showLog = !showLog })
-        if (showLog) SelectionContainer { Text(board.log, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
     }
     if (choosingTime) {
         val time = board.nightly.split(':').mapNotNull(String::toIntOrNull)
@@ -344,6 +349,33 @@ private fun RunCard(board: NightshiftBoard, acting: Boolean, mayStandOut: Boolea
                 QuietButton(onClick = { choosingTime = false }) { Text("Cancel") }
             },
         )
+    }
+}
+
+@Composable
+private fun HistoryAndLimits(board: NightshiftBoard) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    Column {
+        Line("History and limits", expanded, onClick = { expanded = !expanded })
+        if (expanded) Card {
+            Quiet("Last 24 h: ${board.mergedToday} merged, ${board.stoppedToday} stopped")
+            board.whyEnded?.let { Quiet("Last run: $it") }
+            if (board.weeks.isNotEmpty()) {
+                PocketDevSectionLabel("Results")
+                board.weeks.take(4).forEach { ResultRow(it) }
+                if (board.byModel.isNotEmpty()) PocketDevSectionLabel("Models")
+                board.byModel.forEach { ResultRow(it) }
+                if (board.byRepository.size > 1) PocketDevSectionLabel("Projects")
+                if (board.byRepository.size > 1) board.byRepository.forEach { ResultRow(it) }
+                Quiet("Corrections and the share of the week are for one item. The share is approximate: what you use at the same time counts too. What chats outside Nightshift use is not known here, but it counts towards the limits shown here.")
+            }
+            PocketDevSectionLabel(board.limitsInWords)
+            Limits(board)
+            if (board.log.isNotBlank()) {
+                PocketDevSectionLabel(if (board.active) "Log" else "Log of the last runs")
+                SelectionContainer { Text(board.log, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
+            }
+        }
     }
 }
 
@@ -408,8 +440,18 @@ internal fun WaitingCard(item: BoardItem, acting: Boolean, suggested: Boolean, v
     var confirmMerge by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.Top) {
         Column(modifier = Modifier.weight(1f)) {
-            Quiet("${item.repository} #${item.number}")
-            Text(item.title, style = MaterialTheme.typography.bodyLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Quiet("${item.repository} #${item.number}")
+                if (item.pullUrl.isNotEmpty()) Text(
+                    Uri.parse(item.pullUrl).lastPathSegment?.toIntOrNull()?.let { "PR #$it" } ?: "Pull request",
+                    modifier = Modifier.clickable(role = Role.Button, onClickLabel = "Open pull request on GitHub") { open(context, item.pullUrl) },
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textDecoration = TextDecoration.Underline,
+                )
+            }
+            Text(
+                item.title, modifier = Modifier.clickable(role = Role.Button, onClickLabel = "Open on GitHub") { open(context, item.url) },
+                style = MaterialTheme.typography.bodyLarge, textDecoration = TextDecoration.Underline,
+            )
         }
         Box {
             IconButton(onClick = { menu = true }) { Icon(painterResource(R.drawable.ic_more), contentDescription = "Options for #${item.number}") }
@@ -464,8 +506,18 @@ private fun ItemRow(item: BoardItem, acting: Boolean, vm: NightshiftViewModel, q
     var menu by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(modifier = Modifier.weight(1f)) {
-            Quiet(item.origin)
-            Text(item.title, style = MaterialTheme.typography.bodyLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Quiet(item.origin)
+                if (item.pullUrl.isNotEmpty()) Text(
+                    Uri.parse(item.pullUrl).lastPathSegment?.toIntOrNull()?.let { "PR #$it" } ?: "Pull request",
+                    modifier = Modifier.clickable(role = Role.Button, onClickLabel = "Open pull request on GitHub") { open(context, item.pullUrl) },
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textDecoration = TextDecoration.Underline,
+                )
+            }
+            Text(
+                item.title, modifier = Modifier.clickable(role = Role.Button, onClickLabel = "Open on GitHub") { open(context, item.url) },
+                style = MaterialTheme.typography.bodyLarge, textDecoration = TextDecoration.Underline,
+            )
             if (item.note.isNotBlank()) Quiet(item.note) else if (!item.gap.isNullOrEmpty()) Quiet("Not ready: ${item.gap}")
         }
         if (item.column == Column.OPEN && item.canQueue) SuggestedButton(false, enabled = !acting, onClick = { vm.queue(item, true) }) { Text("Queue") }

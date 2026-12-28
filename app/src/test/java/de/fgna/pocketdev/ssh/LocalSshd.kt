@@ -44,6 +44,8 @@ internal class LocalSshd(hostKeyType: String = "ed25519", clientKeyType: String 
             Subsystem sftp internal-sftp
             """.trimIndent() + "\n$options\n",
         )
+        // The machine that runs the tests may use Nightshift itself. Its real log must not get into them.
+        File(home, ".local/bin/journalctl").apply { parentFile!!.mkdirs(); writeText("#!/bin/sh\n"); setExecutable(true, false) }
         server = ProcessBuilder(sshd!!.path, "-D", "-e", "-f", "$dir/config")
             .redirectErrorStream(true).redirectOutput(File(dir, "log")).start()
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
