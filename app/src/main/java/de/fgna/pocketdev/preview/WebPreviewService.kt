@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -41,7 +42,11 @@ class WebPreviewService : Service() {
             .setContentText(request.projectName).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
             .addAction(android.R.drawable.ic_media_pause, "Stop preview", stop).build()
         try {
-            startForeground(1203, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(1203, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                startForeground(1203, notification)
+            }
         } catch (_: RuntimeException) {
             stopPreview("Android could not protect Web preview in the background. Start it again from Workspace.")
             return START_NOT_STICKY
