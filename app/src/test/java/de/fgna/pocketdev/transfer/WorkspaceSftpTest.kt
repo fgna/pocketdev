@@ -18,9 +18,14 @@ class WorkspaceSftpTest {
             File(folder, ".hidden").writeText("hidden")
             File(folder, "dir").mkdir()
             Files.createSymbolicLink(File(folder, "link").toPath(), File(folder, name).toPath())
-            val listing = WorkspaceListing(server.profile, client.listWorkspace(server.profile, server.clientKey, folder.path))
+            val listing = WorkspaceListing(server.profile, client.listWorkspace(server.profile, server.clientKey, folder.path)!!)
             assertEquals(setOf(name, "second"), listing.selectableNames)
             assertFalse(listing.directory.files.any { it.name == ".hidden" })
+            // The same folder and its hidden file, listed from another one. A single file is no folder.
+            suspend fun after(command: String) = client.listWorkspace(server.profile, server.clientKey, server.home.path, LsCommand.parse(command)!!)
+            assertEquals(listing.directory, after("ls -l 'listing dir'"))
+            assertEquals(setOf(name, "second", ".hidden"), WorkspaceListing(server.profile, after("ls -la listing\\ dir/dir/..")!!).selectableNames)
+            assertNull(after("ls -l 'listing dir/second'"))
             val stage = File(server.home, "stage")
             val progress = mutableListOf<Pair<Int, Int>>()
             suspend fun download(names: List<String>) = client.download(server.profile, server.clientKey,

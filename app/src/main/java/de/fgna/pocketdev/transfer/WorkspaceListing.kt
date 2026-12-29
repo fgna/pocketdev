@@ -5,7 +5,7 @@ import de.fgna.pocketdev.ssh.SshProfile
 /** A snapshot belongs to the account and directory that produced it, never the active tab. */
 data class WorkspaceListing(val profile: SshProfile, val directory: RemoteDirectoryListing) {
     val selectableNames: Set<String> get() = directory.files.filter {
-        it.regular && !it.directory && !it.name.startsWith(".") && runCatching { transferName(it.name) }.isSuccess
+        it.regular && !it.directory && runCatching { transferName(it.name) }.isSuccess
     }.map { it.name }.toSet()
 
     fun selected(names: Set<String>): List<String> {

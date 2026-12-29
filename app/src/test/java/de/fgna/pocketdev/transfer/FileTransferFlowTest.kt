@@ -169,7 +169,8 @@ class FileTransferFlowTest {
                 }
             }
             workspace.selectTab("first")
-            workspace.setCommand("ls")
+            // The last line counts, in the folder where the lines before it ended.
+            workspace.setCommand("cd /\ncd '${dir.path}'\nls -l ../'${dir.name}'")
             workspace.runCommand()
             await { workspace.state.value.sessions["first"]?.workspaceListing != null }
             val listing = workspace.state.value.sessions.getValue("first").workspaceListing!!
