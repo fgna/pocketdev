@@ -1,0 +1,129 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+*{box-sizing:border-box;margin:0}body{width:1080px;height:1920px;overflow:hidden;background:#0b1420;font-family:Inter;color:#eef4f7}
+#bg{position:absolute;inset:0;background:radial-gradient(900px 700px at 50% 12%,#17364a 0,#0b1420 75%)}
+.layer{position:absolute;inset:0}
+#view{position:absolute;left:0;top:290px;width:1080px;height:1630px;overflow:hidden;-webkit-mask:linear-gradient(transparent 0,#000 34px)}
+#phone{position:absolute;left:90px;top:40px;width:900px;height:1753px;transform-origin:0 0;border-radius:64px;box-shadow:0 0 0 12px #05080c,0 0 0 15px #3b4d59,0 40px 110px #000a;overflow:hidden;background:#111}
+#phone img{position:absolute;left:0;top:0;width:900px}
+#dim{position:absolute;inset:0;background:#000}
+.tap{position:absolute;width:120px;height:120px;margin:-60px;border-radius:50%;background:#74d8e244;border:6px solid #bdf3f8}
+#head{position:absolute;left:70px;right:70px;top:104px;text-align:center;font:700 74px/1.12 'Inter Display',Inter;letter-spacing:-1.5px}
+#sub{position:absolute;left:70px;right:70px;top:204px;text-align:center;font:500 34px Inter;color:#8fc9d3}
+#cap{position:absolute;left:0;right:0;bottom:0;height:520px;background:linear-gradient(transparent,#070d14ee 38%,#070d14)}
+#cap div{position:absolute;left:80px;right:80px;top:190px;height:190px;display:flex;align-items:center;justify-content:center;text-align:center;font:600 46px/1.3 Inter;text-wrap:balance}
+#card{position:absolute;left:150px;right:150px;top:1050px;padding:38px 44px 40px;border-radius:36px;background:#12303fF2;border:2px solid #74d8e2;box-shadow:0 24px 70px #000b;font:600 38px Inter}
+#card .bar{height:34px;border-radius:17px;background:#08151d;overflow:hidden;margin:22px 0 16px}#card .bar i{display:block;height:100%;border-radius:17px;background:#74d8e2}#card p{font:500 32px Inter;color:#b5d5dc;display:flex;justify-content:space-between}
+#card .st{display:flex;align-items:center;gap:24px;padding:11px 0;font:600 42px Inter}#card .st span{width:46px;height:46px;border-radius:50%;border:4px solid #4e7785;display:grid;place-items:center;font:700 30px Inter;color:#0b1420}
+#big{position:absolute;left:70px;right:70px;top:210px;text-align:center;font:700 92px/1.1 'Inter Display',Inter;letter-spacing:-2px;text-wrap:balance}
+#end{display:flex;flex-direction:column;align-items:center;text-align:center;padding-top:470px}
+#end img{width:300px;border-radius:50%}#end h1{font:700 128px 'Inter Display';letter-spacing:-4px;margin:50px 0 14px}
+#end p{font:500 44px/1.4 Inter;color:#a9ccd4}#end b{margin-top:60px;font:600 46px Inter;color:#74d8e2}#end small{position:absolute;bottom:90px;font:400 25px/1.5 Inter;color:#7d93a0}
+</style></head><body><div id="bg"></div>
+<div class="layer" id="ride"><svg width="1080" height="1920" viewBox="0 0 1080 1920" id="svg"></svg></div>
+<div class="layer" id="app"><div id="view"><div id="phone"></div></div><div id="head"></div><div id="sub"></div><div id="card"></div></div>
+<div id="big"></div>
+<div class="layer" id="end"><img src="../../fastlane/metadata/android/en-US/images/icon.png"><h1>PocketDev</h1><p>Free and open source<br>for Android</p><b>github.com/fgna/pocketdev</b><small>Screens re-enacted with sample data · synthetic voice</small></div>
+<div id="cap"><div></div></div>
+<script>
+const M=MARKS, P=PLACES, $=i=>document.getElementById(i), S={};M.forEach(m=>S[m.name]=m)
+const cl=(x,a=0,b=1)=>Math.min(b,Math.max(a,x)), ez=x=>{x=cl(x);return x*x*(3-2*x)}, seg=(t,a,d)=>ez((t-a)/d)
+const L=(s,i)=>S[s].lines[i][0], E=(s,i)=>S[s].lines[i][1]
+const sp=(a,b,names)=>names.map((n,i)=>[a+(b-a)*i/names.length,n])
+// what the phone shows: time, picture, optional dialog over it
+const shows=[], taps=[], cams=[]
+const show=(t,img,dlg)=>shows.push([t,img,dlg]), tap=(t,x,y,dlg)=>taps.push([t,x,y,dlg]), cam=(t,y,z=1)=>cams.push([t,y,z])
+let a=S.setup.start, b
+show(a-.5,'setup-0');cam(a-.5,0)
+sp(a+.5,a+1.9,['setup-1','setup-2','setup-3','setup-4','setup-5','setup-6','setup-7','setup-8']).forEach(x=>show(...x))
+cam(a+1.9,560);tap(a+2.75,...P['setup-save']);b=L('setup',1)
+show(b-.35,'setup-8','trust-dialog');cam(b-.5,200);tap(b+1.55,...P['trust-ok'],'trust-dialog');show(b+1.85,'setup-9');cam(b+1.9,560)
+a=S.add.start;show(a,'overview-before');cam(a,0);show(a+.35,'overview-before','add-0-dialog')
+sp(a+.8,a+2.1,[1,2,3,4,5]).forEach(x=>show(x[0],'overview-before',`add-${x[1]}-dialog`))
+tap(L('add',1)+.1,...P['add-ok'],'add-5-dialog');show(L('add',1)+.4,'overview-before','add-6-dialog');show(E('add',1)-.9,'overview-current')
+a=S.agent.start;show(a,'work-0');cam(a+.9,470);sp(L('agent',1)-.2,L('agent',1)+1.1,[1,2,3,4,5]).forEach(x=>show(x[0],`work-${x[1]}`))
+b=L('agent',1)+1.5;tap(b,...P['work-run']);cam(b+.45,0);[0,1,2,3,4,5].forEach(i=>show(b+.5+i*(S.agent.end-.7-b)/5.6,`work-1${i}`))
+show(S.night.start,'night-0');show(L('night',1)+1.2,'night-1')
+show(L('night',2)-.1,'night-2');show(L('night',3)-.1,'night-3');show(L('night',4)-.1,'night-4');show(E('night',4)-.3,'night-5')
+a=S.overview.start;show(a,'overview-new');cam(a,0)
+a=S.apk.start;tap(a+.75,...P['overview-get']);b=L('apk',1)
+show(b-.25,'overview-work-0');show(b+.25,'overview-work-1');show(b+1.35,'overview-work-2');show(b+2.4,'overview-work-3');show(L('apk',2)+1.2,'overview-open')
+a=S.install.start;tap(a+.35,...P['overview-open']);show(a+1,'overview-current')
+shows.sort((x,y)=>x[0]-y[0])
+const imgs={},ph=$('phone');new Set(shows.flatMap(x=>[x[1],x[2]]).filter(Boolean)).forEach(n=>{const i=new Image();i.src=`shots/${n}.png`;i.style.opacity=0;imgs[n]=i})
+Object.entries(imgs).filter(([n])=>!n.endsWith('-dialog')).forEach(([,i])=>ph.append(i))
+const dim=document.createElement('div');dim.id='dim';ph.append(dim)
+Object.entries(imgs).filter(([n])=>n.endsWith('-dialog')).forEach(([,i])=>ph.append(i))
+const K=900/1078,dw=n=>imgs[n].naturalWidth*K,dh=n=>imgs[n].naturalHeight*K,dt=n=>(n.startsWith('trust')?200:0)+(1230-dh(n))/2-20
+const place=()=>{for(const n in imgs)if(n.endsWith('-dialog')){const q=imgs[n].style;q.width=dw(n)+'px';q.left=(900-dw(n))/2+'px';q.top=dt(n)+'px'}
+taps.forEach(x=>{const n=x[3],d=document.createElement('div');d.className='tap';d.style.left=x[1]*K+(n?(900-dw(n))/2:0)+'px';d.style.top=x[2]*K+(n?dt(n):0)+'px';ph.append(d);x[4]=d})}
+const heads={setup:['Connect your server','over SSH, with a pinned fingerprint'],add:['Add a project','from GitHub or your own Forgejo'],agent:['Let your agent code','in the workspace of your project'],night:['Use what you pay for','Nightshift · optional and experimental'],overview:["See what's new",'all projects on one page'],apk:['One tap to the app','test · build · download · verify'],install:['Install and try it','Android asks, you confirm']}
+// ---- the ride
+let r=(s=>()=>(s=(s*16807)%2147483647)/2147483647)(7)
+const row=(n,w,hmin,hmax,col,win)=>{let x=0,o='';for(let i=0;i<n;i++){const ww=w*(.6+r()*.8),h=hmin+r()*(hmax-hmin);o+=`<rect x="${x}" y="${-h}" width="${ww+1}" height="${h}" fill="${col}"/>`;if(win)for(let a=18;a<ww-26;a+=34)for(let b=24;b<h-30;b+=44)if(r()<.38)o+=`<rect x="${x+a}" y="${-h+b}" width="13" height="19" rx="2" fill="${r()<.25?'#74d8e2':'#5d86a8'}" opacity="${.25+r()*.5}"/>`;x+=ww+(win?r()*20:0)}return o}
+const far=row(60,110,160,420,'#152a3d'),near=row(60,190,120,330,'#1a3850',true)
+const person=(x,glow)=>`<g transform="translate(${x},0)"><circle cx="0" cy="-62" r="26" fill="#0f2233"/><path d="M-40 40 Q-40 -30 0 -30 Q40 -30 40 40Z" fill="#0f2233"/>${glow?`<ellipse id="glow" cx="38" cy="-20" rx="120" ry="90" fill="url(#g)"/><path d="M10 0 L42 -8" stroke="#0f2233" stroke-width="16" stroke-linecap="round"/><rect x="34" y="-40" width="26" height="44" rx="5" fill="#bdf3f8" transform="rotate(12 47 -18)"/>`:''}</g>`
+const wheel=x=>`<g transform="translate(${x},150)"><circle r="58" fill="#070d14"/><g class="wh"><circle r="30" fill="#8aa5b5"/><path d="M-30 0H30M0 -30V30" stroke="#0b1420" stroke-width="7"/></g></g>`
+$('svg').innerHTML=`<defs><radialGradient id="g"><stop stop-color="#9ff0f7" stop-opacity=".75"/><stop offset="1" stop-color="#74d8e2" stop-opacity="0"/></radialGradient><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#0b1420"/><stop offset=".62" stop-color="#1c4560"/><stop offset=".7" stop-color="#3c7f92"/></linearGradient></defs>
+<rect width="1080" height="1920" fill="url(#sky)"/><circle cx="215" cy="560" r="62" fill="#d7eef2" opacity=".85"/>
+<g id="far">${far}</g><g id="home"><path d="M-330 420 Q-120 -8 150 -8 Q420 -8 640 420Z" fill="#17364a"/><rect x="0" y="-250" width="300" height="250" fill="#24465e"/><path d="M-30 -245 L150 -385 L330 -245Z" fill="#2f5a74"/><rect x="70" y="-190" width="160" height="116" rx="8" fill="#ffffff18"/><rect x="92" y="-168" width="116" height="70" rx="6" fill="#0d1c28" stroke="#74d8e2" stroke-width="5"/><path d="M110 -150l16 14-16 14M134 -120h26" stroke="#74d8e2" stroke-width="6" fill="none" stroke-linecap="round"/><circle cx="150" cy="-133" r="170" fill="url(#g)" opacity=".4"/></g><g id="near">${near}</g><rect y="1330" width="1080" height="600" fill="#0a121b"/><g id="dash">${Array.from({length:60},(_,i)=>`<rect x="${i*220}" y="1440" width="110" height="9" rx="4" fill="#41606f"/>`).join('')}</g>
+<path id="link" fill="none" stroke="#9ff0f7" stroke-width="7" stroke-linecap="round" stroke-dasharray="4 24"/>
+<g id="stop"><rect x="0" y="-330" width="12" height="330" fill="#8aa5b5"/><circle cx="6" cy="-350" r="50" fill="#74d8e2"/><path d="M-18 -370h48v36h-48zM-10 -330v8M22 -330v8" stroke="#0b1420" stroke-width="7" fill="none"/></g>
+<g id="bus"><rect x="-430" y="-190" width="860" height="330" rx="48" fill="#5fb9c9"/><rect x="-430" y="60" width="860" height="26" fill="#2f7f93"/><rect x="-392" y="-150" width="784" height="172" rx="22" fill="#cfe9ee"/>
+<g transform="translate(0,-10)"><clipPath id="c"><rect x="-392" y="-140" width="784" height="172" rx="22"/></clipPath><g clip-path="url(#c)">${person(-290)}${person(-130)}${person(60,true)}${person(230)}</g></g>
+${[-222,-52,150].map(x=>`<rect x="${x}" y="-150" width="12" height="172" fill="#5fb9c9"/>`).join('')}<rect x="310" y="-150" width="8" height="280" fill="#3d95a8"/><rect x="396" y="86" width="34" height="22" rx="8" fill="#fff6c9"/>${wheel(-270)}${wheel(250)}</g>`
+const set=(i,v)=>$(i).setAttribute('transform',v)
+function ride(t,mode){ // mode 0 driving, 1 arriving
+  let d=t*330; if(mode){const e=E('install',0)-.2-S.install.start-2.6;const u=cl(t/e);d=900*(1-(1-u)**2)}
+  const bob=mode&&t>2.4?0:Math.sin(t*9)*3
+  set('far',`translate(${-d*.18-60},1330)`);set('near',`translate(${-d*.5-80},1330)`);set('dash',`translate(${-(d*1.6%220)-220},0)`)
+  document.querySelectorAll('.wh').forEach(w=>w.setAttribute('transform',`rotate(${d*1.6})`))
+  const h=mode?0:seg(t,L('bus',1)-.4,1.2), l=mode?0:seg(t,L('bus',1)+1.7,1.1)
+  set('bus',`translate(540,${1232+bob})`);set('home',`translate(${650},${985+(1-h)*50}) scale(.95)`);$('home').style.opacity=h
+  $('link').setAttribute('d',`M625 ${1195+bob} C 690 1060 640 1010 775 865`);$('link').style.opacity=l;$('link').style.strokeDashoffset=-t*60
+  set('stop',`translate(${mode?1010+900-d:3000},1345)`)
+  $('glow').style.opacity=.7+.3*Math.sin(t*3)
+}
+window.render=t=>{
+  const s0=S.setup.start, arrive=S.install.start+2.6, end=S.end.start
+  const appIn=seg(t,s0-.45,.5)*(1-seg(t,arrive-.25,.5)), endIn=seg(t,end-.3,.6), later=t>arrive-1
+  ride(later?Math.max(0,t-arrive+.3):t,later?1:0)
+  window.T=t;$('ride').style.opacity=1-appIn;$('app').style.opacity=appIn;$('end').style.opacity=endIn;$('end').style.background=`rgba(11,20,32,${endIn})`
+  $('ride').style.transform=`scale(${later?1:1+.12*seg(t,S.why.start,5)})`;$('ride').style.transformOrigin='600px 1200px'
+  let bt='',bo=0
+  if(t<S.why.start){bt='Why PocketDev?';bo=seg(t,.15,.6)*(1-seg(t,S.why.start-.4,.4))}
+  else if(t<s0){bt=t<L('why',1)-.2?'Commute → coding time':'PocketDev';bo=t<L('why',1)-.2?seg(t,S.why.start,.4)*(1-seg(t,L('why',1)-.6,.4)):seg(t,L('why',1)-.2,.4)*(1-appIn)}
+  else if(later&&t<end){bt='Ready for the next idea';bo=seg(t,arrive+.1,.5)*(1-endIn)}
+  $('big').textContent=bt;$('big').style.opacity=bo
+  const sc=[...M].reverse().find(m=>t>=m.start-.12)||M[0], hd=heads[sc.name]
+  if(hd){$('head').textContent=hd[0];$('sub').textContent=hd[1]}else if(t<s0){$('head').textContent=heads.setup[0];$('sub').textContent=heads.setup[1]}
+  const thumb=seg(t,L('overview',1)-.15,.5)*(1-seg(t,S.apk.start-.1,.45))
+  if(sc.name==='overview'&&t>=L('overview',1)-.1){$('head').textContent='Made for your thumb';$('sub').textContent='big buttons, hardly any typing'}
+  const hv=hd?seg(t,sc.start-.12,.35):1;$('head').style.opacity=$('sub').style.opacity=hv;$('head').style.transform=`translateY(${(1-hv)*16}px)`
+  // phone
+  let k=shows.findLastIndex(x=>x[0]<=t);if(k<0)k=0
+  const f=seg(t,shows[k][0],.16);for(const n in imgs)imgs[n].style.opacity=0
+  const put=(x,o)=>{imgs[x[1]].style.opacity=o;if(x[2]){imgs[x[2]].style.opacity=o;}}
+  const cur=shows[k],pr=shows[Math.max(0,k-1)]
+  for(const n in imgs)if(!n.endsWith('-dialog'))imgs[n].style.zIndex=0
+  if(pr[1]!==cur[1])imgs[pr[1]].style.opacity=1
+  imgs[cur[1]].style.opacity=pr[1]===cur[1]?1:f;imgs[cur[1]].style.zIndex=1;dim.style.zIndex=2
+  if(pr[2]&&pr[2]!==cur[2])imgs[pr[2]].style.opacity=cur[2]?1:1-f
+  if(cur[2])imgs[cur[2]].style.opacity=pr[2]===cur[2]?1:f
+  for(const n in imgs)if(n.endsWith('-dialog')){imgs[n].style.zIndex=n===cur[2]?4:3}
+  dim.style.opacity=.6*((cur[2]?f:0)+(pr[2]?(1-f):0))*1
+  let y=0;cams.forEach((c,i)=>{y+=((c[1])-(i?cams[i-1][1]:0))*seg(t,c[0],.7)})
+  const rise=(1-seg(t,s0-.45,.8))*260
+  const z=1+.42*thumb,g=P['overview-get'];ph.style.transform=`translate(${-(z-1)*g[0]*K-110*thumb}px,${rise-y-(z-1)*g[1]*K+80*thumb}px) scale(${z})`
+  taps.forEach(x=>{const u=(t-x[0])/.65;x[4].style.zIndex=9;x[4].style.opacity=u<0||u>1?0:Math.sin(Math.PI*Math.min(1,u*1.15+.05));x[4].style.transform=`scale(${1.25-.5*ez(u*2)+.35*ez(u*2-1)})`})
+  // the card explains what the screen only hints at
+  const N=S.night,A=S.apk,inN=seg(t,N.start+.5,.4)*(1-seg(t,N.end-.35,.3)),inA=seg(t,L('apk',1)-.3,.4)*(1-seg(t,A.end-.3,.3))
+  $('card').style.opacity=Math.max(inN,inA);$('card').style.transform=`translateY(${(1-Math.max(inN,inA))*30}px)`
+  const list=(names,ds)=>names.map((x,i)=>{const o=seg(t,ds[i],.25);return `<div class="st" style="opacity:${.45+.55*o}"><span style="background:rgba(116,216,226,${o});border-color:${o>.5?'#74d8e2':'#4e7785'}">${o>.5?'✓':''}</span>${x}</div>`}).join('')
+  if(inN>0&&t<L('night',2)-.15){const u=66+12*seg(t,L('night',1)+1.6,2.2);$('card').innerHTML=`This week's AI plan<div class="bar"><i style="width:${u}%"></i></div><p><span>${Math.round(u)}% used</span><span>resets Monday</span></p>`}
+  else if(inN>0)$('card').innerHTML=list(['Codex writes the change','Your tests run on your server','Claude Code reviews it','Merged'],[E('night',2)-.3,E('night',3)-.3,E('night',4)-.9,E('night',4)-.1])
+  else if(inA>0){const b=L('apk',1),ds=[b+.95,b+1.75,b+2.6,L('apk',2)+.8];$('card').innerHTML=list(['Tests passed','App built','Downloaded','File verified'],ds)}
+  // words
+  const ln=M.flatMap(m=>m.lines).find(l=>t>=l[0]-.08&&t<l[1]+.24);$('cap').firstElementChild.textContent=ln?ln[2]:''
+  $('cap').style.opacity=1-endIn
+}
+</script></body></html>

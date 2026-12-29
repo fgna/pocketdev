@@ -1,0 +1,42 @@
+[
+ [
+  "bus",
+  "I spend part of every workday on a bus. My development machine is at home, but my phone is already in my hand."
+ ],
+ [
+  "why",
+  "I wanted to use that time to work on my own apps. So I built PocketDev."
+ ],
+ [
+  "setup",
+  "It connects straight to your own server, over SSH. Check the fingerprint once, and you're in."
+ ],
+ [
+  "add",
+  "Add a project by its GitHub name. PocketDev finds it on your server, or clones it."
+ ],
+ [
+  "agent",
+  "Got an idea on the way? Open the project, and let your coding agent get to work. It runs on your server, not on your phone."
+ ],
+ [
+  "night",
+  "And if your AI plan has a weekly limit, what's left over simply expires. Nightshift can put it to use in time, and work through the issues you queued. One agent writes the change. Your tests run right on your server. Then another coding agent reviews it, before it's merged."
+ ],
+ [
+  "overview",
+  "In the morning, the overview shows what's new, and what to do next. Big buttons, and hardly any typing. It's made for the phone."
+ ],
+ [
+  "apk",
+  "One tap on Get APK. It runs your tests, builds the app, and downloads it. Every file is verified before you can install it."
+ ],
+ [
+  "install",
+  "Install it, try it out, and maybe have the next idea, before you even reach your stop."
+ ],
+ [
+  "end",
+  "PocketDev. Free, open source, and made for life on the move."
+ ]
+]
