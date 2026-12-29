@@ -1742,6 +1742,31 @@ class NightshiftTest {
         }
     }
 
+    @Test fun missingPullInLegacyOwnerStepsDoesNotHideModelsOrTheBoard() {
+        FakeBoard().use { fake ->
+            fake.models.getJSONObject("claude").put("model", "sonnet")
+            fun row(number: Int) = JSONObject().put("repo", "example/weather-app")
+                .put("number", number).put("steps", JSONArray(listOf("Register the app")))
+            val state = fake.state().put("steps", JSONArray()
+                .put(row(12))
+                .put(row(13).put("pull", JSONObject.NULL))
+                .put(row(14).put("pull", 24)))
+            val board = NightshiftBoard.parse(state, "")
+            assertEquals("sonnet", board.models.single().model)
+            assertEquals(3, board.items.size)
+            assertEquals(listOf(12, 13, 14), board.ownerSteps.map { it.number })
+            assertEquals(listOf(null, null, 24), board.ownerSteps.map { it.pull })
+            assertEquals(listOf(12, 13, 24), board.ownerSteps.map { it.referenceNumber })
+            assertEquals(listOf(
+                "https://github.com/example/weather-app/issues/12",
+                "https://github.com/example/weather-app/issues/13",
+                "https://github.com/example/weather-app/pull/24",
+            ), board.ownerSteps.map { it.url })
+            assertEquals("Left for you in weather-app #12: 1 step", board.ownerSteps.first().inWords)
+            assertEquals(listOf("Register the app"), board.ownerSteps.first().steps)
+        }
+    }
+
     /** Until it is updated, for example during a run, an older version is still shown. */
     @Test fun aVersionFromBeforeTheMoveIsShownAndReplaced() {
         FakeBoard().use { fake ->

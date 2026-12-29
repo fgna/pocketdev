@@ -110,10 +110,11 @@ data class AgentModels(
 /** Runs that start by themselves before capacity expires. [note] says when and why the next one does, with [atMs] in place of {at}. */
 data class SpareStart(val on: Boolean, val note: String, val atMs: Long = 0, val prompt: String = "")
 
-/** What only the owner can do after item [number] was merged with [pull]. It blocks nothing. */
-data class OwnerSteps(val repository: String, val number: Int, val pull: Int, val steps: List<String>) {
-    val inWords get() = "Left for you in ${repository.substringAfter('/')} #$pull" + when (steps.size) { 0 -> ""; 1 -> ": 1 step"; else -> ": ${steps.size} steps" }
-    val url get() = "https://github.com/$repository/pull/$pull"
+/** What only the owner can do after item [number] was merged. Older boards may not report [pull]. */
+data class OwnerSteps(val repository: String, val number: Int, val pull: Int?, val steps: List<String>) {
+    val referenceNumber get() = pull ?: number
+    val inWords get() = "Left for you in ${repository.substringAfter('/')} #$referenceNumber" + when (steps.size) { 0 -> ""; 1 -> ": 1 step"; else -> ": ${steps.size} steps" }
+    val url get() = if (pull != null) "https://github.com/$repository/pull/$pull" else "https://github.com/$repository/issues/$number"
 }
 
 /** What Nightshift's own board shows. */
@@ -249,7 +250,7 @@ data class NightshiftBoard(
                 byRepository = json.optJSONObject("results")?.optJSONArray("repos")?.objects()?.map { results(it, it.optString("repo").substringAfter('/')) }.orEmpty(),
                 version = json.optString("version"),
                 queueRevision = json.optString("queue_revision"),
-                ownerSteps = json.optJSONArray("steps").objects().map { OwnerSteps(it.getString("repo"), it.getInt("number"), it.getInt("pull"), it.getJSONArray("steps").let { steps -> List(steps.length(), steps::getString) }) },
+                ownerSteps = json.optJSONArray("steps").objects().map { OwnerSteps(it.getString("repo"), it.getInt("number"), it.optInt("pull").takeIf { number -> number > 0 }, it.getJSONArray("steps").let { steps -> List(steps.length(), steps::getString) }) },
                 capacity = json.optBoolean("capacity"),
                 spare = json.optJSONObject("spare")?.let { SpareStart(it.optBoolean("on"), it.optString("note"), (it.optDouble("at", 0.0) * 1000).toLong(), it.optString("prompt")) } ?: SpareStart(false, ""),
             )
