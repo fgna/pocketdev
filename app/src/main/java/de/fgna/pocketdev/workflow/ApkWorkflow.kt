@@ -69,7 +69,7 @@ data class StageEvidence(val command: String, val sources: String, val surroundi
     }
 }
 
-/** Results of successful runs. [apks] maps each APK in the project to its SHA-256 right after the build. */
+/** Results of tests and builds. [apks] maps each APK in the project to its SHA-256 right after the build. */
 data class ApkEvidence(
     /** By the id of the test. */
     val tests: Map<String, StageEvidence> = emptyMap(),
@@ -79,6 +79,8 @@ data class ApkEvidence(
     val revisions: Map<String, Revision> = emptyMap(),
     /** The package name in the latest downloaded APK of each app, by its module. "" stands for the only app. */
     val packages: Map<String, String> = emptyMap(),
+    /** The checkout whose tests most recently failed. A passed test clears this. */
+    val failedTests: Revision? = null,
 ) {
     /** The package behind an APK path. Without a path, the project has to have only one app. */
     fun packageOf(path: String): String? = if (path.isBlank()) packages.values.singleOrNull() else packages[ApkApps.module(path)]

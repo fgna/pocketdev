@@ -11,7 +11,7 @@ import de.fgna.pocketdev.workflow.TestCatalog
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Remembers successful tests and builds for each project on each server. Holds hashes, never file contents. */
+/** Remembers test and build evidence for each project on each server. Holds hashes, never file contents. */
 class ApkEvidenceStore(context: Context) {
     private val prefs = context.getSharedPreferences("pocketdev-apk-evidence", Context.MODE_PRIVATE)
 
@@ -20,7 +20,7 @@ class ApkEvidenceStore(context: Context) {
         if (saved.getString("place") != place(profile, project)) return ApkEvidence()
         val apks = saved.getJSONObject("apks")
         ApkEvidence(saved.tests(), saved.stage("build"), apks.keys().asSequence().associateWith(apks::getString),
-            saved.revisions(), saved.packages(project))
+            saved.revisions(), saved.packages(project), saved.optJSONObject("failedTests")?.revision())
     }.getOrDefault(ApkEvidence())
 
     fun save(profile: SshProfile, project: ProjectConfig, evidence: ApkEvidence) {
@@ -31,6 +31,7 @@ class ApkEvidenceStore(context: Context) {
                     .putOpt("folder", revision.appFolder.ifEmpty { null }).putOpt("appEdits", revision.appEdits)
             }))
         json.put("tests", JSONObject(evidence.tests.mapValues { it.value.json() }))
+        evidence.failedTests?.let { json.put("failedTests", JSONObject().put("commit", it.commit).put("clean", it.clean).putOpt("edits", it.edits)) }
         evidence.build?.let { json.put("build", it.json()) }
         prefs.edit().putString(project.id, json.toString()).apply()
     }
@@ -53,11 +54,13 @@ class ApkEvidenceStore(context: Context) {
     private fun JSONObject.revisions(): Map<String, Revision> {
         val list = optJSONArray("revisions") ?: return emptyMap()
         return (0 until list.length()).map(list::getJSONObject).associate {
-            it.getString("apk") to Revision(
-                it.getString("commit"), it.getBoolean("clean"), it.optString("edits").ifEmpty { null }, it.optString("folder"), it.optString("appEdits").ifEmpty { null },
-            )
+            it.getString("apk") to it.revision()
         }
     }
+
+    private fun JSONObject.revision() = Revision(
+        getString("commit"), getBoolean("clean"), optString("edits").ifEmpty { null }, optString("folder"), optString("appEdits").ifEmpty { null },
+    )
 
     private fun JSONObject.tests(): Map<String, StageEvidence> {
         optJSONObject("tests")?.let { saved -> return saved.keys().asSequence().mapNotNull { id -> saved.stage(id)?.let { id to it } }.toMap() }

@@ -198,12 +198,14 @@ class ApkWorkflowRunner(
         val outdated = if (known == null) "No earlier result" else known.outdated(command, inputs)
         if (outdated == null) return set(StageStatus.REUSED, "Nothing changed since they passed")
         save(evidence.copy(tests = evidence.tests - id))
+        val attempted = inputs.revision
         val (proof, result) = try {
             execute(command, outdated, planned.shown)
         } catch (end: StageEnd) {
+            if (end.status == StageStatus.FAILED) save(evidence.copy(failedTests = attempted))
             throw if (end.status == StageStatus.FAILED && end.message.isNullOrEmpty()) StageEnd(end.status, planned.hint, end.output) else end
         }
-        if (proof != null) save(evidence.copy(tests = evidence.tests + (id to proof)))
+        save(evidence.copy(tests = if (proof == null) evidence.tests else evidence.tests + (id to proof), failedTests = null))
         set(StageStatus.PASSED, reuseNote(proof), result.output)
     }
 
