@@ -1,6 +1,6 @@
 # Video
 
-Makes the English video about PocketDev: portrait for phones, about 80 seconds. The app in it is the real one with sample data; the sequences are re-enacted. Nothing here belongs to the app or its tests, and the finished video is not in the repository. The README of the project shows it as a GitHub attachment: upload a new version with `gh pr comment NUMBER --attach FILE` and put the new address there.
+Makes the English video about PocketDev: portrait for phones, about 80 seconds. The app in it is the real one with sample data; the sequences are re-enacted. Nothing here belongs to the app or its tests, and the finished video is not in the repository. In the README of the project, the picture `docs/assets/video.webp` opens it. The video itself is a GitHub attachment: upload a new version with `gh pr comment NUMBER --attach FILE` and put the new address there. A picture with a link also works in the GitHub app, which has no player for a bare address.
 
 ```bash
 pip install kokoro-onnx==0.7.0 soundfile scipy   # in a virtual environment
@@ -17,6 +17,7 @@ It also needs `ffmpeg`, the font Inter and what a build of the app needs.
 | `VideoShots.kt` | The screens of the app and their sample data. If the interface changes, adjust them here. |
 | `film.html` | The scenes, captions and taps for every moment of the film. |
 | `film.js` | Records the film. For a quick look at some seconds, run `node ../film.js still 3.5 20` in `video/build`. |
+| `poster.js` | The picture for the README: `node ../poster.js ../../docs/assets/video.webp` in `video/build`. |
 | `voice.py`, `music.py` | The voice, and the quiet music with the clicks. |
 
 ## Sources
