@@ -62,12 +62,20 @@ internal data class LsCommand(
             }
         }
 
-        /** The words of the last command after a line break, `;` or `&&`. The commands before it may be anything. */
+        /** After one of these, the commands behind it do not run any more. */
+        private val ENDS_SHELL = setOf("exit", "exec", "return", "logout")
+
+        /**
+         * The words of the last command after a line break, `;` or `&&`. Null if it is not certain where it begins or
+         * that it ran: after comments, nested quotes, continued lines, here documents and commands that end the shell.
+         */
         private fun lastCommand(command: String): List<Word>? {
             if ("<<" in command) return null
             var words = mutableListOf<Word>()
             var last = emptyList<Word>()
             var special = false
+            var ended = false
+            var lastEnds = false
             val word = StringBuilder()
             var started = false
             var quotedFrom = -1
@@ -77,7 +85,11 @@ internal data class LsCommand(
             }
             fun endCommand() {
                 endWord()
-                if (words.isNotEmpty()) last = if (special) emptyList() else words
+                if (words.isNotEmpty()) {
+                    if (lastEnds) ended = true
+                    lastEnds = words.any { it.text in ENDS_SHELL }
+                    last = if (special) emptyList() else words
+                }
                 words = mutableListOf(); special = false
             }
             var at = 0
@@ -88,7 +100,8 @@ internal data class LsCommand(
                         if (end < 0) return null
                         val text = command.substring(at + 1, end)
                         if ('\\' in text) return null
-                        if (c == '"' && text.any { it in "\$`!" }) special = true
+                        if (c == '"' && ("$(" in text || '`' in text)) return null
+                        if (c == '"' && text.any { it in "$!" }) special = true
                         if (quotedFrom < 0) quotedFrom = word.length
                         word.append(text); started = true
                         at = end
@@ -105,16 +118,17 @@ internal data class LsCommand(
                     ' ', '\t' -> endWord()
                     '&' -> if (command.getOrNull(at + 1) == '&') { endCommand(); at++ } else { special = true; started = true }
                     else -> {
+                        if (c == '#' && !started) return null
                         if (c in SPECIAL) special = true
                         // A line that goes on in the next one.
-                        if (c == '|' && command.substring(at + 1).trimStart(' ', '\t', '|').startsWith("\n")) return null
+                        if (c == '|' && command.substring(at + 1).trimStart(' ', '\t', '|', '&', '\r').startsWith("\n")) return null
                         word.append(c); started = true
                     }
                 }
                 at++
             }
             endCommand()
-            return last
+            return last.takeUnless { ended }
         }
     }
 }

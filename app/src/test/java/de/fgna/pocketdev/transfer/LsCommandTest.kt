@@ -14,7 +14,7 @@ class LsCommandTest {
             "ls ~" to "/home/dev", "ls ~/" to "/home/dev", "ls -l ~/.local/share/" to "/home/dev/.local/share/", "ls '~'" to "/work/~", "ls ~/\"my files\"" to "/home/dev/my files", "ls --sort=time out" to "/work/out",
             "ls 'my files'" to "/work/my files", "ls \"my files\"/a" to "/work/my files/a", "ls my\\ files" to "/work/my files", "ls -- -x" to "/work/-x",
             "gh secret list --repo example/app\nls -l ~/keys/" to "/home/dev/keys/",
-            "cd build && ls -l" to "/work", "echo \"\$HOME\" | wc -c; ls out" to "/work/out",
+            "cd build && ls -l" to "/work", "echo a#b; if true; then exit_code=0; fi; ls out" to "/work/out", "echo \"\$HOME\" | wc -c; ls out" to "/work/out",
         )) assertEquals(command, folder, path(command))
     }
 
@@ -29,6 +29,7 @@ class LsCommandTest {
             "", "pwd", "ls; pwd", "lsblk", "'ls'x", "sudo ls", "ls | head", "ls *.apk", "ls a?", "ls {a,b}", "ls [ab]", "ls \$HOME", "ls \"\$HOME\"", "ls `pwd`",
             "ls a b", "ls ''", "ls -R", "ls -d x", "ls -I x", "ls --recursive", "ls --ignore=x", "ls -B", "ls ~other", "ls ~\"/x\"", "ls --sort time", "ls --time-style iso", "ls > list", "ls 2>/dev/null", "ls &",
             "(cd x; ls)", "echo a |\nls", "echo \\\nls", "cat <<E\nls", "echo 'a\nls", "true || ls", "ls 'a\\b'", "ls a\\n", "ls # all",
+            "echo ok # ; ls private", "# note && x\nls", "echo \"\$(echo \"; ls x\")\"", "[ -e x ] || exit 0; ls x", "exec true\nls", "echo a |&\nls",
         )) assertNull(command, LsCommand.parse(command))
     }
 }
