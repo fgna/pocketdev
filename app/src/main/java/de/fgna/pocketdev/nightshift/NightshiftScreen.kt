@@ -10,6 +10,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -226,6 +227,9 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, p
 /** In the repository filter, opens the page where repositories are added and removed. No repository has this name. */
 private const val MANAGE = "+"
 
+/** The rules of the server for runs that start by themselves, see quota.py. */
+private const val AUTOMATIC_START = "At the end of the week of Claude or Codex, a run starts just in time to use up what is left, if something is queued. Earlier, only you start runs."
+
 private val BoardItem.key get() = "$repository#$number"
 
 @Composable
@@ -366,25 +370,26 @@ private fun RunSettings(board: NightshiftBoard, acting: Boolean, stale: Boolean,
     var expanded by rememberSaveable { mutableStateOf(false) }
     var choosingTime by remember { mutableStateOf(false) }
     Column {
+        Card {
+            Roles(board, acting || stale, vm::choose)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            val enabled = !acting && !stale && board.spare.available
+            Row(
+                modifier = Modifier.fillMaxWidth().toggleable(board.spare.on, enabled = enabled, role = Role.Switch, onValueChange = vm::setSpare).heightIn(min = 48.dp).padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Start before capacity expires", style = MaterialTheme.typography.bodyMedium)
+                    Quiet(if (board.spare.available) AUTOMATIC_START else "Capacity-expiry starts are unavailable on this server version.")
+                }
+                Switch(checked = board.spare.on, onCheckedChange = null, enabled = enabled)
+            }
+            if (stale) Quiet("Settings are from the last successful refresh. Refresh to change them.")
+        }
         Line("Run settings", expanded, onClick = { expanded = !expanded })
         if (expanded) Card {
-            Quiet(board.rolesInWords)
-            Roles(board, acting || stale, vm::choose)
-            Line("Model settings", onClick = onModels)
-            board.spare.let { spare ->
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                val enabled = !acting && !stale && spare.available
-                Row(
-                    modifier = Modifier.fillMaxWidth().toggleable(spare.on, enabled = enabled, role = Role.Switch, onValueChange = vm::setSpare).heightIn(min = 48.dp).padding(vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text("Start before capacity expires", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = spare.on, onCheckedChange = null, enabled = enabled)
-                }
-            }
-            if (!board.spare.available) Quiet("Capacity-expiry starts are unavailable on this server version.")
-            if (stale) Quiet("Settings are from the last successful refresh. Refresh to change them.")
             Line(if (board.nightly.isEmpty()) "Start every night…" else "Every night at ${board.nightly}", enabled = !acting && !stale, onClick = { choosingTime = true })
+            Line("Model settings", onClick = onModels)
             Line("Repositories (${board.repositories.size})", onClick = onRepositories)
         }
     }
@@ -418,25 +423,32 @@ private fun HistoryAndLimits(board: NightshiftBoard) {
     Column {
         Line("History and limits", expanded, onClick = { expanded = !expanded })
         if (expanded) Card {
+            PocketDevSectionLabel(board.limitsInWords)
+            Limits(board)
+            PocketDevSectionLabel("Results")
             Quiet("Last 24 h: ${board.mergedToday} merged, ${board.stoppedToday} stopped")
             board.whyEnded?.let { Quiet("Last run: $it") }
             if (board.weeks.isNotEmpty()) {
-                PocketDevSectionLabel("Results")
                 board.weeks.take(4).forEach { ResultRow(it) }
-                if (board.byModel.isNotEmpty()) PocketDevSectionLabel("Models")
-                board.byModel.forEach { ResultRow(it) }
-                if (board.byRepository.size > 1) PocketDevSectionLabel("Projects")
-                if (board.byRepository.size > 1) board.byRepository.forEach { ResultRow(it) }
-                Quiet("Corrections and the share of the week are for one item. The share is approximate: what you use at the same time counts too. What chats outside Nightshift use is not known here, but it counts towards the limits shown here.")
+                Quiet("Corrections and the share of the week are for one item. The share is approximate: what you use at the same time counts too.")
             }
-            PocketDevSectionLabel(board.limitsInWords)
-            Limits(board)
-            if (board.log.isNotBlank()) {
-                PocketDevSectionLabel(if (board.active) "Log" else "Log of the last runs")
-                SelectionContainer { Text(board.log, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
+            Column {
+                if (board.byModel.isNotEmpty()) Fold("Models") { board.byModel.forEach { ResultRow(it) } }
+                if (board.byRepository.size > 1) Fold("Projects") { board.byRepository.forEach { ResultRow(it) } }
+                if (board.log.isNotBlank()) Fold(if (board.active) "Log" else "Log of the last runs") {
+                    SelectionContainer { Text(board.log, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
+                }
             }
         }
     }
+}
+
+/** A line that opens its content below it, closed at first. */
+@Composable
+private fun Fold(title: String, content: @Composable ColumnScope.() -> Unit) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    Line(title, expanded, onClick = { expanded = !expanded })
+    if (expanded) Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
 }
 
 @Composable
@@ -447,13 +459,15 @@ private fun weekdayAndTime(at: Long): String =
 private fun Roles(board: NightshiftBoard, acting: Boolean, onChoose: (String, String) -> Unit) {
     val options = listOf(NightshiftBoard.AUTOMATIC to "Automatic") + board.agents.map { it.id to it.label }
     fun label(id: String) = options.firstOrNull { it.first == id }?.second ?: id
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Implements", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        Choice(label(board.implementer), options, !acting) { onChoose(it, board.reviewer) }
-    }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Reviews", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        Choice(label(board.reviewer), options, !acting) { onChoose(board.implementer, it) }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Implements", style = MaterialTheme.typography.bodyMedium)
+            Choice(label(board.implementer), options, !acting) { onChoose(it, board.reviewer) }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Reviews", style = MaterialTheme.typography.bodyMedium)
+            Choice(label(board.reviewer), options, !acting) { onChoose(board.implementer, it) }
+        }
     }
 }
 
@@ -477,8 +491,10 @@ private fun Limits(board: NightshiftBoard) {
         agent.windows.forEach { window ->
             val left = (100 - window.used).coerceIn(0f, 100f)
             val reset = window.resetsAtMs?.let { ", resets " + weekdayAndTime(it) + if (window.setByOwner) " (set by you)" else "" }.orEmpty()
-            Quiet("${agent.label}, ${window.name} · ${left.roundToInt()} % left$reset")
-            LinearProgressIndicator(progress = { left / 100 }, modifier = Modifier.fillMaxWidth(), color = if (left < 1) MaterialTheme.colorScheme.error else quiet, trackColor = MaterialTheme.colorScheme.outlineVariant, drawStopIndicator = {})
+            Column(Modifier.padding(bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Quiet("${agent.label}, ${window.name} · ${left.roundToInt()} % left$reset")
+                LinearProgressIndicator(progress = { left / 100 }, modifier = Modifier.fillMaxWidth(), color = if (left < 1) MaterialTheme.colorScheme.error else quiet, trackColor = MaterialTheme.colorScheme.outlineVariant, drawStopIndicator = {})
+            }
         }
     }
 }

@@ -71,5 +71,10 @@ internal object NightshiftScripts {
         return answer
     }
 
-    fun log(output: String): String = output.lineSequence().filter { it.startsWith(LOG) }.joinToString("\n") { it.removePrefix(LOG) }
+    /** What Nightshift wrote. Of the lines of systemd only those stay that say why a run ended badly. */
+    fun log(output: String): String = output.lineSequence().filter { it.startsWith(LOG) }.map { it.removePrefix(LOG) }
+        .filterNot { SYSTEMD.containsMatchIn(it) && !BAD_END.containsMatchIn(it) }.joinToString("\n")
+
+    private val SYSTEMD = Regex("^(nightshift\\.service: |(Starting|Started|Stopping|Stopped|Finished|Failed to start) (nightshift\\.service|Nightshift)\\b)")
+    private val BAD_END = Regex("Main process exited|Failed with result|OOM killer|^Failed to start")
 }

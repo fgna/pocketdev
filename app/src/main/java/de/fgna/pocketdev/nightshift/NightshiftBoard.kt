@@ -182,12 +182,6 @@ data class NightshiftBoard(
         Shortage(agent, reviews, if (null in until) null else until.filterNotNull().max(), substitutes.minByOrNull { it.needsModel })
     }
 
-    val rolesInWords: String get() {
-        fun name(id: String) = agents.firstOrNull { it.id == id }?.label ?: if (id == AUTOMATIC) "any free agent" else id
-        if (implementer == AUTOMATIC && reviewer == AUTOMATIC) return "Agents are chosen automatically"
-        return "${name(implementer)} implements, ${name(reviewer)} reviews".replaceFirstChar(Char::uppercase)
-    }
-
     /** Names only the limits that are running out and have not reset since the board was read. */
     val scarceLimits: String? get() {
         val now = System.currentTimeMillis()

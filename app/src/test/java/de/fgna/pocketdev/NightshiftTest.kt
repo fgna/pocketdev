@@ -555,7 +555,7 @@ class NightshiftTest {
 
     @Test
     @Config(qualifiers = "w411dp-h891dp-night-420dpi")
-    fun idleRunKeepsIssueTabsVisibleAndDetailsOneTapAway() = FakeBoard().use { fake ->
+    fun idleRunKeepsIssueTabsVisibleAndDetailsOneTapAway(): Unit = FakeBoard().use { fake ->
         val model = NightshiftViewModel(app)
         val board = NightshiftBoard.parse(fake.state(), "Last run output").copy(
             nightly = "23:00", ownerSteps = listOf(OwnerSteps("example/weather-app", 12, 14, listOf("Register the app", "Add the key"))),
@@ -570,10 +570,12 @@ class NightshiftTest {
             compose.onNodeWithText("Open 1").assertIsDisplayed()
             compose.onNodeWithText("Left for you in weather-app #14: 2 steps").assertIsDisplayed()
             compose.onNodeWithText("Last 24 h: 2 merged, 1 stopped").assertDoesNotExist()
-            compose.onNodeWithText("Agents are chosen automatically").assertDoesNotExist()
+            // Who works and when a run starts by itself is visible without a tap.
+            for (text in listOf("Implements", "Reviews", "Start before capacity expires")) compose.onNodeWithText(text).assertIsDisplayed()
+            compose.onNodeWithText("At the end of the week", substring = true).assertIsDisplayed()
             compose.onNodeWithText("Limits: enough left").assertHasClickAction()
             compose.onNodeWithText("Run settings").performClick()
-            for (text in listOf("Implements", "Reviews", "Every night at 23:00", "Start before capacity expires", "Repositories (1)")) {
+            for (text in listOf("Every night at 23:00", "Model settings", "Repositories (1)")) {
                 compose.onNodeWithText(text).assertExists()
             }
             compose.onNodeWithText("Every night at 23:00").performClick()
@@ -582,11 +584,22 @@ class NightshiftTest {
             compose.onNodeWithText("Run settings").performClick()
             compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("History and limits"))
             compose.onNodeWithText("History and limits").performClick()
-            for (text in listOf("Last 24 h: 2 merged, 1 stopped", "Week 52", "5 of 8 merged · 0.6 corrections · about 3.2 % of the week", "Claude, 5 h · 60 % left", "Last run output")) {
+            for (text in listOf("Last 24 h: 2 merged, 1 stopped", "Week 52", "5 of 8 merged · 0.6 corrections · about 3.2 % of the week", "Claude, 5 h · 60 % left")) {
                 compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(text, substring = true))
                 compose.onNode(hasText(text, substring = true)).assertIsDisplayed()
             }
+            compose.onNodeWithText("Last run output").assertDoesNotExist()
+            compose.onNodeWithText("Log of the last runs").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            compose.onNodeWithText("Last run output").assertExists()
         }
+    }
+
+    @Test fun theLogLeavesOutSystemdUnlessARunEndedBadly() {
+        val lines = listOf("Started nightshift.service - nightshift run.", "example/weather-app #1: Show rain", "  merged", "nightshift.service: Killing process 12 (java) with signal SIGKILL.", "nightshift.service: Consumed 6h CPU time.", "nightshift.service: Failed with result 'oom-kill'.")
+        assertEquals(
+            "example/weather-app #1: Show rain\n  merged\nnightshift.service: Failed with result 'oom-kill'.",
+            NightshiftScripts.log(lines.joinToString("\n") { "POCKETDEV_NIGHTSHIFT_LOG:$it" }),
+        )
     }
 
     @Test fun runSettingsTextAndArrowHaveDarkThemeContrast() = FakeBoard().use { fake ->
@@ -823,11 +836,9 @@ class NightshiftTest {
                 list.performScrollToIndex(0)
                 waitFor("#3 is merged.")
 
-                click("Run settings")
                 click("Automatic ▾"); click("Codex"); sent(3)
                 assertEquals("codex", board.requests[2].second.getString("reviewer"))
                 waitFor("Codex ▾")
-                waitFor("Any free agent implements, Codex reviews")
                 // Queued work waits for a start.
                 waitFor(hasText("Start now") and isEnabled() and SemanticsMatcher.expectValue(SuggestedKey, true))
                 click("Automatic ▾"); click("Codex"); sent(4)
@@ -974,7 +985,6 @@ class NightshiftTest {
         fun agent(id: String, vararg used: Float) = Agent(id, used.map { QuotaWindow("5 h", it, null) }, 0.0, null)
         fun board(implementer: String, reviewer: String, vararg agents: Agent) = NightshiftBoard(
             emptyList(), emptyList(), emptyList(), agents.toList(), implementer, reviewer, "", false, "", 0, 0, "")
-        assertEquals("Claude implements, any free agent reviews", board("claude", "auto", agent("claude")).rolesInWords)
         assertEquals("Limits are not known yet", board("auto", "auto", agent("claude")).limitsInWords)
         assertEquals("Limits: enough left", board("auto", "auto", agent("claude", 80f)).limitsInWords)
         assertEquals("Limits: Claude, 5 h 14 %, Codex, 5 h 0 % left", board("auto", "auto", agent("claude", 86f), agent("codex", 100f, 3f)).limitsInWords)
@@ -1529,9 +1539,9 @@ class NightshiftTest {
                     NightshiftScreen(model, NightshiftState(board = board), emptyList(), {})
                 }
             } } }
-            compose.onNodeWithText("Run settings").performClick()
             compose.onNodeWithText("Start before capacity expires").assertIsNotEnabled()
             compose.onNodeWithText("Capacity-expiry starts are unavailable on this server version.").assertExists()
+            compose.onNodeWithText("Run settings").performClick()
             compose.onNodeWithText("Model settings").assertIsEnabled()
         }
     }
@@ -1555,7 +1565,6 @@ class NightshiftTest {
                 }
                 click(hasText("Nightshift"))
                 startStandsOut(true)
-                click(hasText("Run settings"))
                 click(switch and isOff())
                 waitFor(switch and isOn() and isEnabled())
                 val starts = "Starts " + android.text.format.DateUtils.formatDateTime(app, board.spareAt * 1000, android.text.format.DateUtils.FORMAT_SHOW_WEEKDAY or android.text.format.DateUtils.FORMAT_ABBREV_WEEKDAY or android.text.format.DateUtils.FORMAT_SHOW_TIME) + " to use up"
@@ -1732,6 +1741,9 @@ class NightshiftTest {
                 val list = compose.onNode(hasScrollToIndexAction())
                 list.performScrollToNode(hasText("History and limits"))
                 click("History and limits")
+                waitFor("Week 52"); picture(scenario, "n7-closed")
+                compose.onNode(hasText("opus, effort: high")).assertDoesNotExist()
+                click("Models")
                 waitFor("opus, effort: high"); waitFor("what you use at the same time counts too.")
                 waitFor("Claude, as of ")
                 picture(scenario, "n7")
