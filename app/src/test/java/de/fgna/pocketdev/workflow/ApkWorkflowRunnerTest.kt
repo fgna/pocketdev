@@ -238,7 +238,8 @@ class ApkWorkflowRunnerTest {
     @Test fun aBuildThatTheServerEndedIsNotCalledExpired() {
         val note = runCatching { RemoteResult(137, "unavailable or expired. No command was started.", "PocketDev: the command ended on the server without a result.").orEnd() }.exceptionOrNull()!!.message!!
         assertTrue(note, "The server ended the command" in note)
-        assertEquals("", runCatching { RemoteResult(1, "certificate unavailable or expired", "").orEnd() }.exceptionOrNull()!!.message)
+        // The program's own words, not a claim about an interrupted job.
+        assertEquals("certificate unavailable or expired", runCatching { RemoteResult(1, "certificate unavailable or expired", "").orEnd() }.exceptionOrNull()!!.message)
     }
 
     @Test fun unchangedInputsAreReusedAndEveryChangeRunsAgain() {
