@@ -12,6 +12,8 @@ PocketDev connects directly to your existing development environment over SSH. Y
   <img src="docs/assets/pocketdev.webp" alt="PocketDev showing the project overview, a project workspace and the SSH terminal" width="840">
 </p>
 
+https://github.com/user-attachments/assets/33f99f76-4e83-48e4-a2f5-013935f5d446
+
 ## What it does
 
 **Project overview.** See which projects require attention at a glance, whether your server has the latest commits, a new build is needed, or an app on your phone is out of date. [Project overview](docs/overview.md)
