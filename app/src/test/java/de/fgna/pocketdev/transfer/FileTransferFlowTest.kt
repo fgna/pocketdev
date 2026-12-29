@@ -188,9 +188,13 @@ class FileTransferFlowTest {
             assertNull(vm.finish().error)
             val before = vm.state.value
             // No phone folder configured: opening the picker keeps the exact source selection.
+            assertNull(vm.state.value.phoneTreeUri)
             vm.requestWorkspaceDownload(listing, setOf(special))
-            assertTrue("the folder is checked in the background", vm.state.value.busy)
-            assertTrue(vm.finish().choosePhoneFolder)
+            // The background check can finish before the caller observes busy, especially with no saved URI.
+            val folderCheck = vm.finish()
+            assertNull(folderCheck.error)
+            assertTrue(folderCheck.choosePhoneFolder)
+            assertTrue(phone.list().orEmpty().isEmpty())
             vm.phoneFolderAsked()
             vm.chooseWorkspaceFolder(DocumentsContract.buildTreeDocumentUri(FolderProvider.AUTHORITY, "root"))
             assertNull(vm.finish().error)
