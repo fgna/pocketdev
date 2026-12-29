@@ -261,6 +261,23 @@ PlayStore.enabled=false
                 return node
         return None
 
+    def assert_absent_to_end(self, text: str) -> None:
+        """Check the current viewport and every following viewport through the page end."""
+        previous, stable = None, 0
+        for _ in range(25):
+            nodes = self.screen()
+            if not nodes:
+                stable, previous = 0, None
+            else:
+                if any(node["text"].lower() == text.lower() for node in nodes):
+                    raise Failed(f"Unexpected control before checks: {text}")
+                stable = stable + 1 if nodes == previous else 0
+                if stable >= 2:
+                    return
+                previous = nodes
+            self.scroll(1)
+        raise Failed(f"Could not prove absence of {text}: page end was not reached.")
+
     def see(self, text: str, seconds: float = 30, exact: bool = False):
         """Waits for a text and scrolls down and up again to look for it."""
         end, direction, still, before = time.monotonic() + seconds, 1, 0, ""
@@ -576,7 +593,7 @@ class Scenarios:
         phone.start()
         (RESULTS / "android-delivery.json").write_text(json.dumps({
             "merge": merged, "tree": run("git", "-C", project, "rev-parse", "HEAD^{tree}").strip(),
-            "checked_tree": evidence, "installed_sha256": sha256(apk), "manual_interventions": 0, "manual_minutes": 0,
+            "checked_tree": evidence, "installed_sha256": sha256(apk),
             "github_service": "local CLI double", "android_build": "real Gradle Android project",
             "installed_ui": "Delivery ready",
         }, indent=2))
@@ -592,8 +609,7 @@ class Scenarios:
         self.project_option("Checks before merge")
         phone.tap("#7 Delivery change")
         phone.see("Run checks")
-        if phone.find("Merge into main"):
-            raise Failed("Merge was enabled before checks.")
+        phone.assert_absent_to_end("Merge into main")
         phone.tap("Run checks", 90)
         phone.see("Failed: Unit", 90)
         for _ in range(10):
@@ -664,7 +680,7 @@ class Scenarios:
             raise Failed("Skipping a low-risk revision unexpectedly executed required checks.")
         (RESULTS / "web-delivery.json").write_text(json.dumps({
             "checked_merge": merged, "checked_tree": evidence, "docs_merge": docs_merge, "stale_base": changed,
-            "owner_question_saved": True, "manual_interventions": 0, "manual_minutes": 0, "github_service": "local CLI double",
+            "owner_question_saved": True, "github_service": "local CLI double",
             "checks": "real unit, loopback HTTP and Playwright Chromium",
         }, indent=2))
 
@@ -936,6 +952,12 @@ def main() -> int:
                         data = json.loads(report.read_text())
                         data["elapsed_seconds"] = seconds
                         data["pocketdev_revision"] = run("git", "-C", ROOT, "rev-parse", "HEAD").strip()
+                        data["pocketdev_pr_head"] = os.environ.get("POCKETDEV_PR_HEAD_SHA") or None
+                        data["automation"] = {
+                            "manual_interventions": 0,
+                            "manual_minutes": 0,
+                            "scope": "Successful unattended scenario; values are by design, not measured human setup or review time.",
+                        }
                         report.write_text(json.dumps(data, indent=2))
                     print(f"PASSED {name} ({seconds:.0f} s): {scenario.__doc__}", flush=True)
                 except (Failed, subprocess.TimeoutExpired) as error:

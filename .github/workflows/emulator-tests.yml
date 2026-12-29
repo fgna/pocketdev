@@ -26,6 +26,7 @@ jobs:
         api: [35, 26]
     env:
       POCKETDEV_TEST_API: ${{ matrix.api }}
+      POCKETDEV_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
       - name: Check out repository with tags
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

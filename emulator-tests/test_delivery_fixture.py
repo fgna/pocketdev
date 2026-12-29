@@ -21,6 +21,25 @@ class DeliveryFixtureTest(unittest.TestCase):
         self.assertEqual(result.returncode == 0, succeeds, result.stderr)
         return result.stdout
 
+    def test_merge_absence_scans_down_to_the_page_end(self):
+        class ScreenSequence:
+            def __init__(self, pages):
+                self.pages, self.index = pages, 0
+
+            def screen(self):
+                return [{"text": text} for text in self.pages[self.index]]
+
+            def scroll(self, direction):
+                assert direction == 1
+                self.index = min(self.index + 1, len(self.pages) - 1)
+
+        check = delivery["Phone"].assert_absent_to_end
+        with self.assertRaisesRegex(delivery["Failed"], "Unexpected control"):
+            check(ScreenSequence([["Run checks"], ["Merge into main"]]), "Merge into main")
+        check(ScreenSequence([["Run checks"], ["End of page"]]), "Merge into main")
+        with self.assertRaisesRegex(delivery["Failed"], "page end was not reached"):
+            check(ScreenSequence([[]]), "Merge into main")
+
     def test_ssh_login_shell_uses_installed_browser(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
