@@ -1,11 +1,14 @@
 """Fast self-test for the isolated Git/gh fixture; does not replace the emulator run."""
+import getpass
 import json
+import os
 import runpy
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -17,6 +20,28 @@ class DeliveryFixtureTest(unittest.TestCase):
         result = subprocess.run([str(x) for x in args], cwd=cwd, capture_output=True, text=True)
         self.assertEqual(result.returncode == 0, succeeds, result.stderr)
         return result.stdout
+
+    def test_ssh_login_shell_uses_installed_browser(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            env = {"PLAYWRIGHT_BROWSERS_PATH": str(root / "browser cache"), "POCKETDEV_CHROMIUM": str(root / "chromium")}
+            with patch.dict(os.environ, env):
+                server = delivery["Server"](root, root / "sdk")
+                try:
+                    host_key = (root / "host.pub").read_text().split()
+                    known = root / "known_hosts"
+                    known.write_text(f"[127.0.0.1]:{server.port} {host_key[0]} {host_key[1]}\n")
+                    command = """bash -lc 'printf "%s\\n" "$HOME" "$PLAYWRIGHT_BROWSERS_PATH" "$POCKETDEV_CHROMIUM"; command -v gh'"""
+                    output = self.command(
+                        "ssh", "-F", "/dev/null", "-i", root / "client-ed25519", "-p", server.port,
+                        "-o", "StrictHostKeyChecking=yes", "-o", f"UserKnownHostsFile={known}",
+                        "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "ConnectTimeout=10",
+                        getpass.getuser() + "@127.0.0.1", command,
+                    )
+                    self.assertEqual([str(server.home), env["PLAYWRIGHT_BROWSERS_PATH"],
+                                      env["POCKETDEV_CHROMIUM"], str(server.home / "tools/gh")], output.splitlines())
+                finally:
+                    server.close()
 
     def test_isolated_git_and_owner_question(self):
         with tempfile.TemporaryDirectory() as folder:

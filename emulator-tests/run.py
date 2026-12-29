@@ -68,6 +68,15 @@ class Server:
         shutil.copy(DELIVERY_FIXTURES / "gh.py", tools / "gh")
         (tools / "gh").chmod(0o755)
         path = f"{tools}:{os.environ['PATH']}"
+        # The SSH process has a different HOME. Use the runner's installed browser,
+        # without forwarding the rest of the runner's environment or credentials.
+        browsers = os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or str(Path.home() / ".cache/ms-playwright")
+        browser_env = {"PLAYWRIGHT_BROWSERS_PATH": browsers}
+        if os.environ.get("POCKETDEV_CHROMIUM"):
+            browser_env["POCKETDEV_CHROMIUM"] = os.environ["POCKETDEV_CHROMIUM"]
+        ssh_env = {"HOME": str(self.home), "ANDROID_HOME": str(sdk), "PATH": path, **browser_env}
+        # OpenSSH's SetEnv accepts quoted NAME=value arguments, including paths with spaces.
+        set_env = " ".join('"' + f"{key}={value}".replace("\\", "\\\\").replace('"', '\\"') + '"' for key, value in ssh_env.items())
         for profile in (".profile", ".bash_profile"):
             (self.home / profile).write_text(f"export PATH={shlex.quote(path)}\n")
         program = next((p for p in ("/usr/sbin/sshd", "/usr/bin/sshd") if os.access(p, os.X_OK)), None)
@@ -96,7 +105,7 @@ PasswordAuthentication no
 StrictModes no
 MaxStartups 50
 LogLevel VERBOSE
-SetEnv HOME={self.home} ANDROID_HOME={sdk} PATH={path}
+SetEnv {set_env}
 Subsystem sftp internal-sftp
 """)
         self.log = open(folder / "log", "w")
