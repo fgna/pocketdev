@@ -285,7 +285,10 @@ class SuggestionScreenTest {
             compose.onNodeWithText("Run Restart server?").assertExists()
             assertFalse(File(sshd.home, "restarted").exists())
             compose.onNode(hasText("Run") and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
-            compose.waitUntil(90_000) { File(sshd.home, "restarted").run { exists() && readText() == "two\n" } }
+            compose.waitUntil(90_000) {
+                compose.onAllNodes(isRoot()).fetchSemanticsNodes() // lets the app go on
+                File(sshd.home, "restarted").run { exists() && readText() == "two\n" }
+            }
             assertEquals("two\n", File(sshd.home, "game/level").readText())
         }
 
