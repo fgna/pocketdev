@@ -17,11 +17,11 @@
  ],
  [
   "agent",
-  "Got an idea on the way? Open the project, and let your coding agent get to work. It runs on your server, not on your phone."
+  "Got an idea on the way? Open the project, and let your coding agent turn it into an issue. It runs on your server, and knows your code."
  ],
  [
   "night",
-  "And if your AI plan has a weekly limit, what's left over simply expires. Nightshift can put it to use in time, and work through the issues you queued. One agent writes the change. Your tests run right on your server. Then another coding agent reviews it, before it's merged."
+  "If your AI plan has a weekly limit, what's left over simply expires. Nightshift can put it to use in time, and work through the issues you queued. One agent writes the change. Your tests run right on your server. Then another coding agent reviews it, before it's merged."
  ],
  [
   "overview",

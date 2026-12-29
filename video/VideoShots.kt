@@ -143,7 +143,7 @@ class VideoShotsWorkspace {
         forgetEarlierApplication()
         FakeAndroidKeyStore.install()
         Shadows.shadowOf(app).grantPermissions(Manifest.permission.NEARBY_WIFI_DEVICES, Manifest.permission.POST_NOTIFICATIONS)
-        val lines = listOf("• Reading issue #12 and the code", "• Edited RainForecast.kt +38 -2", "• Added 3 tests", "• Ran ./gradlew test\n  BUILD SUCCESSFUL", "\nDone. Opened pull request #13.")
+        val lines = listOf("• Reading the code and the open issues", "• No similar issue found", "• Wrote the goal and 3 acceptance criteria", "• Added the label effort: low", "\nCreated issue #21:\nShow rain for the next hour")
         val setup = ProcessBuilder("bash", "-c", "git init -q --bare -b main o.git; git clone -q o.git weather-app 2>/dev/null; cd weather-app; git config user.name t; git config user.email t@example.org; touch gradlew; mkdir app; echo 'plugins { id(\"com.android.application\") }' > app/build.gradle.kts; git add .; git commit -q -m one; git push -q -u origin HEAD").directory(sshd.home).start()
         check(setup.waitFor() == 0)
         // With a ready Git key, the workspace does not mention it.
@@ -170,7 +170,7 @@ class VideoShotsWorkspace {
             compose.waitUntilAtLeastOneExists(run, 60_000)
             Thread.sleep(2500)
             picture("work-0")
-            val command = "codex exec \"Fix issue #12\""
+            val command = "codex exec \"New issue: show rain\""
             for ((n, end) in listOf(5, 10, 15, 20, command.length).withIndex()) { compose.onNode(hasSetTextAction()).performTextReplacement(command.take(end)); picture("work-${n + 1}") }
             compose.waitUntilAtLeastOneExists(run and isEnabled(), 60_000)
             compose.onNode(run).fetchSemanticsNode().boundsInRoot.let { File(out, "work-run.txt").writeText("${it.center.x} ${it.center.y}") }
