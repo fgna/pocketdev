@@ -93,6 +93,7 @@ import de.fgna.pocketdev.ui.QuietButton
 import de.fgna.pocketdev.ui.SuggestedButton
 import de.fgna.pocketdev.workflow.StageStatus
 import de.fgna.pocketdev.workflow.ServerUpdateRunner
+import de.fgna.pocketdev.workflow.exitMeaning
 import java.io.File
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.delay
@@ -249,7 +250,7 @@ internal fun WorkspaceScreen(
     val sentence = when {
         work != null -> work
         execution.connectionError != null -> "Connection error"
-        execution.exitCode != null && execution.exitCode != 0 -> "Last command failed"
+        execution.exitCode != null && execution.exitCode != 0 -> "Last command failed" + exitMeaning(execution.exitCode)?.let { ": $it" }.orEmpty()
         artifact.problem != null -> "No new APK"
         state.sshStatus.state == CheckState.FAILED -> "SSH not connected"
         profile == null -> "SSH setup required"
@@ -576,7 +577,7 @@ internal fun Output(state: PocketDevState, output: String, onCopy: (String) -> U
         execution.running -> listOf("Running", command)
         execution.connectionError != null -> listOf("Connection error", command)
         execution.exitCode == 0 -> listOf("✓ " + command.ifEmpty { "Completed" })
-        execution.exitCode != null -> listOf("Failed · exit ${execution.exitCode}", command)
+        execution.exitCode != null -> listOf("Failed · exit ${execution.exitCode}" + exitMeaning(execution.exitCode)?.let { " ($it)" }.orEmpty(), command)
         else -> emptyList()
     }.filter(String::isNotEmpty).joinToString(" · ")
     val resultRow: @Composable () -> Unit = {

@@ -238,7 +238,8 @@ class ApkWorkflowRunnerTest {
     @Test fun aBuildThatTheServerEndedIsNotCalledExpired() {
         val note = runCatching { RemoteResult(137, "unavailable or expired. No command was started.", "PocketDev: the command ended on the server without a result.").orEnd() }.exceptionOrNull()!!.message!!
         assertTrue(note, "The server ended the command" in note)
-        assertEquals("", runCatching { RemoteResult(1, "certificate unavailable or expired", "").orEnd() }.exceptionOrNull()!!.message)
+        // The program's own words, not a claim about an interrupted job.
+        assertEquals("certificate unavailable or expired", runCatching { RemoteResult(1, "certificate unavailable or expired", "").orEnd() }.exceptionOrNull()!!.message)
     }
 
     @Test fun unchangedInputsAreReusedAndEveryChangeRunsAgain() {
@@ -492,6 +493,12 @@ class ApkWorkflowRunnerTest {
         val failed = update("echo 'API changed; run square/lan.sh web' >&2; exit 1").last()
         assertEquals(StageStatus.FAILED, failed.status)
         assertTrue(failed.output, "run square/lan.sh web" in failed.output)
+        assertEquals("API changed; run square/lan.sh web", failed.note)
+        // #479: the step says itself what went wrong and what to do.
+        assertEquals("Busy, try again later. Another update is running.", update("echo Starting; echo; echo 'Another update is running.' >&2; exit 75").last().note)
+        assertEquals("Assertion error: wrong level", failureReason(1, "ok 1\n\u001B[31mAssertion error: wrong level\u001B[0m\n  at test.js:3\n\nNode.js v22"))
+        assertEquals("Execution failed for task ':app:lint'.", failureReason(1, "w: warning\n* What went wrong:\nExecution failed for task ':app:lint'.\n\n* Try:\n> Run with --info\nBUILD FAILED in 3s"))
+        assertEquals("", failureReason(1, "\n"))
         cancelAt = "slow"
         assertEquals(StageStatus.CANCELLED, update("slow").last().status)
         cancelAt = null
@@ -530,7 +537,7 @@ class ApkWorkflowRunnerTest {
         assertEquals(listOf("Check changes: PASSED", "project: PASSED", "unit: PASSED", "web: FAILED", "Build: PENDING", "Retrieve APK: PENDING"), lines())
         val failure = reports.last().stages[3]
         assertTrue(failure.output.contains("page broken"))
-        assertEquals("If packages are missing, run this first: npm ci", failure.note)
+        assertEquals("page broken\nIf packages are missing, run this first: npm ci", failure.note)
         // Only what did not pass runs again, and leaving a test out is up to the owner.
         getApk(tests = chosen)
         assertEquals(1, commands.size)

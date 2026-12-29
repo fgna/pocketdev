@@ -136,7 +136,7 @@ internal fun workInWords(command: CommandUiState, artifact: ArtifactDownloadStat
 /** At which stage the last Get APK or server update ended, for the overview. */
 internal fun failureInWords(workflow: ApkWorkflow?): String? = workflow?.takeUnless { it.running }?.let { ended ->
     val action = if (ended.stages.any { it.stage == ApkStage.UPDATE }) "Update server" else if (ended.testsOnly) return null else "Get APK"
-    ended.stages.firstOrNull { it.status == StageStatus.FAILED }?.let { "$action failed: ${it.label}" }
+    ended.stages.firstOrNull { it.status == StageStatus.FAILED }?.let { listOf("$action failed: ${it.label}", it.note).filter(String::isNotBlank).joinToString(". ") }
 }
 
 data class ProjectSessionState(

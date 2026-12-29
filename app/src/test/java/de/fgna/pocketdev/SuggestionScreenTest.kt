@@ -330,11 +330,11 @@ class SuggestionScreenTest {
                 compose.openProject("app")
                 val run = hasText("Run") and hasClickAction()
                 compose.waitUntilAtLeastOneExists(run, 90_000)
-                compose.onNode(hasSetTextAction()).performTextReplacement("seq 200; exit 3")
+                compose.onNode(hasSetTextAction()).performTextReplacement("seq 200; exit 75")
                 compose.waitUntilAtLeastOneExists(run and isEnabled(), 90_000)
                 compose.onNode(run).performClick()
-                compose.waitUntilAtLeastOneExists(hasText("Failed · exit 3", substring = true), 90_000)
-                compose.waitUntilAtLeastOneExists(hasText("Last command failed"), 90_000)
+                compose.waitUntilAtLeastOneExists(hasText("Failed · exit 75 (busy, try again later)", substring = true), 90_000)
+                compose.waitUntilAtLeastOneExists(hasText("Last command failed: busy, try again later"), 90_000)
                 compose.waitUntilAtLeastOneExists(run and isEnabled(), 90_000)
                 System.getenv("POCKETDEV_SCREENSHOTS")?.let { folder ->
                     scenario.onActivity { activity ->
@@ -343,7 +343,7 @@ class SuggestionScreenTest {
                         File(folder, "w-$scale.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
                     }
                 }
-                for (matcher in listOf(hasText("Last command failed"), hasText("Failed · exit 3", substring = true), hasText("Get APK"), hasText("Git Issue"), hasSetTextAction(), run, hasContentDescription("Project options"))) {
+                for (matcher in listOf(hasText("Last command failed", substring = true), hasText("Failed · exit 75", substring = true), hasText("Get APK"), hasText("Git Issue"), hasSetTextAction(), run, hasContentDescription("Project options"))) {
                     compose.onNode(matcher).assertIsDisplayed()
                 }
                 val output = compose.onNode(hasText("199\n200", substring = true)).getUnclippedBoundsInRoot()

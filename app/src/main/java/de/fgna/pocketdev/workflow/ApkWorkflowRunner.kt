@@ -45,7 +45,7 @@ internal fun RemoteResult.orEnd(): RemoteResult {
         else -> StageEnd(StageStatus.FAILED, when {
             DetachedCommand.UNAVAILABLE in lastLine -> "The interrupted job is ${DetachedCommand.UNAVAILABLE}"
             DetachedCommand.NO_RESULT in lastLine -> "The server ended the command before it was done. Its memory may have been full."
-            else -> ""
+            else -> failureReason(exitCode, details)
         }, details)
     }
 }
@@ -259,7 +259,7 @@ class ApkWorkflowRunner(
             execute(command, outdated.orEmpty(), planned.shown)
         } catch (end: StageEnd) {
             if (end.status == StageStatus.FAILED) save(evidence.copy(failedTests = attempted))
-            throw if (end.status == StageStatus.FAILED && end.message.isNullOrEmpty()) StageEnd(end.status, planned.hint, end.output) else end
+            throw if (end.status == StageStatus.FAILED && planned.hint.isNotEmpty()) StageEnd(end.status, listOf(end.message.orEmpty(), planned.hint).filter(String::isNotEmpty).joinToString("\n"), end.output) else end
         }
         save(evidence.copy(tests = if (proof == null) evidence.tests else evidence.tests + (id to proof), failedTests = null))
         host.checkpoint(null)

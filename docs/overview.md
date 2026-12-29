@@ -63,7 +63,7 @@ systemctl --user restart weather-web.service
 
 The script runs with Bash in the project folder, after the new commits are there, and only after a tap. It should fail if the update did not work. Without such a script, enter a **Server update command** in the project settings, for example `bash scripts/update-server.sh`. A command entered there takes precedence.
 
-- **Update server** gets the new commits of main, if that is safe, and then runs the script or command in the project folder. If it fails, its output says why. Nothing else is started instead.
+- **Update server** gets the new commits of main, if that is safe, and then runs the script or command in the project folder. If it fails, the line below **Run update** says why, taken from its output. Let the script print its reason as the last line, and end it with `exit 75` if something else is still busy: PocketDev then says to try again later. Nothing else is started instead.
 - **Restart server** is in the menu of the project if the checkout has a script `.pocketdev/server-restart.sh`. It asks first, then runs this script in the project folder without getting new commits. Use it if the service hangs or did not come back.
 - The stage **Server** shows which commit runs there and how many newer ones main has. PocketDev remembers the commit when the command succeeds. An update without PocketDev is not noticed.
 

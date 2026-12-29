@@ -381,6 +381,7 @@ class OverviewSummaryTest {
         assertEquals("Updating server: Run update", workInWords(busy, ArtifactDownloadState(), updating))
         assertEquals(null, failureInWords(updating))
         assertEquals("Update server failed: Run update", failureInWords(failed))
+        assertEquals("Update server failed: Run update. Busy, try again later.", failureInWords(updating.with(ApkStage.UPDATE, StageStatus.FAILED, "Busy, try again later.")))
         assertEquals("Get APK failed: Build", failureInWords(ApkWorkflow().with(ApkStage.BUILD, StageStatus.FAILED)))
         assertEquals(null, failureInWords(ApkWorkflow.of(emptyMap(), buildApk = false).with(ApkStage.TEST, StageStatus.FAILED)))
 
