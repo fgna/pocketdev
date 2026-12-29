@@ -147,6 +147,79 @@ class OverviewSummaryTest {
         File(folder, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
+    private val missing = project("trail-map", ProjectSteps(Step(StepState.UNKNOWN, "The project folder does not exist on the server"), open, open, folderMissing = true))
+
+    /** #447: both ways out are offered where the problem is shown. */
+    @Test fun aMissingFolderIsClonedOrChanged() {
+        val asked = mutableListOf<String>()
+        var row by mutableStateOf(missing.copy(repository = "example/trail-map"))
+        compose.setContent { PocketDevTheme { OverviewContent(OverviewState(listOf(row)), {}, {}, { _, _ -> }, {}, {}, { _, _ -> }, {}, {},
+            onClone = { asked += "clone $it" }, onEdit = { asked += "edit $it" }) } }
+        fun suggested(text: String) {
+            compose.onAllNodes(SemanticsMatcher.expectValue(SuggestedKey, true)).assertCountEquals(1)
+            compose.onNode(hasText(text) and SemanticsMatcher.expectValue(SuggestedKey, true)).assertExists()
+        }
+        picture("missing-folder")
+        suggested("Clone repository")
+        compose.onNodeWithText("Clone repository").performClick()
+        compose.onNodeWithText("Change folder").performClick()
+        assertEquals(listOf("clone trail-map", "edit trail-map"), asked)
+        for (other in listOf("Pull main", "Get APK")) compose.onNodeWithText(other).assertDoesNotExist()
+        row = missing
+        suggested("Change folder")
+        compose.onNodeWithText("Clone repository").assertDoesNotExist()
+        for (unclear in listOf(missing.copy(checking = true), missing.copy(error = "Server unreachable"), project("trail-map", steps))) {
+            row = unclear
+            compose.onNodeWithText("Change folder").assertDoesNotExist()
+        }
+    }
+
+    @Test fun anEmptyOverviewOffersTheFirstStep() {
+        var started = 0
+        var server by mutableStateOf(true)
+        compose.setContent { PocketDevTheme { OverviewContent(OverviewState(), {}, {}, { _, _ -> }, {}, {}, { _, _ -> }, {}, {}, hasServer = server, onStart = { started++ }) } }
+        picture("empty-overview")
+        compose.onNodeWithText("Add a project").performClick()
+        server = false
+        compose.onNodeWithText("Set up a server").performClick()
+        assertEquals(2, started)
+        compose.onNodeWithText("Refresh").assertDoesNotExist()
+        for (icon in listOf("Sort projects", "Search projects")) compose.onNodeWithContentDescription(icon).assertDoesNotExist()
+    }
+
+    /** #442: nothing is unfolded or checked to find a project. */
+    @Test fun aProjectIsFoundByNameOrRepository() {
+        val many = (1..32).map { project("tool-$it", steps).copy(repository = "example/tool-$it") } +
+            project("Notes", steps).copy(projectId = "notes-a", repository = "example/garden", server = "devbox") +
+            project("Notes", steps).copy(projectId = "notes-b", server = "attic") + build
+        val opened = mutableListOf<String>()
+        var checks = 0
+        compose.setContent { PocketDevTheme { OverviewContent(OverviewState(many), {}, { opened += it }, { _, _ -> }, {}, {}, { _, _ -> }, {}, { checks++ }) } }
+        compose.onNodeWithText("34 more are up to date").assertExists()
+        compose.onNodeWithContentDescription("Search projects").performClick()
+        val field = compose.onNode(hasSetTextAction())
+        // Without a query, the page stays as it was.
+        compose.onNodeWithText("34 more are up to date").assertExists()
+        field.performTextInput("GARDEN")
+        compose.onNodeWithText("trail-map").assertDoesNotExist()
+        compose.onNodeWithText("Notes").performClick()
+        field.performTextReplacement(" notes ")
+        picture("search")
+        compose.onNodeWithText("devbox").assertExists()
+        compose.onNodeWithText("attic").performClick()
+        assertEquals(listOf("notes-a", "notes-b"), opened)
+        // What needs something still comes first, with its action.
+        field.performTextReplacement("t")
+        assertEquals(listOf("trail-map"), compose.onAllNodes(hasText("trail-map") or hasText("tool-1")).fetchSemanticsNodes().take(1).map { it.config[SemanticsProperties.Text].first().text })
+        compose.onNodeWithText("Get APK").assertExists()
+        field.performTextReplacement("nowhere")
+        compose.onNodeWithText("No project matches “nowhere”.").assertExists()
+        compose.onNodeWithContentDescription("Clear search").performClick()
+        compose.onNode(hasSetTextAction()).assertDoesNotExist()
+        compose.onNodeWithText("34 more are up to date").assertExists()
+        assertEquals(0, checks)
+    }
+
     /** #390: a number above the rows only raises the question which of them it counts. */
     @Test fun aSentenceIsOnlyThereIfNoRowNeedsAnything() {
         fun headline(vararg projects: ProjectOverview) = OverviewSummary.of(projects.toList()).headline

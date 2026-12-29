@@ -317,6 +317,13 @@ private fun PocketDevInteractiveApp(
     }
     // Changing the project also looks for new commits if the last check is some minutes old.
     LaunchedEffect(state.project?.id) { overview.refreshIfOlder() }
+    // What was seen in the old folder says nothing about the new one.
+    val places = state.projects.associate { it.id to listOf(it.serverId, it.remotePath, it.provider, it.githubRepository) }
+    var knownPlaces by remember { mutableStateOf(places) }
+    LaunchedEffect(places) {
+        places.filter { (id, place) -> knownPlaces[id].let { it != null && it != place } }.keys.forEach(overview::refresh)
+        knownPlaces = places
+    }
     // Android's installer was perhaps open in between.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { state.project?.id?.let(overview::rereadInstalled) }
     val installations by InstallFailures.finished.collectAsState()
@@ -414,6 +421,10 @@ private fun PocketDevInteractiveApp(
             }
             OverviewScreen(
                 nightshift = nightshiftState,
+                hasServer = state.servers.isNotEmpty(),
+                onStart = { if (state.servers.isEmpty()) leaveFor(vm::openSetup) else navigate(SettingsPage.PROJECTS.title) },
+                onClone = { id -> leaveFor { vm.offerProjectCreate(id) } },
+                onEdit = { id -> leaveFor { vm.selectProject(id); vm.openProjectEditor(id) } },
                 onNightshiftRefresh = { nightshift.refresh() },
                 onNightshift = { queue ->
                     nightshift.requestQueue(queue)

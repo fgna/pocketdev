@@ -25,6 +25,9 @@ val ProjectOverview.line: OverviewLine
 
 /** The projects in the order in which they matter; each group keeps the chosen order. The headline is null if the rows say it all. */
 data class OverviewSummary(val new: List<ProjectOverview>, val unclear: List<ProjectOverview>, val current: List<ProjectOverview>, val headline: String?) {
+    /** All projects, what needs attention first. */
+    val all get() = new + unclear + current
+
     companion object {
         fun of(projects: List<ProjectOverview>): OverviewSummary {
             val (current, others) = projects.partition { it.overall == OverviewStatus.CURRENT }
@@ -34,3 +37,7 @@ data class OverviewSummary(val new: List<ProjectOverview>, val unclear: List<Pro
         }
     }
 }
+
+/** Whether the name or the repository contains every word. Only what is already known is compared. */
+fun ProjectOverview.matches(query: String): Boolean =
+    query.split(' ').filter { it.isNotBlank() }.all { word -> name.contains(word, ignoreCase = true) || repository.orEmpty().contains(word, ignoreCase = true) }
