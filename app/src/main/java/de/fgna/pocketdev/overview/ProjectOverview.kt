@@ -62,7 +62,7 @@ data class ServerPart(val commit: String?)
  * [missing] counts the commits of main that the checkout does not have. [server] is null if no part of the project runs on the server.
  * With [appFolder], new commits do not always need a new APK.
  */
-data class ProjectSteps(val sync: Step, val build: Step, val install: Step, val missing: Int = 0, val server: Step? = null, val appFolder: Boolean = false, val branch: OwnBranch? = null, val testsFailed: Boolean = false) {
+data class ProjectSteps(val sync: Step, val build: Step, val install: Step, val missing: Int = 0, val server: Step? = null, val appFolder: Boolean = false, val branch: OwnBranch? = null, val testsFailed: Boolean = false, val folderMissing: Boolean = false) {
     val status: OverviewStatus
         get() = when {
             sync.state == StepState.BLOCKED -> OverviewStatus.BLOCKED
@@ -97,10 +97,11 @@ data class ProjectSteps(val sync: Step, val build: Step, val install: Step, val 
             }
             val branch = branch(probe)
             val running = server?.let { server(probe, it) }
-            if (!android) return ProjectSteps(sync, none, none, probe.behind, running, branch = branch)
+            val missing = probe.state == ProjectProbe.State.MISSING
+            if (!android) return ProjectSteps(sync, none, none, probe.behind, running, branch = branch, folderMissing = missing)
             if (probe.state != ProjectProbe.State.OK) {
                 val unknown = Step(StepState.UNKNOWN, "Not compared")
-                return ProjectSteps(sync, unknown, unknown, server = running)
+                return ProjectSteps(sync, unknown, unknown, server = running, folderMissing = missing)
             }
             val testsFailed = evidence.failedTests?.let { failed ->
                 failed.commit == probe.head && probe.behind == 0 && failed.clean == !probe.dirty &&
@@ -223,7 +224,7 @@ data class ProjectSteps(val sync: Step, val build: Step, val install: Step, val 
     }
 }
 
-enum class Suggestion { NONE, PULL, PUSH_BRANCH, CHECK_BRANCH, UPDATE_SERVER, GET_APK, INSTALL }
+enum class Suggestion { NONE, PULL, PUSH_BRANCH, CHECK_BRANCH, UPDATE_SERVER, GET_APK, INSTALL, CLONE, SET_FOLDER }
 
 /** One row of the overview. */
 data class ProjectOverview(
@@ -250,6 +251,8 @@ data class ProjectOverview(
     /** A Godot game whose app Get APK could build. Whether it already does is up to its settings. */
     val godot: GodotApp? = null,
     val incomingPullRequests: List<IncomingPullRequest> = emptyList(),
+    /** The configured repository, as owner/name. Null if PocketDev could not clone it. */
+    val repository: String? = null,
 ) {
     /** Older values are shown, but never counted as the current state. */
     val status: OverviewStatus get() = if (error != null || steps == null) OverviewStatus.UNKNOWN else steps.status
@@ -269,6 +272,7 @@ data class ProjectOverview(
     fun suggestion(getApk: Boolean = android): Suggestion {
         val steps = steps.takeIf { error == null } ?: return Suggestion.NONE
         return when {
+            steps.folderMissing -> if (repository != null) Suggestion.CLONE else Suggestion.SET_FOLDER
             steps.testsFailed -> Suggestion.NONE
             steps.branch != null -> steps.branch.next
             steps.sync.state != StepState.PENDING && steps.sync.state != StepState.CURRENT -> Suggestion.NONE
@@ -287,6 +291,7 @@ data class ProjectOverview(
      */
     fun suggestionAfterGetApk(installed: Boolean?): Suggestion {
         if (steps?.testsFailed == true) return Suggestion.NONE
+        if (folderMissing) return suggestion()
         val outdated = steps?.sync?.state == StepState.PENDING && !steps.appFolder || steps?.build?.state == StepState.PENDING
         val next = suggestion(getApk = true)
         return when {
@@ -295,6 +300,9 @@ data class ProjectOverview(
             else -> Suggestion.INSTALL
         }
     }
+
+    /** Nothing works in this project before its folder exists. */
+    val folderMissing: Boolean get() = error == null && steps?.folderMissing == true
 
     /** Whether this app needs Get APK or an installation next. */
     val needsApk: Boolean get() = suggestion().let { it == Suggestion.GET_APK || it == Suggestion.INSTALL }

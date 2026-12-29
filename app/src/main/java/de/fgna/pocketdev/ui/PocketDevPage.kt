@@ -1,6 +1,19 @@
 package de.fgna.pocketdev.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.runtime.remember
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -18,10 +31,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -29,7 +39,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import de.fgna.pocketdev.R
 
@@ -42,22 +51,55 @@ internal const val MORE_PAGE = "More"
 /** Nightshift has a main page of its own only if it was turned on in the settings. */
 internal val LocalNightshiftShown = staticCompositionLocalOf { false }
 
-/** The main pages, always one tap away. The host owns destination changes. */
+/**
+ * The main pages, always one tap away. The host owns destination changes. Each tab is as wide as its name needs. If a very
+ * large font does not fit, all names shrink alike, so nothing is cut off or has to be scrolled into view.
+ */
 @Composable
 fun PocketDevTabs(selected: String, onNavigate: (String) -> Unit) {
-    val mainPages = listOfNotNull("Overview", "Workspace", NIGHTSHIFT_PAGE.takeIf { LocalNightshiftShown.current }, MORE_PAGE)
-    PrimaryTabRow(selectedTabIndex = mainPages.indexOf(selected), containerColor = MaterialTheme.colorScheme.surface, indicator = {
-        TabRowDefaults.PrimaryIndicator(Modifier.tabIndicatorOffset(mainPages.indexOf(selected), matchContentSize = true), width = Dp.Unspecified, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }) {
-        mainPages.forEach { page ->
-            Tab(
-                selected = page == selected, onClick = { onNavigate(page) }, text = { Text(page, maxLines = 1, softWrap = false) },
-                selectedContentColor = MaterialTheme.colorScheme.onSurface,
-                unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+    val pages = listOfNotNull("Overview", "Workspace", NIGHTSHIFT_PAGE.takeIf { LocalNightshiftShown.current }, MORE_PAGE)
+    val style = MaterialTheme.typography.titleSmall
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    Surface(color = MaterialTheme.colorScheme.surface) {
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val widths = remember(pages, style, density) { pages.map { measurer.measure(it, style, softWrap = false, maxLines = 1).size.width.toFloat() } }
+            val available = constraints.maxWidth - with(density) { TAB_PADDING.toPx() } * 2 * pages.size
+            // Slightly less than what fits, because glyph widths are rounded.
+            val scale = (available / widths.sum() * 0.98f).coerceIn(0.1f, 1f)
+            val spare = (constraints.maxWidth - widths.sum() * scale) / pages.size
+            // Through pixels, because Android enlarges small text more than large text.
+            val fitted = with(density) { style.copy(fontSize = (style.fontSize.toPx() * scale).toSp(), letterSpacing = (style.letterSpacing.toPx() * scale).toSp()) }
+            Column {
+                Row(modifier = Modifier.fillMaxWidth().height(48.dp).selectableGroup()) {
+                    pages.forEachIndexed { index, page ->
+                        val chosen = page == selected
+                        val line = MaterialTheme.colorScheme.onSurfaceVariant
+                        Box(
+                            modifier = Modifier.weight(widths[index] * scale + spare).fillMaxHeight()
+                                .selectable(selected = chosen, role = Role.Tab) { onNavigate(page) }
+                                .drawBehind {
+                                    if (!chosen) return@drawBehind
+                                    val width = widths[index] * scale
+                                    val height = 3.dp.toPx()
+                                    drawRect(line, Offset((size.width - width) / 2, size.height - height), Size(width, height))
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                page, maxLines = 1, softWrap = false, style = fitted,
+                                color = if (chosen) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
         }
     }
 }
+
+private val TAB_PADDING = 6.dp
 
 /**
  * A page of its own instead of a dialog. Pages with something to save have [buttons] and no main pages

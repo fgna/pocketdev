@@ -127,7 +127,7 @@ class FileTransferAndroidTest {
         compose.setContent {
             view = LocalView.current
             PocketDevTheme {
-                UploadDropTarget(enabled, "/srv/files") { uris, consumed -> received += uris; consumed() }
+                UploadDropTarget(enabled) { uris, consumed -> received += uris; consumed() }
             }
         }
         val clip = ClipData("files", arrayOf("application/octet-stream"), ClipData.Item(first)).apply { addItem(ClipData.Item(second)) }

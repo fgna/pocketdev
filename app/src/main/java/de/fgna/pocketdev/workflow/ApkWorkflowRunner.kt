@@ -1,9 +1,11 @@
 package de.fgna.pocketdev.workflow
 
+import de.fgna.pocketdev.ssh.DetachedCommand
 import de.fgna.pocketdev.project.AndroidSdk
 import de.fgna.pocketdev.project.ApkArtifactPath
 import de.fgna.pocketdev.project.GradleWrapper
 import de.fgna.pocketdev.project.MultipleApkCandidatesException
+import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 
 /** [exitCode] is null when the connection failed, then [errors] says why. */
@@ -16,6 +18,11 @@ interface ApkWorkflowHost {
 
     /** Runs a configured command in the project folder and shows its output. [shown] is the command as the owner knows it. */
     suspend fun execute(command: String, preparation: String, shown: String): RemoteResult
+
+    /** Durable identity is recorded before launching; restored stages can only attach. */
+    fun checkpoint(checkpoint: ApkCheckpoint?) = Unit
+    suspend fun executeOwned(command: String, preparation: String, shown: String, job: ApkCheckpoint, resume: Boolean): RemoteResult =
+        if (resume) error("This workflow host cannot reconnect to an existing job") else execute(command, preparation, shown)
 
     /** Downloads the APK and verifies it against [sha256]. */
     suspend fun retrieve(path: String, sha256: String)
@@ -31,10 +38,15 @@ internal class StageEnd(val status: StageStatus, message: String, val output: St
 internal fun RemoteResult.orEnd(): RemoteResult {
     if (exitCode == 0) return this
     val details = listOf(output, errors).filter { it.isNotBlank() }.joinToString("\n").trim()
+    val lastLine = details.substringAfterLast('\n') // PocketDev itself has the last word there
     throw when (exitCode) {
         130 -> StageEnd(StageStatus.CANCELLED, "Stopped", details)
         null -> StageEnd(StageStatus.FAILED, errors.ifBlank { "The connection failed" }, details)
-        else -> StageEnd(StageStatus.FAILED, "", details)
+        else -> StageEnd(StageStatus.FAILED, when {
+            DetachedCommand.UNAVAILABLE in lastLine -> "The interrupted job is ${DetachedCommand.UNAVAILABLE}"
+            DetachedCommand.NO_RESULT in lastLine -> "The server ended the command before it was done. Its memory may have been full."
+            else -> ""
+        }, details)
     }
 }
 
@@ -63,17 +75,20 @@ class ApkWorkflowRunner(
     /** False runs only the tests. */
     private val buildApk: Boolean = true,
     private val appFolder: String = "",
+    private val recovery: ApkCheckpoint? = null,
 ) {
     /** A test that is ready to run, or the reason why it is not. */
     private class Planned(val id: String, val command: String?, val shown: String = command.orEmpty(), val hint: String = "", val skipped: String = "")
 
-    private var workflow = ApkWorkflow.of(tests, buildApk)
+    private var workflow = ApkWorkflow.of(tests, buildApk).copy(recovered = recovery != null)
     private var stage = ApkStage.CHECK
     private var test = ""
     private var planned = emptyList<Planned>()
     private var evidence = ApkEvidence()
     private lateinit var inputs: Fingerprint
     private var basis = ""
+    private var recoveredResult: RemoteResult? = null
+    private var confirmedEnd = false
 
     /** The project has no Gradle wrapper, although its commands need one. */
     var gradleMissing = false
@@ -86,11 +101,31 @@ class ApkWorkflowRunner(
     /** Ends normally in every state except when the user has to choose an APK first. */
     suspend fun run() {
         try {
+            if (recovery != null) {
+                stage = recovery.stage
+                test = recovery.test
+                begin(stage, "Reconnecting to the interrupted job")
+                recoveredResult = host.executeOwned("", "", "Recovered ${stage.label}", recovery, resume = true)
+                confirmedEnd = recoveredResult!!.exitCode != null
+                recoveredResult!!.orEnd()
+                set(StageStatus.PENDING, "Command completed; checking recovered inputs", recoveredResult!!.output)
+            }
             val buildCommand = check()
+            if (recovery != null) {
+                stage = recovery.stage
+                test = recovery.test
+                val command = if (stage == ApkStage.BUILD) buildCommand else planned.firstOrNull {
+                    it.id == recovery.test || recovery.test.isEmpty() && it.id == TestCatalog.PROJECT
+                }?.command
+                if (command == null || apkIdentity(command) != recovery.commandHash || !recovery.matches(inputs)) {
+                    throw StageEnd(StageStatus.FAILED, "Inputs changed or cannot be verified. The recovered result does not count. No new command was started.", recoveredResult!!.output)
+                }
+            }
             runTests()
             if (buildApk) retrieve(if (buildCommand == null) existing() else build(buildCommand))
         } catch (end: StageEnd) {
             set(end.status, end.message.orEmpty(), end.output)
+            if (confirmedEnd) host.checkpoint(null)
         } catch (choice: MultipleApkCandidatesException) {
             set(StageStatus.PENDING, "Choose the APK")
             throw choice
@@ -98,6 +133,7 @@ class ApkWorkflowRunner(
             throw cancelled
         } catch (error: Exception) {
             set(StageStatus.FAILED, error.message ?: error::class.java.simpleName)
+            if (confirmedEnd) host.checkpoint(null)
         }
     }
 
@@ -121,7 +157,7 @@ class ApkWorkflowRunner(
     private suspend fun check(): String? {
         begin(ApkStage.CHECK)
         evidence = host.loadEvidence()
-        val note = ApkWorkflowScripts.note(probe(ApkWorkflowScripts.update(projectPath)).output)
+        val note = if (recovery == null) ApkWorkflowScripts.note(probe(ApkWorkflowScripts.update(projectPath)).output) else "Reconnected to the existing job"
         // The update may have moved the wrapper, so look for it afterwards.
         val projectTests = testAction.takeIf { TestCatalog.PROJECT in tests }
         val search = if (projectTests?.findsGradle == true || build?.findsGradle == true) probe(GradleWrapper.searchCommand(projectPath)).output else ""
@@ -166,13 +202,20 @@ class ApkWorkflowRunner(
     }
 
     /** Runs the command and returns the evidence, or null if the result cannot be reused later. */
-    private suspend fun execute(command: String, note: String, shown: String = command): Pair<StageEvidence?, RemoteResult> {
+    private suspend fun execute(command: String, note: String, shown: String = command, beforeApks: Map<String, String> = emptyMap()): Pair<StageEvidence?, RemoteResult> {
         begin(stage, note)
         val before = inputs
-        val result = host.execute(command, AndroidSdk.prepare(command), shown)
-            .also { ran -> GradleWrapper.denied(command, ran.exitCode, ran.output + ran.errors)?.let { blockedWrapper = it } }.orEnd()
+        val recovered = recoveredResult
+        val result = if (recovered != null) recovered.also { recoveredResult = null } else {
+            confirmedEnd = false
+            val job = ApkCheckpoint(UUID.randomUUID().toString(), stage, test, apkIdentity(command), inputs.sources, inputs.surroundings, inputs.unknown == null, beforeApks)
+            host.checkpoint(job)
+            host.executeOwned(command, AndroidSdk.prepare(command), shown, job, resume = false)
+        }
+        confirmedEnd = result.exitCode != null
+        result.also { ran -> GradleWrapper.denied(command, ran.exitCode, ran.output + ran.errors)?.let { blockedWrapper = it } }.orEnd()
         inputs = fingerprint()
-        if (before.sources != inputs.sources) {
+        if (recovered != null && !recovery!!.matches(inputs) || before.sources != inputs.sources) {
             throw StageEnd(StageStatus.FAILED, "Sources changed while this ran, so the result does not count. Try again.", result.output)
         }
         val reusable = before == inputs && inputs.unknown == null
@@ -181,12 +224,24 @@ class ApkWorkflowRunner(
 
     /** Runs one test after the other and stops at the first that fails, because nothing is built then anyway. */
     private suspend fun runTests() {
+        if (recovery?.stage == ApkStage.BUILD) {
+            workflow.stages.filter { it.stage == ApkStage.TEST }.forEach { old ->
+                test = old.test
+                stage = ApkStage.TEST
+                set(StageStatus.REUSED, "Completed before the interruption")
+            }
+            test = ""
+            return
+        }
         stage = ApkStage.TEST
         if (planned.isEmpty()) return set(StageStatus.SKIPPED, "No tests are selected")
         val single = workflow.stages.count { it.stage == ApkStage.TEST } == 1 && workflow.stages.any { it.stage == ApkStage.TEST && it.test.isEmpty() }
+        var reachedRecovery = recovery == null
         for (next in planned) {
             test = if (single) "" else next.id
-            if (next.command == null) set(StageStatus.SKIPPED, next.skipped) else runTest(next, next.command)
+            if (recovery != null && test == recovery.test) reachedRecovery = true
+            if (!reachedRecovery) set(StageStatus.REUSED, "Completed before the interruption")
+            else if (next.command == null) set(StageStatus.SKIPPED, next.skipped) else runTest(next, next.command)
         }
         test = ""
     }
@@ -196,16 +251,17 @@ class ApkWorkflowRunner(
         begin(ApkStage.TEST)
         val known = evidence.tests[id]
         val outdated = if (known == null) "No earlier result" else known.outdated(command, inputs)
-        if (outdated == null) return set(StageStatus.REUSED, "Nothing changed since they passed")
+        if (outdated == null && recoveredResult == null) return set(StageStatus.REUSED, "Nothing changed since they passed")
         save(evidence.copy(tests = evidence.tests - id))
         val attempted = inputs.revision
         val (proof, result) = try {
-            execute(command, outdated, planned.shown)
+            execute(command, outdated.orEmpty(), planned.shown)
         } catch (end: StageEnd) {
             if (end.status == StageStatus.FAILED) save(evidence.copy(failedTests = attempted))
             throw if (end.status == StageStatus.FAILED && end.message.isNullOrEmpty()) StageEnd(end.status, planned.hint, end.output) else end
         }
         save(evidence.copy(tests = if (proof == null) evidence.tests else evidence.tests + (id to proof), failedTests = null))
+        host.checkpoint(null)
         set(StageStatus.PASSED, reuseNote(proof), result.output)
     }
 
@@ -214,24 +270,25 @@ class ApkWorkflowRunner(
 
     private suspend fun build(command: String): Map<String, String> {
         begin(ApkStage.BUILD)
-        val before = apks()
+        val before = if (recoveredResult != null) recovery!!.beforeApks else apks()
         val known = evidence.build
         val outdated = when {
             known == null -> "No earlier result"
             else -> known.outdated(command, inputs) ?: "The APK is missing or changed".takeUnless { unchanged(before) }
         }
-        if (outdated == null) {
+        if (outdated == null && recoveredResult == null) {
             set(StageStatus.REUSED, "Nothing changed since this build")
             return before
         }
         save(evidence.copy(build = null, apks = emptyMap()))
-        val (proof, result) = execute(command, outdated)
+        val (proof, result) = execute(command, outdated.orEmpty(), beforeApks = before)
         val after = apks()
         save(evidence.copy(build = proof, apks = if (proof == null) emptyMap() else after))
         // Gradle leaves an APK alone that already matches. Any other untouched APK may come from an earlier commit.
         val written = after.filter { (path, sha256) -> before[path] != sha256 || GradleWrapper.builds(command, path) }.values
         inputs.revision?.let { save(evidence.withRevision(written, it)) }
         val untouched = after.isNotEmpty() && after == before
+        host.checkpoint(null)
         set(StageStatus.PASSED, if (untouched) "The APK is the same as before" else reuseNote(proof), result.output)
         return after
     }

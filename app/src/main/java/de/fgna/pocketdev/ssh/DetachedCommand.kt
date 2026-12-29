@@ -18,23 +18,27 @@ internal class DetachedCommand(
     private val commandId: String,
     private val patienceMs: Long = 30 * 60_000L,
     private val retryDelaysMs: List<Long> = listOf(2_000L, 5_000L, 10_000L, 15_000L, 30_000L),
+    private val jobId: String = UUID.randomUUID().toString(),
+    private val resumeOnly: Boolean = false,
+    private val answered: Int = 0,
+    private val onAnswered: (Int) -> Unit = {},
     /** Runs a script over a new connection. Without an ID it is a short request that Stop does not reach. */
     private val connect: (script: String, commandId: String?) -> Flow<CommandEvent>,
 ) {
-    private val job = UUID.randomUUID().toString()
+    init { require(runCatching { UUID.fromString(jobId).toString() == jobId }.getOrDefault(false)) }
 
     fun execute(command: String, loginShell: Boolean, fish: Boolean = false): Flow<CommandEvent> = flow {
         val script = RemoteShellCommand.build(command, loginShell, interactiveSudo = true, fish)
         val stop = SshjCommandExecutor.holdDetached(commandId)
         try {
             var started = false
-            var answeredPrompts = 0
+            var answeredPrompts = answered
             var lostAt = 0L
             var losses = 0
             while (true) {
                 var end: CommandEvent = CommandEvent.ConnectionFailed("The connection ended")
                 var connectedAt: Long? = null
-                connect(followScript(script, answeredPrompts, again = started), commandId).collect { event ->
+                connect(followScript(script, answeredPrompts, again = started || resumeOnly), commandId).collect { event ->
                     when (event) {
                         CommandEvent.Connecting -> if (!started) emit(event)
                         CommandEvent.Connected -> {
@@ -47,6 +51,7 @@ internal class DetachedCommand(
                         }
                         is CommandEvent.SudoPasswordSubmitted -> {
                             answeredPrompts++
+                            onAnswered(answeredPrompts)
                             emit(event)
                         }
                         is CommandEvent.Completed, is CommandEvent.ConnectionFailed, is CommandEvent.HostKeyTrustRequired -> end = event
@@ -102,18 +107,24 @@ internal class DetachedCommand(
     private fun now() = System.nanoTime() / 1_000_000
 
     private fun followScript(command: String, answeredPrompts: Int, again: Boolean) =
-        sh(FOLLOW, job, answeredPrompts.toString(), if (again) "again" else "first", command)
+        sh(FOLLOW, jobId, answeredPrompts.toString(), if (again) "again" else "first", command)
 
-    private fun stopScript() = sh(STOP, job)
+    private fun stopScript() = sh(STOP, jobId)
 
     /** The user's shell may be anything, so only quoting is left to it. */
     private fun sh(script: String, vararg arguments: String) = RemoteShellCommand.posix(script, "pocketdev", *arguments)
 
-    private companion object {
-        const val MAY_RUN = "The command may still be running on the server."
-        const val STABLE_MS = 60_000L
-        const val STOP_ATTEMPTS = 3
-        const val REPLAY_BYTES = 64 * 1024
+    companion object {
+        /** An interrupted job is gone, and nothing was started in its place. */
+        const val UNAVAILABLE = "unavailable or expired. No command was started."
+
+        /** The command did start, but something ended it, such as the server when its memory was full. */
+        const val NO_RESULT = "the command ended on the server without a result."
+
+        private const val MAY_RUN = "The command may still be running on the server."
+        private const val STABLE_MS = 60_000L
+        private const val STOP_ATTEMPTS = 3
+        private const val REPLAY_BYTES = 64 * 1024
 
         private fun shell(template: String) = template.trimIndent().replace("@", "$")
 
@@ -125,8 +136,9 @@ internal class DetachedCommand(
             umask 077
             # The process may be gone and its number taken by another one.
             running() {
-              [ ! -e "@dir/exit" ] && kill -0 "@pid" 2>/dev/null &&
-                case "@(ps -A -o pid= -o args= | while read -r p args; do [ "@p" != "@pid" ] || printf '%s\n' "@args"; done)" in *"@dir"*) true ;; *) false ;; esac
+              [ ! -e "@dir/exit" ] && kill -0 "@pid" 2>/dev/null || return 1
+              # A ps without these options says nothing about the process.
+              case "@(ps -p "@pid" -o args= 2>/dev/null)" in ''|*"@dir"*) true ;; *) false ;; esac
             }
             group() { kill -s "@1" -- "-@pid" 2>/dev/null; }
             pause=0.3
@@ -164,7 +176,11 @@ internal class DetachedCommand(
             answered="@2" again="@3" command="@4" shell="@{SHELL:-/bin/sh}"
             case "@shell" in */fish) shell=bash ;; esac
             quiet() { "__ALL__" 3<&- 4<&- </dev/null >/dev/null 2>&1; }
-            if mkdir -p "@jobs" 2>/dev/null && mkdir "@dir" 2>/dev/null; then
+            if [ "@again" = again ] && { [ ! -s "@dir/pid" ] || [ ! -f "@dir/out" ] || [ ! -f "@dir/err" ] || [ -e "@dir/direct" ]; }; then
+              echo 'PocketDev cannot attach to this command again. Its result is unknown. The job is $UNAVAILABLE' >&2
+              exit 1
+            fi
+            if [ "@again" = first ] && mkdir -p "@jobs" 2>/dev/null && mkdir "@dir" 2>/dev/null; then
               find "@jobs" -mindepth 2 -maxdepth 2 -name exit -mmin +60 2>/dev/null | while IFS= read -r old; do rm -rf "@{old%/exit}"; done
               if setsid -f true 2>/dev/null && mkfifo "@dir/in"; then
                 : > "@dir/out"; : > "@dir/err"
@@ -190,7 +206,9 @@ internal class DetachedCommand(
             trap 'group INT' INT
             trap 'group TERM; quiet setsid -f sh -c __REAP__ pocketdev-reap "@dir" "@pid"' TERM
             input=
+            mine=
             if running; then
+              mine=1
               exec 4<&0
               cat <&4 2>/dev/null > "@dir/in" &
               input="@!"
@@ -207,7 +225,8 @@ internal class DetachedCommand(
             fi
             while :; do
               over=
-              if [ -e "@dir/exit" ] || ! kill -0 "@pid" 2>/dev/null; then over=1; fi
+              # Whose process it is was checked above. This runs all the time, so it must stay cheap.
+              if [ -e "@dir/exit" ] || [ -z "@mine" ] || ! kill -0 "@pid" 2>/dev/null; then over=1; fi
               next="@(size "@dir/out")"
               [ "@next" -le "@out" ] || tail -c "+@((out + 1))" "@dir/out" | head -c "@((next - out))"
               out="@next"
@@ -219,7 +238,7 @@ internal class DetachedCommand(
             done
             [ -z "@input" ] || kill "@input" 2>/dev/null
             if [ ! -e "@dir/exit" ]; then
-              echo 'PocketDev: the command ended on the server without a result.' >&2
+              echo 'PocketDev: $NO_RESULT' >&2
               exit 137
             fi
             exit "@(cat "@dir/exit")"
