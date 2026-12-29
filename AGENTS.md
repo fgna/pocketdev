@@ -112,7 +112,7 @@ The user should be able to see what is being shared before leaving PocketDev for
 
 Use GitHub issues for concrete backlog work, and create the issue before the work starts. Keep focused branches and PRs.
 
-Tests verify, the owner validates. Required checks must be green before a merge, and then the implementation issue is closed. Only a big new feature adds one question for the owner, "is it what you wanted?", to the open acceptance issue of this repository. The owner gets no device checklists and no regression checks; a missing test is work for the author of the change. If code, security, tests or a required review remain unresolved, the implementation issue stays open.
+Tests verify, the owner validates. Required checks must be green before a merge, and then the implementation issue is closed. Only a big new feature asks the owner one question, whether it meets the intended use: as the only `- [ ]` line under `## Owner question` in the description of its pull request, see [Owner checks](docs/owner-checks.md). Open issues are only work that someone can do. Do not create or reopen an issue to collect questions, outcomes or checks. An approval or action that work needs from the owner stays in its open issue as an explicit blocker. The owner gets no device checklists and no regression checks; a missing test is work for the author of the change. If code, security, tests or a required review remain unresolved, the implementation issue stays open.
 
 This repository is public. Do not name or link private repositories, hosts, accounts or paths in code, tests, documents or pictures. Use sample names such as `example/weather-app`.
 

@@ -406,14 +406,7 @@ private fun PocketDevInteractiveApp(
                 vm = transfers,
             )
         } else if (showNightshift) {
-            NightshiftScreen(nightshift, nightshiftState, state.projects.gitHubRepositories(), ::navigate) { steps ->
-                val project = state.projects.firstOrNull { it.provider == GitProvider.GitHub && it.githubRepository.equals(steps.repository, ignoreCase = true) }
-                if (project != null) {
-                    vm.selectProject(project.id)
-                    showNightshift = false
-                    acceptanceProjectId = project.id
-                } else open(context, "https://github.com/${steps.repository}/issues/${steps.number}")
-            }
+            NightshiftScreen(nightshift, nightshiftState, state.projects.gitHubRepositories(), ::navigate)
         } else if (showOverview) {
             fun leaveFor(open: () -> Unit) {
                 open()

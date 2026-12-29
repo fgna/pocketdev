@@ -47,7 +47,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.ConscryptMode
 import org.robolectric.annotation.GraphicsMode
 
-/** Real SSH and Git. GitHub is a stand-in for gh that keeps one issue in files. */
+/** Real SSH and Git. GitHub is a stand-in for gh that keeps one closed issue in files. */
 @OptIn(ExperimentalTestApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w411dp-h914dp-420dpi")
@@ -93,10 +93,15 @@ class AcceptanceTest {
     private val LocalSshd.issue get() = File(home, "hub/body")
     private val LocalSshd.comments get() = File(home, "hub/comments")
 
-    private fun LocalSshd.publish() = File(home, "hub/list").writeText(JSONArray(listOf(
-        JSONObject().put("number", 9).put("title", "Acceptance: device checks").put("body", issue.readText()),
-        JSONObject().put("number", 8).put("title", "Guide acceptance from issues").put("body", "- [ ] not a register"),
-    )).toString(1))
+    private fun record(number: Int, title: String, body: String, vararg more: Pair<String, Any?>) = JSONObject()
+        .put("number", number).put("title", title).put("body", body).put("state", "closed").put("state_reason", "completed").put("author_association", "OWNER").put("pr", false).put("merged", JSONObject.NULL)
+        .apply { more.forEach { (name, value) -> put(name, value ?: JSONObject.NULL) } }
+
+    private fun LocalSshd.publish() {
+        File(home, "hub/old").writeText(JSONArray(listOf(record(171, "Acceptance: are the new features what you wanted?", issue.readText(), "state_reason" to "not_planned"))).toString(1))
+        // The search also finds what only mentions the section.
+        File(home, "hub/list").writeText(JSONArray(listOf(record(8, "Guide the Owner question", "It says Owner question.\n- [ ] not a question"))).toString(1))
+    }
 
     private fun withProject(block: (LocalSshd) -> Unit) = LocalSshd().use { sshd ->
         SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
@@ -111,13 +116,14 @@ class AcceptanceTest {
                 """
                 #!/bin/bash
                 cd ~/hub; echo "@*" >> log
-                file() { while [ "@1" != --body-file ]; do shift; done; echo "@2"; }
+                file() { while [ "@1" != -F ]; do shift; done; echo "@{2#body=?}"; }
                 case "@*" in
-                  "issue list"*) cat list ;;
-                  "issue view 9 "*comments*) cat comments ;;
-                  "issue view 9 "*) cat body; echo ;;
-                  "issue edit 9 "*) cat "@(file "@@")" > body ;;
-                  "issue comment 9 "*) cat "@(file "@@")" >> comments; [ ! -e drop ] || { rm drop; exit 1; } ;;
+                  *search/issues*is:issue*|*search/issues*is:pull-request*) cat list ;;
+                  *issues/171/comments?per_page*) cat comments ;;
+                  *issues/171/comments*) cat "@(file "@@")" >> comments; [ ! -e drop ] || { rm drop; exit 1; } ;;
+                  "api -X PATCH "*issues/171" "*) cat "@(file "@@")" > body ;;
+                  *issues/171*state_reason*) cat old ;;
+                  *issues/171" "*) cat body; echo ;;
                   *) exit 1 ;;
                 esac
                 """.trimIndent().replace("@@", "\u0001").replace("@", "$").replace("\u0001", "$@") + "\n",
@@ -125,7 +131,7 @@ class AcceptanceTest {
             setExecutable(true, false)
         }
         sshd.shell("git init -q --bare -b main app.git; git clone -q app.git app 2>/dev/null; cd app; git checkout -q -b main; echo a > a; git add -A; git commit -q -m 'Merge pull request #1 from me/one'; git push -q origin main; cd ..; git clone -q app.git other; cd other; echo b > b; git add -A; git commit -q -m 'Second change (#2)'; git push -q origin main")
-        ProjectConfigRepository(app).upsert(ProjectConfig("app", "${sshd.home}/app", "", "", id = "app", githubRepository = "me/app"))
+        ProjectConfigRepository(app).upsert(ProjectConfig("app", "${sshd.home}/app", "", "", id = "app", githubRepository = "fgna/pocketdev"))
         vm = AcceptanceViewModel(app)
         block(sshd)
     }
@@ -135,15 +141,25 @@ class AcceptanceTest {
         await { !state.loading }
     }
 
-    /** Written by leave_steps in server/nightshift. */
-    @Test fun stepsLeftByNightshiftAreOwnerChecks() {
-        val body = "Nightshift merged these changes.\n\n### From #17\n- [ ] Register the app with the service\n\n### From #21\n- [x] Done\n- [ ] Add the key"
-        val json = com.google.gson.JsonArray().apply {
-            add(com.google.gson.JsonObject().apply { addProperty("number", 19); addProperty("title", "Acceptance: steps left for you"); addProperty("body", body) })
-        }.toString()
-        val items = AcceptanceIssue.parse(json).single().items
-        assertEquals(listOf("Register the app with the service", "Add the key"), items.map { it.text })
-        assertEquals(listOf(setOf(17), setOf(21)), items.map { it.references })
+    /** #424: only finished work asks, once, and only what its own section says. */
+    @Test fun finishedDeliveriesAskOneQuestion() {
+        val question = "What changed.\r\n\r\n## Owner question\r\n\r\n- [ ] **Search:** do you find a project faster?\r\n- [ ] A second one\r\n\r\n## Tests\r\n- [ ] Install it and check everything"
+        fun parse(vararg records: JSONObject, repository: String = "example/weather-app") = AcceptanceIssue.parse(JSONArray(records.toList()).toString(), repository)
+        val found = parse(record(12, "Search", question), record(14, "Search", question, "pr" to true, "merged" to "2026-12-01T00:00:00Z", "state_reason" to null))
+        assertEquals(listOf(14, 12), found.map { it.number })
+        assertEquals("do you find a project faster?", found[0].items.single().text)
+        assertTrue("a version before the merge is recognized", 14 in found[0].items.single().references)
+        for (silent in listOf(
+            record(12, "Open", question, "state" to "open"), record(12, "Dropped", question, "state_reason" to "not_planned"),
+            record(12, "Not merged", question, "pr" to true), record(12, "Stranger", question, "author_association" to "NONE"),
+            record(12, "Answered", question.replaceFirst("[ ]", "[x]")), record(12, "Acceptance: old register", "## Checks\n- [ ] Rotate the phone"),
+            // Only the one list that was never answered moves over, and only in its own repository.
+            record(171, "Acceptance: are the new features what you wanted?", "### From #1\n- [ ] Is it?"), record(12, "Empty", ""),
+        )) assertEquals(silent.toString(), emptyList<AcceptanceIssue>(), parse(silent))
+        val old = "### From #191\n- [ ] **Overview:** clear?\n### From #209\n- [x] **Get APK:** enough?\n### From #207\n- [ ] **Layout:** quick?"
+        assertEquals(listOf("Overview", "Layout"), parse(record(171, "Old", old, "state_reason" to "not_planned"), repository = "fgna/pocketdev").single().items.map { it.title })
+        assertEquals("not as long as it is open", 0, parse(record(171, "Old", old, "state" to "open"), repository = "fgna/pocketdev").size)
+        assertEquals(0, parse(record(154, "Acceptance: owner checks", old), repository = "fgna/pocketdev").size)
     }
 
     @Test fun resultsReachTheIssueOnlyAsReviewed() = withProject { sshd ->
@@ -188,7 +204,7 @@ class AcceptanceTest {
         assertTrue(text, text.startsWith("## Owner checks: server checkout ${head.take(7)}\n\nPassed: 1 · Failed: 1 · Skipped: 1 · Time by hand: "))
         assertTrue(text, "- Passed: Device checks › Setup — fine\n- Failed: Device checks › Rotate the phone; the text stays — lost after turning, password=<redacted>\n- Skipped: From #1 › Setup" in text)
         val defect = state.session!!.defect(state.answered.single { it.verdict == Verdict.FAILED })
-        assertTrue(defect.body, "Found while checking #9 with: server checkout" in defect.body && "hunter2" !in defect.body)
+        assertTrue(defect.body, "Asked in #171, tested with: server checkout" in defect.body && "hunter2" !in defect.body)
         assertEquals("nothing was written before", body to "", sshd.issue.readText() to sshd.comments.readText())
 
         // The answer to the comment is lost. Repeating must not add it twice.
@@ -198,7 +214,7 @@ class AcceptanceTest {
         assertEquals(3, state.answered.size)
         load { vm.save("app") }
         assertNull(state.error)
-        assertEquals("Saved to #9", state.message)
+        assertEquals("Saved to #171", state.message)
         assertEquals(body.replaceFirst("- [ ] **Setup", "- [x] **Setup"), sshd.issue.readText().trimEnd())
         assertEquals(1, Regex("## Owner checks").findAll(sshd.comments.readText()).count())
         assertTrue(sshd.comments.readText().startsWith(text))
@@ -209,7 +225,7 @@ class AcceptanceTest {
         load { vm.refresh("app") }
         vm.open("app", state.next(state.issues.single())!!)
         vm.answer("app", Verdict.PASSED)
-        vm.review("app", 9)
+        vm.review("app", 171)
         val changed = body.replace("a fresh install", "any install")
         sshd.issue.writeText(changed)
         load { vm.save("app") }
@@ -272,7 +288,7 @@ class AcceptanceTest {
             waitFor("Draft issue")
             picture("6-owner-review")
             press("Post comment and tick 1")
-            waitFor("Saved to #9")
+            waitFor("Saved to #171")
             assertTrue("- [x] **Setup" in sshd.issue.readText())
         }
     }

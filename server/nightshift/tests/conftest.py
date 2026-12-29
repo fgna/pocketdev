@@ -138,13 +138,6 @@ class FakeGitHub(GitHub):
     def comment(self, slug, n, body): self.said.append((n, body))
     def delete_branch(self, slug, branch): sh(f"git branch -D {branch}", self.remote)
     def labels(self, n): return [label["name"] for label in self.items[n]["labels"]]
-    def write_issue(self, slug, n, title, body):
-        if not n:
-            n = 200 + len(self.items)
-            self.add(n)
-            self.items[n]["labels"] = []
-        self.items[n].update(title=title, body=body)
-
     def touch(self, n):
         self.changes += 1
         self.items[n]["updated_at"] = f"2026-12-02T00:00:00.{self.changes:06d}Z"

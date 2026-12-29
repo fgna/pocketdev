@@ -49,7 +49,7 @@ data class ProjectAcceptance(
     val outdated get() = answered.isNotEmpty() && session!!.version != version
 }
 
-/** Guides through the open checks of the acceptance issues. Nothing is written to GitHub before the owner has read it. */
+/** Guides through the open questions of finished deliveries. Nothing is written to GitHub before the owner has read it. */
 class AcceptanceViewModel(application: Application) : AndroidViewModel(application) {
     private val connection = ProjectConnection(application, SshjCommandExecutor())
     private val evidence = ApkEvidenceStore(application)
@@ -91,7 +91,7 @@ class AcceptanceViewModel(application: Application) : AndroidViewModel(applicati
         val known = evidence.load(target.profile, target.project)
         val installed = withContext(Dispatchers.IO) { InstalledPackage.read(getApplication(), known.packageOf(target.project.apkPath)) }
         val origin = (installed as? InstalledApp.Found)?.sha256?.let { known.revisions[it] }
-        val answer = checkNotNull(AcceptanceScripts.parse(read(target, AcceptanceScripts.load(target.project.remotePath, repository, origin?.commit)))) {
+        val answer = checkNotNull(AcceptanceScripts.parse(read(target, AcceptanceScripts.load(target.project.remotePath, repository, origin?.commit)), repository)) {
             "The answer of GitHub was not understood."
         }
         val unknown = installed is InstalledApp.Found && origin == null

@@ -1,18 +1,23 @@
 # Owner checks
 
-Some things only a person can check, for example on the phone. PocketDev goes through them one by one: open **⋮ → Owner checks** in a project.
+Tests verify, the owner validates: is a big new feature what you wanted? PocketDev asks this after the feature is finished. Open **⋮ → Owner checks** in a project.
 
-## Where they come from
+## Where the questions come from
 
-From open GitHub issues whose title starts with `Acceptance:` or with a tag such as `[MVP Acceptance]`. Every unticked line is a check:
+From finished work only: completed issues and merged pull requests of people who can write to the repository. Their description has a section with this name and one question:
 
 ```markdown
-### From #178
-- [ ] **Pull main:** tap it in a subfolder. The project folder opens and `main` is up to date.
-- [ ] **Totals:** the sums are right. Covered by check `unit`.
+## Owner question
+
+- [ ] **Search:** do you find a project faster than before?
 ```
 
-[Nightshift](nightshift.md) uses this too: what only you can do after one of its merges is in `Acceptance: steps left for you`.
+- Only the first question of the section counts. A ticked one is answered and not asked again.
+- Open issues are work and never ask anything here. No issue is created or reopened to keep a question.
+- A question is about the intended use. Installing, testing, a release or setting up an account does not belong here. What blocks the work belongs into its open issue.
+- What only you can do after a merge of [Nightshift](nightshift.md), such as registering an app, is on the Nightshift page.
+
+Older issues with a title such as `Acceptance: …` are not read any more. The only exception are the five questions in #171 of PocketDev itself, which stay until they are answered.
 
 `gh` has to be signed in on the server. Forgejo is not supported.
 
@@ -22,13 +27,13 @@ The top line names what you are testing: the app on this phone if it was built w
 
 Not offered are
 
-- checks of a pull request that is merged, but not in this version yet,
+- questions of a pull request that is merged, but not in this version yet,
 - checks that say `Covered by check` with the id of a [check before merge](checks-before-merge.md), if that check passed on exactly the files of this version.
 
 ## Going through
 
 Answer **Passed**, **Failed** or **Skip**, with a note if you like. Answers stay on the phone until you save them, so you can stop and continue later. When you install another version, save or discard the earlier answers first.
 
-**Review results** shows the comment for the issue, with the version, all answers and the time you needed. You can edit it. Only **Post comment** writes to GitHub: it adds the comment and ticks what passed. Failed and skipped checks stay open. If a check you passed was changed on GitHub meanwhile, nothing is saved.
+**Review results** shows the comment for the finished issue or pull request, with the version, all answers and the time you needed. You can edit it. Only **Post comment** writes to GitHub: it adds the comment and ticks what passed. Failed and skipped questions stay open for a later version, but the issue itself stays closed. If a check you passed was changed on GitHub meanwhile, nothing is saved.
 
-For a failed check, **Draft issue** prepares a new issue that links to the acceptance issue. It holds the check and your note, but no output or logs. You send it yourself in the browser.
+For a failed check, **Draft issue** prepares a normal new issue that links to the question. It holds the question, your note and an acceptance criterion, but no output or logs. You send it yourself in the browser.

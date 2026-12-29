@@ -19,7 +19,7 @@ from nightshift.agents import sandbox_problem
 from nightshift.config import SUBSCRIPTIONS
 from nightshift.control import run_active
 from nightshift.github import GitHubError, has_label
-from nightshift.item import CLOSES, MARKER, WARNING, close_merged, leave_steps, own_steps, trusted
+from nightshift.item import CLOSES, MARKER, WARNING, close_merged, left_for_owner, trusted
 from nightshift.quota import WEEK, Quota, choice, choose, choose_models, choose_reset
 from nightshift.records import record, records, results, share
 
@@ -103,7 +103,7 @@ class Board:
         if cached and not fresh and time.monotonic() - cached[0] < CACHE_SECONDS:
             return self.settled(slug, *cached[1:])
         opened, closed = self.gh.open_items(slug), []
-        for label in (f"{self.cfg.label}-merged", f"{self.cfg.label}-stopped"):  # stopped: merged by the owner
+        for label in (f"{self.cfg.label}-merged", f"{self.cfg.label}-stopped", f"{self.cfg.label}-left"):  # stopped: merged by the owner
             for item in self.gh.closed_items(slug, label):
                 pull = item.get("pull_request")
                 done = pull.get("merged_at") if pull else item.get("state_reason") == "completed"
@@ -151,9 +151,9 @@ class Board:
         def load(slug: str) -> list[dict]:
             try:
                 opened, closed = self.fetch(slug, fresh or active)  # follow the backlog as well as the run
-                issue = own_steps(opened)
-                if count := len(re.findall(r"^- \[ \] ", issue["body"] or "", re.M)) if issue else 0:
-                    left.append({"repo": slug, "number": issue["number"], "count": count})
+                for number in [i["number"] for i in closed if has_label(i, f"{self.cfg.label}-left")]:
+                    row = last.get((slug, number), {})
+                    left.append({"repo": slug, "number": number, "pull": row.get("pull") or number, "steps": row.get("steps", [])})
                 return cards(self.cfg, slug, opened, closed, last | {key: current[key] for key in running}, running)
             except GitHubError as exc:
                 errors.append(str(exc))
@@ -177,7 +177,7 @@ class Board:
             run = {"active": active, "status": self.status(active, waiting), "id": state.get("id", ""),
                    "stop_after_pr": active and state.get("stop_after_pr", False)}
         return {"version": PAGE.parents[1].name, "cards": found, "errors": list(dict.fromkeys(errors)), "queue_revision": revision,
-                "steps": sorted(left, key=lambda s: s["repo"]),
+                "steps": sorted(left, key=lambda s: (s["repo"], s["number"])),
                 "repos": list(self.cfg.repos), "manual": [slug for slug, repo in self.cfg.repos.items() if not repo.merge],
                 "quota": self.quota.overview(),
                 "roles": choice(self.cfg, self.data), "nightly": control.nightly(self.data),
@@ -290,6 +290,9 @@ class Board:
             raise ValueError("This repository is not configured.")
         item = self.gh.issue(slug, number)
         labels = {label["name"] for label in item["labels"]}
+        if item["state"] != "open" and f"{self.cfg.label}-left" in labels:  # the owner has done the steps
+            self.gh.remove_label(slug, number, f"{self.cfg.label}-left")
+            return self.changed(slug, number)
         if item["state"] != "open" or self.cfg.label in labels or f"{self.cfg.label}-stopped" not in labels:
             raise ValueError("This item is no longer stopped. Refresh the board.")
         self.gh.remove_label(slug, number, f"{self.cfg.label}-stopped")
@@ -316,10 +319,12 @@ class Board:
         self.gh.merge(slug, row["pull"], row["head"], f"{pull['title']} (#{row['pull']})")
         record(self.data, slug, {"number": number}, "merged", **{
             k: row[k] for k in ("pull", "head", "implementer", "reviewer", "model", "effort", "used", "short",
-                                "corrections", "minutes") if k in row})
-        close_merged(self.gh, self.cfg.label, slug, number, pull["head"]["ref"])
+                                "corrections", "minutes", "steps") if k in row})
+        steps = row.get("steps", [])
+        close_merged(self.gh, self.cfg.label, slug, number, pull["head"]["ref"], steps)
         self.changed(slug, number)
-        leave_steps(self.gh, slug, row["pull"], row.get("steps", []))
+        if steps:
+            self.gh.comment(slug, row["pull"], f"**Merged by the owner.**\n{left_for_owner(steps)}\n{MARKER}")
 
     def changed(self, slug: str, number: int) -> None:
         self.known[slug, number] = dict(self.gh.issue(slug, number))
