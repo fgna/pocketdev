@@ -62,7 +62,7 @@ data class ServerPart(val commit: String?)
  * [missing] counts the commits of main that the checkout does not have. [server] is null if no part of the project runs on the server.
  * With [appFolder], new commits do not always need a new APK.
  */
-data class ProjectSteps(val sync: Step, val build: Step, val install: Step, val missing: Int = 0, val server: Step? = null, val appFolder: Boolean = false, val branch: OwnBranch? = null) {
+data class ProjectSteps(val sync: Step, val build: Step, val install: Step, val missing: Int = 0, val server: Step? = null, val appFolder: Boolean = false, val branch: OwnBranch? = null, val testsFailed: Boolean = false) {
     val status: OverviewStatus
         get() = when {
             sync.state == StepState.BLOCKED -> OverviewStatus.BLOCKED
@@ -102,7 +102,11 @@ data class ProjectSteps(val sync: Step, val build: Step, val install: Step, val 
                 val unknown = Step(StepState.UNKNOWN, "Not compared")
                 return ProjectSteps(sync, unknown, unknown, server = running)
             }
-            return ProjectSteps(sync, build(probe, apkPath, evidence), install(probe, evidence, installed), probe.behind, running, probe.appFolder.isNotEmpty(), branch)
+            val testsFailed = evidence.failedTests?.let { failed ->
+                failed.commit == probe.head && probe.behind == 0 && failed.clean == !probe.dirty &&
+                    (failed.clean || failed.edits != null && failed.edits == probe.edits)
+            } == true
+            return ProjectSteps(sync, build(probe, apkPath, evidence), install(probe, evidence, installed), probe.behind, running, probe.appFolder.isNotEmpty(), branch, testsFailed)
         }
 
         private fun branch(probe: ProjectProbe): OwnBranch? {
@@ -265,6 +269,7 @@ data class ProjectOverview(
     fun suggestion(getApk: Boolean = android): Suggestion {
         val steps = steps.takeIf { error == null } ?: return Suggestion.NONE
         return when {
+            steps.testsFailed -> Suggestion.NONE
             steps.branch != null -> steps.branch.next
             steps.sync.state != StepState.PENDING && steps.sync.state != StepState.CURRENT -> Suggestion.NONE
             steps.server != null && steps.server.state != StepState.CURRENT -> Suggestion.UPDATE_SERVER
@@ -281,6 +286,7 @@ data class ProjectOverview(
      * What was just built needs no other build unless the check found something new.
      */
     fun suggestionAfterGetApk(installed: Boolean?): Suggestion {
+        if (steps?.testsFailed == true) return Suggestion.NONE
         val outdated = steps?.sync?.state == StepState.PENDING && !steps.appFolder || steps?.build?.state == StepState.PENDING
         val next = suggestion(getApk = true)
         return when {
