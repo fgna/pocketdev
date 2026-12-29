@@ -18,9 +18,30 @@ done
 [ -n "$SDK" ] || { echo "No Android SDK found. Set ANDROID_HOME." >&2; exit 1; }
 export ANDROID_HOME="$SDK"
 
-for tool in python3 git ssh-keygen keytool; do
+for tool in git ssh-keygen keytool; do
   command -v "$tool" >/dev/null || { echo "$tool is not installed." >&2; exit 1; }
 done
+# A PocketDev SSH command does not activate a virtual environment. Prefer the
+# explicitly configured interpreter, then the documented dedicated environment.
+VENV="${XDG_CACHE_HOME:-$HOME/.cache}/pocketdev/emulator-venv"
+PYTHON="${POCKETDEV_TEST_PYTHON:-}"
+if [ -z "$PYTHON" ]; then
+  if [ -x "$VENV/bin/python" ]; then PYTHON="$VENV/bin/python"; else PYTHON=python3; fi
+fi
+if ! command -v "$PYTHON" >/dev/null || ! "$PYTHON" -I - <<'PY'
+import os
+from playwright.sync_api import sync_playwright
+with sync_playwright() as playwright:
+    options = {"executable_path": os.environ["POCKETDEV_CHROMIUM"]} if os.environ.get("POCKETDEV_CHROMIUM") else {}
+    browser = playwright.chromium.launch(timeout=15000, **options)
+    browser.close()
+PY
+then
+  echo "Playwright Chromium is unavailable. Install it once with:" >&2
+  printf '  python3 -m venv %q\n  %q -m pip install playwright==1.62.0\n  %q -m playwright install chromium\n' "$VENV" "$VENV/bin/python" "$VENV/bin/python" >&2
+  echo "Or set POCKETDEV_TEST_PYTHON to an interpreter with Playwright and Chromium installed." >&2
+  exit 1
+fi
 if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
   echo "The emulator needs /dev/kvm. If it exists, allow it once with: sudo usermod -aG kvm \"\$USER\" and sign in again." >&2
   exit 1
@@ -34,4 +55,4 @@ fi
 
 echo "Building PocketDev"
 bash ./gradlew assembleDebug --quiet
-exec python3 -I emulator-tests/run.py --sdk "$SDK" --image "$IMAGE" --apk app/build/outputs/apk/debug/app-debug.apk "$@"
+exec "$PYTHON" -I emulator-tests/run.py --sdk "$SDK" --image "$IMAGE" --apk app/build/outputs/apk/debug/app-debug.apk "$@"
