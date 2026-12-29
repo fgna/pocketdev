@@ -299,6 +299,7 @@ class OverviewViewModel(application: Application) : AndroidViewModel(application
             pullRequestsUrl = web?.let { "$it/pulls" }, issuesUrl = web?.let { "$it/issues" },
             checkedAtMs = check?.atMs, error = problem, godot = probe?.godot,
             incomingPullRequests = probe?.incomingPullRequests.orEmpty(),
+            repository = project.githubRepository.takeIf { web != null },
         )
     }
 

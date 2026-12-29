@@ -116,6 +116,26 @@ class OverviewViewModelTest {
         assertEquals(Suggestion.GET_APK, suggestion())
     }
 
+    /** #447 */
+    @Test fun aMissingFolderIsOfferedForCloningUntilItExists() = LocalSshd().use { sshd ->
+        SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+        val projects = ProjectConfigRepository(app)
+        projects.upsert(project(sshd, "weather", "android-gradle").copy(githubRepository = "example/weather-app"))
+        projects.upsert(project(sshd, "notes", "docker-compose"))
+        val overview = OverviewViewModel(app)
+        val missing = overview.refreshed()
+        assertEquals("example/weather-app", missing.getValue("weather").repository)
+        assertEquals(Suggestion.CLONE, missing.getValue("weather").suggestion())
+        assertEquals(Suggestion.CLONE, missing.getValue("weather").suggestionAfterGetApk(true))
+        assertEquals(Suggestion.SET_FOLDER, missing.getValue("notes").suggestion())
+        checkout(sshd, "weather")
+        checkout(sshd, "notes")
+        val there = overview.refreshed()
+        assertEquals(Suggestion.GET_APK, there.getValue("weather").suggestion())
+        assertEquals(Suggestion.NONE, there.getValue("notes").suggestion())
+        assertFalse(there.values.any { it.folderMissing })
+    }
+
     @Test fun incomingPullRequestsRefreshWithTheStatusAndSurviveReadingTheCachedReport() = LocalSshd().use { sshd ->
         SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
         checkout(sshd, "weather")

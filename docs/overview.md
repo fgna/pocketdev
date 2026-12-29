@@ -8,6 +8,10 @@ The arrow next to a project shows everything that is known about it: server, sta
 
 Tap a project to open its tab, and use Back to return. Tabs stay open until PocketDev is restarted. A bold name means that something finished there since you last looked. **Get APK** opens the project and starts the [Get APK](get-apk.md) workflow. Installing always needs your confirmation. If a Test or Build command asks for confirmation, start it in the project.
 
+Without a project, the page offers **Add a project**, or **Set up a server** if there is none yet.
+
+**Search** at the top right finds a project by its name or repository, also among those that are up to date. It only looks through what is already known and starts no check. The cross or Back closes it and restores the page.
+
 The project says the same in one sentence below its name, for example **Latest APK is installed** or **2 new commits on main**. While something runs or after a failure, it says that instead. Tap it to see the server, the branch, the stages, the APK and **Refresh**. If the project is blocked or its status is unknown, the stages are shown without that.
 
 The output fills the page. What is used often is at the bottom, together with the command field: **Get APK**, **Pull main**, **Git status**, the project's own buttons and favorites. Swipe them sideways if there are more. The rest is in the **⋮** menu. Only the next useful action stands out: **Get APK**, **Open APK**, **Update server**, **Check branch**, **Push branch** or **Pull main**. If everything is current, none does.
@@ -63,6 +67,10 @@ The script runs with Bash in the project folder, after the new commits are there
 - The stage **Server** shows which commit runs there and how many newer ones main has. PocketDev remembers the commit when the command succeeds. An update without PocketDev is not noticed.
 
 If the project also has an app, enter its folder as **App folder**, for example `android`. Then only changes in this folder make the APK outdated, and new commits elsewhere do not ask for a new one. If the app is built from more than this folder, leave the field empty.
+
+## A missing project folder
+
+If the folder of a project does not exist on the server, the overview and the project offer two ways out. **Clone repository** creates it from the configured repository after you confirm the path; an existing folder is never overwritten. **Change folder** opens the project settings, for example if the path has a typo or the folder was moved. Without a configured repository, only this is offered. **Pull main** and **Get APK** return once the folder exists.
 
 ## When the state is unknown
 

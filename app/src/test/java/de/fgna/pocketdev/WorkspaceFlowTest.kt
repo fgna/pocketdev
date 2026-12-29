@@ -170,6 +170,23 @@ class WorkspaceFlowTest {
         }
     }
 
+    /** #447: the new folder is checked at once, so the old problem does not stay on the screen. */
+    @Test fun aMissingFolderIsChangedFromTheOverview(): Unit = LocalSshd().use { sshd ->
+        val project = File(sshd.home, "app").apply { mkdirs() }
+        SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+        ProjectConfigRepository(app).upsert(ProjectConfig("app", project.path + "-old", "", "", id = "app", actionProfileId = "docker-compose"))
+        ActivityScenario.launch(InteractiveMainActivity::class.java).use {
+            waitFor("The project folder does not exist on the server")
+            click("Change folder")
+            waitFor("Remote path")
+            field("Remote path").performScrollTo().performTextReplacement(project.path)
+            click("Save project")
+            waitFor("Not a Git checkout")
+            compose.onNodeWithText("Change folder").assertDoesNotExist()
+            compose.onNodeWithText("Pull main").assertExists()
+        }
+    }
+
     @Test fun projectCommandsUpdateDirectoryBranchAndStatus() = LocalSshd().use { sshd ->
         val project = File(sshd.home, "app").apply { mkdirs() }
         check(ProcessBuilder("git", "init", "-q", "-b", "main", project.path).start().waitFor() == 0)

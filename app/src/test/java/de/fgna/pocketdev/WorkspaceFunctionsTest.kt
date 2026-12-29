@@ -660,6 +660,32 @@ class WorkspaceFunctionsTest {
         vm.await("ready") { it.gitKeyStatus == GitKeyStatus.READY }
     }
 
+    @Test fun aMissingFolderIsClonedOnRequestWithoutRunningAnything() = LocalSshd().use { sshd ->
+        publish(sshd, "example/tool")
+        gitKey(sshd, "")
+        val path = "${sshd.home}/work/tool"
+        val vm = connect(sshd, ProjectConfig("tool", path, "", "", id = "tool", githubRepository = "example/tool"))
+        vm.await("key") { it.gitKeyStatus == GitKeyStatus.READY }
+        vm.setCommand("echo typed")
+        vm.offerProjectCreate("tool")
+        assertEquals("", vm.state.value.pendingProjectCreate?.command)
+        vm.dismissProjectCreate()
+        assertFalse(File(path).exists())
+        // What is already there is never overwritten.
+        val own = folder(sshd, "work/tool").resolve("own").apply { writeText("mine") }
+        vm.offerProjectCreate("tool")
+        vm.createPendingProject()
+        vm.await("refusal") { !it.command.running && it.command.exitCode != null }
+        assertNotEquals(0, vm.state.value.command.exitCode)
+        assertEquals("mine", own.readText())
+        assertTrue(File(path).deleteRecursively())
+        vm.offerProjectCreate("tool")
+        vm.createPendingProject()
+        vm.await("branch") { !it.command.running && it.currentGitBranch == "main" }
+        assertEquals("echo typed", vm.state.value.command.command)
+        assertFalse(vm.state.value.command.stdout.contains("typed"))
+    }
+
     @Test fun gitKeyWithoutPassphraseNeedsNoUnlock() = LocalSshd().use { sshd ->
         publish(sshd, "me/tool")
         gitKey(sshd, "")

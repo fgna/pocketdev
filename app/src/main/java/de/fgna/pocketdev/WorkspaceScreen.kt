@@ -68,6 +68,7 @@ import de.fgna.pocketdev.artifact.ArtifactDownloadHistory
 import de.fgna.pocketdev.overview.OverviewStatus
 import de.fgna.pocketdev.overview.ProjectOverview
 import de.fgna.pocketdev.overview.ProjectStatus
+import de.fgna.pocketdev.overview.MissingFolder
 import de.fgna.pocketdev.overview.ResolveBranch
 import de.fgna.pocketdev.overview.StatusSteps
 import de.fgna.pocketdev.overview.Suggestion
@@ -141,6 +142,8 @@ internal fun WorkspaceScreen(
     onStartWebPreview: (String) -> Unit = {},
     onPreviewUrl: (String) -> Unit = {},
     onStopWebPreview: () -> Unit = {},
+    onClone: () -> Unit = {},
+    onEdit: () -> Unit = {},
 ) {
     val profile = state.profile
     val project = state.project
@@ -331,19 +334,21 @@ internal fun WorkspaceScreen(
                                 ) {
                                     if (recovery != null) SuggestedButton(true, onClick = onGetApk, enabled = !busy && (recovery.problem != null || canConnect)) { Text(recovery.action) }
                                     if (recovery == null) {
+                                        val missing = status?.folderMissing == true
+                                        if (status != null && missing && !status.checking) MissingFolder(status, onClone, onEdit, canConnect && !busy)
                                         if (status != null) ResolveBranch(status, onPrepare, canConnect && !busy)
-                                        if (project.serverUpdate.isNotBlank() || status?.steps?.server != null) SuggestedButton(suggestion == Suggestion.UPDATE_SERVER, onClick = onUpdateServer, enabled = canConnect && !busy) { Text("Update server") }
+                                        if (!missing && (project.serverUpdate.isNotBlank() || status?.steps?.server != null)) SuggestedButton(suggestion == Suggestion.UPDATE_SERVER, onClick = onUpdateServer, enabled = canConnect && !busy) { Text("Update server") }
                                         if (android && (!settled || details)) artifact.localPath?.let { path ->
                                             SuggestedButton(suggestion == Suggestion.INSTALL, onClick = { onOpenArtifact(path) }, enabled = !artifact.downloading) { Text("Open APK") }
                                         }
-                                        if (offersApk) SuggestedButton(
+                                        if (offersApk && !missing) SuggestedButton(
                                             suggestion == Suggestion.GET_APK || suggestion == Suggestion.INSTALL && artifact.localPath == null,
                                             onClick = startGetApk, enabled = canConnect && !busy,
                                         ) { Text("Get APK") }
                                         status?.steps?.branch?.takeIf { it.next == suggestion && it.next != Suggestion.PULL }?.let { branch ->
                                             SuggestedButton(true, onClick = { onBranch(project.id, branch) }, enabled = canConnect && !busy) { Text(branch.next.branchLabel) }
                                         }
-                                        SuggestedButton(suggestion == Suggestion.PULL, onClick = onPullMain, enabled = !busy && state.hasStoredSecret) { Text("Pull main") }
+                                        if (!missing) SuggestedButton(suggestion == Suggestion.PULL, onClick = onPullMain, enabled = !busy && state.hasStoredSecret) { Text("Pull main") }
                                         direct.forEach { action -> SuggestedButton(false, onClick = { startAction(action) }, enabled = !busy) { Text(action.label) } }
                                         if (profile != null) WebPageButton(project.webPage, profile.host)
                                         CommandFavorites(project, canLoad = !busy, onFavoriteChange = onCommandFavoriteChange, onLoad = onLoadCommandFavorite)

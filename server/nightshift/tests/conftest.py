@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -92,6 +93,10 @@ class FakeGitHub(GitHub):
 
     def api(self, method, path, body=None):
         """Git data endpoints use the real bare remote, including atomic fast-forward checks."""
+        if method == "GET" and path.partition("?")[0].endswith("/labels"):
+            page = int(parse_qs(urlsplit(path).query).get("page", ["1"])[0])
+            labels = self.items[int(path.split("/")[-2])]["labels"]
+            return labels[(page - 1) * 100:page * 100]
         kind, _, tail = path.split("/", 3)[3].removeprefix("git/").partition("/")
         def git(*args, stdin=None):
             result = subprocess.run(["git", *args], cwd=self.remote, input=stdin, text=True, capture_output=True)

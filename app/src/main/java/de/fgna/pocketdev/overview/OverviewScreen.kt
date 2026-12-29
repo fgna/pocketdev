@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.text.format.DateUtils
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +21,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -29,6 +32,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,6 +45,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -48,6 +54,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -82,6 +89,10 @@ fun OverviewScreen(
     onNightshiftRefresh: () -> Unit = {},
     recoveries: Map<String, ApkRecovery> = emptyMap(),
     recovered: Set<String> = emptySet(),
+    hasServer: Boolean = true,
+    onStart: () -> Unit = {},
+    onClone: (projectId: String) -> Unit = {},
+    onEdit: (projectId: String) -> Unit = {},
 ) {
     val state by vm.state.collectAsState()
     LaunchedEffect(Unit) { vm.refresh() }
@@ -95,7 +106,8 @@ fun OverviewScreen(
         }
     }
     OverviewContent(state, onNavigate, onOpen, onGetApk, onUpdateServer, onChecks, onBranch, vm::sortBy,
-        { vm.refresh(); if (nightshift.enabled) onNightshiftRefresh() }, work, onPrepare, failures, onOpenApk, nightshift, onNightshift, recoveries, recovered)
+        { vm.refresh(); if (nightshift.enabled) onNightshiftRefresh() }, work, onPrepare, failures, onOpenApk, nightshift, onNightshift,
+        recoveries, recovered, hasServer, onStart, onClone, onEdit)
 }
 
 @Composable
@@ -119,12 +131,28 @@ internal fun OverviewContent(
     onNightshift: (queue: Boolean) -> Unit = {},
     recoveries: Map<String, ApkRecovery> = emptyMap(),
     recovered: Set<String> = emptySet(),
+    hasServer: Boolean = true,
+    /** Adds the first project, or the server that it needs. */
+    onStart: () -> Unit = {},
+    onClone: (projectId: String) -> Unit = {},
+    onEdit: (projectId: String) -> Unit = {},
 ) {
     val summary = OverviewSummary.of(state.projects)
     val (working, current) = summary.current.partition { it.projectId in work || it.projectId in recoveries }
     // With nothing else to show, the projects themselves are more useful than their number.
     var showCurrent by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val expanded = showCurrent ?: (summary.current.size == state.projects.size)
+    // Null while the search is closed.
+    var search by rememberSaveable { mutableStateOf<String?>(null) }
+    val query = search?.trim()?.takeIf { it.isNotEmpty() && state.projects.isNotEmpty() }
+    BackHandler(enabled = search != null) { search = null }
+    val list = rememberLazyListState()
+    // Otherwise the list keeps the row that was on top and hides better matches above it.
+    var shown by remember { mutableStateOf(query) }
+    LaunchedEffect(query) {
+        if (query != shown) list.scrollToItem(0)
+        shown = query
+    }
     Surface(color = MaterialTheme.colorScheme.background) {
         Column(modifier = Modifier.fillMaxSize()) {
             Surface(color = MaterialTheme.colorScheme.surface) {
@@ -133,19 +161,37 @@ internal fun OverviewContent(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text("Overview", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                    SortMenu(state, onSort)
+                    if (state.projects.isNotEmpty()) {
+                        if (search == null) IconButton(onClick = { search = "" }) { Icon(painterResource(R.drawable.ic_search), contentDescription = "Search projects") }
+                        SortMenu(state, onSort)
+                    }
                 }
             }
             PocketDevTabs("Overview", onNavigate)
             if (state.refreshing) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            LazyColumn(modifier = Modifier.fillMaxSize().navigationBarsPadding().padding(horizontal = 16.dp)) {
+            if (state.projects.isNotEmpty()) search?.let { SearchField(it, onChange = { text -> search = text }, onClose = { search = null }) }
+            LazyColumn(state = list, modifier = Modifier.fillMaxSize().navigationBarsPadding().padding(horizontal = 16.dp)) {
+                fun rows(projects: List<ProjectOverview>, server: Boolean = false) = items(projects, key = { it.projectId }) {
+                    ProjectRow(it, work[it.projectId], failures[it.projectId], state.sort, onOpen, onGetApk, onUpdateServer, onChecks, onBranch, onPrepare, onOpenApk, recoveries[it.projectId], it.projectId in recovered, onClone, onEdit, server)
+                }
+                if (query != null) {
+                    val found = summary.all.filter { it.matches(query) }
+                    if (found.isEmpty()) item(key = "nothing") {
+                        Text("No project matches “$query”.", modifier = Modifier.padding(vertical = 16.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    // Projects on several servers may have the same name.
+                    rows(found, server = state.projects.distinctBy { it.server }.size > 1)
+                    return@LazyColumn
+                }
                 item(key = "summary") {
                     Column(modifier = Modifier.padding(top = 16.dp, bottom = 4.dp)) {
                         // Until the first check has ended, "No projects yet" could be wrong.
                         if (state.projects.isNotEmpty() || !state.refreshing) summary.headline?.let {
                             Text(it, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (state.projects.isEmpty() && !state.refreshing) SuggestedButton(true, onClick = onStart, modifier = Modifier.padding(top = 12.dp)) {
+                            Text(if (hasServer) "Add a project" else "Set up a server")
+                        } else Row(verticalAlignment = Alignment.CenterVertically) {
                             val oldest = state.projects.mapNotNull { it.checkedAtMs }.minOrNull()
                             Text(
                                 if (state.refreshing) "Checking…" else oldest?.let { "Checked ${age(it)}" }.orEmpty(), modifier = Modifier.weight(1f),
@@ -172,9 +218,6 @@ internal fun OverviewContent(
                         Text("Nightshift: capacity available — queue issues")
                     }
                 }
-                fun rows(projects: List<ProjectOverview>) = items(projects, key = { it.projectId }) {
-                    ProjectRow(it, work[it.projectId], failures[it.projectId], state.sort, onOpen, onGetApk, onUpdateServer, onChecks, onBranch, onPrepare, onOpenApk, recoveries[it.projectId], it.projectId in recovered)
-                }
                 rows(summary.new)
                 rows(summary.unclear)
                 // What runs is never folded away.
@@ -190,6 +233,18 @@ internal fun OverviewContent(
             }
         }
     }
+}
+
+@Composable
+private fun SearchField(text: String, onChange: (String) -> Unit, onClose: () -> Unit) {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    OutlinedTextField(
+        value = text, onValueChange = onChange, singleLine = true, placeholder = { Text("Name or repository") },
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).focusRequester(focus),
+        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
+        trailingIcon = { IconButton(onClick = onClose) { Icon(painterResource(R.drawable.ic_clear), contentDescription = "Clear search") } },
+    )
 }
 
 @Composable
@@ -232,6 +287,9 @@ private fun ProjectRow(
     onOpenApk: (projectId: String, path: String) -> Unit,
     recovery: ApkRecovery?,
     recovered: Boolean,
+    onClone: (projectId: String) -> Unit,
+    onEdit: (projectId: String) -> Unit,
+    showServer: Boolean = false,
 ) {
     var details by rememberSaveable { mutableStateOf(false) }
     val line = project.line
@@ -242,6 +300,7 @@ private fun ProjectRow(
         Row(modifier = Modifier.heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(modifier = Modifier.weight(1f).clickable(onClickLabel = "Open project") { onOpen(project.projectId) }.heightIn(min = 64.dp).padding(vertical = 8.dp), verticalArrangement = Arrangement.Center) {
                 Text(project.name, style = MaterialTheme.typography.titleMedium)
+                if (showServer && !details) Text(project.server, style = MaterialTheme.typography.bodySmall, color = quiet)
                 val text = when {
                     recovery != null -> recovery.message
                     recovered -> "Get APK recovered"
@@ -282,8 +341,17 @@ private fun ProjectRow(
                 Text(if (details) "▴" else "▾", style = MaterialTheme.typography.titleLarge, color = quiet, modifier = Modifier.clearAndSetSemantics { })
             }
         }
+        if (project.folderMissing && work == null && recovery == null && !project.checking) MissingFolder(project, { onClone(project.projectId) }, { onEdit(project.projectId) })
         if (details) ProjectDetails(project, work != null || project.checking || recovery != null, onGetApk, onChecks)
     }
+}
+
+/** A wrong path and a checkout that was never made look the same, so both ways out are offered. */
+@Composable
+internal fun MissingFolder(project: ProjectOverview, onClone: () -> Unit, onEdit: () -> Unit, enabled: Boolean = true) = FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    val next = project.suggestion()
+    if (next == Suggestion.CLONE) SuggestedButton(true, onClick = onClone, enabled = enabled) { Text("Clone repository") }
+    SuggestedButton(next == Suggestion.SET_FOLDER, onClick = onEdit, enabled = enabled) { Text("Change folder") }
 }
 
 @Composable

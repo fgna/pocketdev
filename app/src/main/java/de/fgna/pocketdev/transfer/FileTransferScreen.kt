@@ -158,9 +158,6 @@ fun FileTransferScreen(
                     state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
                     state.message?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
                     if (state.canRetry && !state.busy) SuggestedButton(true, onClick = vm::retryTransfer) { Text("Retry remaining files") }
-
-                    Text("Server: ${state.resolvedServerPath ?: state.serverPath}", style = MaterialTheme.typography.bodySmall)
-                    Text("Phone: ${state.phonePath}", style = MaterialTheme.typography.bodySmall)
                     TransferButtons(state, vm::downloadSelected, vm::uploadSelected)
                 }
             }
@@ -174,16 +171,14 @@ fun FileTransferScreen(
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Existing files are kept. Copies receive a numbered name.", style = MaterialTheme.typography.bodySmall)
             if (state.selectedPhoneFiles.isNotEmpty() || state.selectedServerFiles.isNotEmpty()) {
                 QuietButton(onClick = vm::clearSelection, enabled = !state.busy) { Text("Clear selection") }
             }
-            UploadDropTarget(!state.busy, state.resolvedServerPath ?: state.serverPath, vm::receiveFiles)
+            UploadDropTarget(!state.busy, vm::receiveFiles)
             QuietButton(onClick = { chooseFiles.launch(arrayOf("*/*")) }, enabled = !state.busy) { Text("Choose files to upload") }
             if (state.pendingUploads.isNotEmpty()) {
                 TransferSection("Ready to upload · ${state.pendingUploads.size} files") {
                     state.pendingUploads.forEach { Text("${it.name} · ${formatBytes(it.sizeBytes)}", style = MaterialTheme.typography.bodySmall) }
-                    Text("Destination: ${state.resolvedServerPath ?: state.serverPath}", style = MaterialTheme.typography.bodySmall)
                     SuggestedButton(!state.busy && state.selectedPhoneFiles.isEmpty() && state.selectedServerFiles.isEmpty() && !state.canRetry, onClick = vm::uploadPending, enabled = !state.busy) { Text("Upload prepared files") }
                     QuietButton(onClick = vm::discardPending, enabled = !state.busy) { Text("Discard prepared files") }
                 }
@@ -198,22 +193,13 @@ fun FileTransferScreen(
                     value = state.serverPath,
                     onValueChange = vm::setServerPath,
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Transfer directory") },
-                    supportingText = {
-                        Text(state.resolvedServerPath ?: "Default: ${SshFileTransferClient.DEFAULT_SERVER_PATH}")
-                    },
+                    label = { Text("Change folder") },
                     enabled = !state.busy,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     QuietButton(onClick = vm::saveServerPath, enabled = !state.busy) { Text("Open path") }
-                    Text(
-                        "${state.selectedServerFiles.size} selected",
-                        modifier = Modifier.padding(top = 12.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
-                Text("Current folder: ${state.resolvedServerPath ?: "Open a path to list files"}", style = MaterialTheme.typography.bodySmall)
+                Text(state.resolvedServerPath ?: "Open a folder to list its files", style = MaterialTheme.typography.bodyLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     QuietButton(onClick = vm::serverUp, enabled = !state.busy && state.resolvedServerPath != null && state.resolvedServerPath != "/") { Text("Up") }
                     QuietButton(onClick = vm::selectAllServer, enabled = !state.busy && state.serverFiles.any { !it.directory }) { Text("Select all") }
@@ -279,12 +265,6 @@ fun FileTransferScreen(
                     ) {
                         Text(if (state.phoneTreeUri == null) "Choose folder" else "Change folder")
                     }
-                    Text(
-                        "${state.selectedPhoneFiles.size} selected",
-                        modifier = Modifier.padding(top = 12.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     QuietButton(onClick = vm::phoneUp, enabled = !state.busy && state.phoneParents.isNotEmpty()) { Text("Up") }

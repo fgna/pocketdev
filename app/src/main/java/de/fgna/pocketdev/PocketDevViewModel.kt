@@ -159,6 +159,7 @@ data class ProjectSessionState(
 
 data class ProjectCreateRequest(
     val projectId: String,
+    /** Continues once the folder exists. Empty if only the folder was asked for. */
     val command: String,
     val tabId: String,
 )
@@ -1694,6 +1695,15 @@ class PocketDevViewModel(
         }
     }
 
+    /** Offers to create the missing folder of the project. Nothing happens before the owner confirms it. */
+    fun offerProjectCreate(projectId: String) {
+        selectProject(projectId)
+        val state = _state.value
+        val tabId = state.activeTabId ?: return
+        if (state.project?.id != projectId || state.command.running || state.artifact.downloading) return
+        updateState { it.copy(pendingProjectCreate = ProjectCreateRequest(projectId, command = "", tabId = tabId)) }
+    }
+
     fun dismissProjectCreate() = updateState { it.copy(pendingProjectCreate = null) }
 
     fun createPendingProject() {
@@ -1749,10 +1759,10 @@ class PocketDevViewModel(
                 updateSession(request.tabId) { session ->
                     session.copy(
                         workingDirectory = project.remotePath,
-                        command = session.command.copy(command = request.command, running = false),
+                        command = session.command.copy(command = request.command.ifEmpty { session.command.command }, running = false),
                     )
                 }
-                runCommandFor(request.tabId)
+                if (request.command.isEmpty()) refreshGitBranch(request.tabId) else runCommandFor(request.tabId)
             }
         }
     }
