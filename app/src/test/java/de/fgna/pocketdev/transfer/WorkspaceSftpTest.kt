@@ -29,6 +29,12 @@ class WorkspaceSftpTest {
             assertEquals(listOf("first", "second"), download(listOf(name, "second")).map { it.readText() })
             assertTrue(progress.contains(1 to 1))
             assertTrue(progress.contains(2 to 2))
+            // Many blocks are on their way at once; they must arrive complete and in order. An empty file is a file, too.
+            val large = ByteArray(3_000_001).also { java.util.Random(1).nextBytes(it) }
+            File(folder, "second").writeBytes(large)
+            assertTrue(large.contentEquals(download(listOf("second")).single().readBytes()))
+            File(folder, "second").writeBytes(ByteArray(0))
+            assertEquals(0L, download(listOf("second")).single().length())
             File(folder, "second").delete()
             File(folder, "second").mkdir()
             assertTrue(runCatching { download(listOf("second")) }.isFailure)

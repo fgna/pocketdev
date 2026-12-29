@@ -147,18 +147,19 @@ class SshFileTransferClient {
                             val attributes = remote.fetchAttributes()
                             require(attributes.type == FileMode.Type.REGULAR &&
                                 sftp.lstat(source).type == FileMode.Type.REGULAR) { "$name is no longer a regular file. Run ls again." }
-                            target.outputStream().use { output ->
+                            // Like SFTP get, it asks for the next blocks before the last one has arrived.
+                            remote.ReadAheadRemoteFileInputStream(16).use { input -> target.outputStream().use { output ->
                                 val buffer = ByteArray(32 * 1024)
                                 var offset = 0L
                                 while (true) {
                                     checkCancelled()
-                                    val count = remote.read(offset, buffer, 0, buffer.size)
-                                    if (count <= 0) break
+                                    val count = input.read(buffer)
+                                    if (count < 0) break
                                     output.write(buffer, 0, count)
                                     offset += count
                                     onProgress(index + 1, names.size, "$name · $offset/${attributes.size} bytes")
                                 }
-                            }
+                            } }
                         }
                     } else sftp.get(source, target.absolutePath)
                     require(target.isFile) { "Downloaded file is not readable: $name" }

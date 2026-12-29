@@ -45,6 +45,11 @@
         </activity>
 
         <service
+            android:name=".preview.WebPreviewService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <service
             android:name=".CommandKeepAliveService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />

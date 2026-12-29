@@ -421,6 +421,35 @@ class ProjectOverviewTest {
         assertEquals(OverviewStatus.CURRENT, sync(probe()).first)
     }
 
+    @Test fun failedTestsSuppressGetApkOnlyForTheSameCheckout() {
+        prepare()
+        val current = probe()
+        val failed = Revision(current.head, clean = true)
+        fun overview(probe: ProjectProbe, failure: Revision? = failed): ProjectOverview {
+            val steps = ProjectSteps.of(probe, true, "", ApkEvidence(failedTests = failure), InstalledApp.NoPackage)
+            return ProjectOverview("app", "App", "Server", android = true, steps = steps)
+        }
+        fun suggestion(probe: ProjectProbe, failure: Revision? = failed) = overview(probe, failure).suggestion()
+        val blocked = overview(current)
+        for (installed in listOf(null, false, true)) assertEquals(Suggestion.NONE, blocked.suggestionAfterGetApk(installed))
+        assertEquals(Suggestion.NONE, blocked.copy(steps = blocked.steps!!.copy(server = Step(StepState.PENDING, "Update pending"))).suggestion())
+        assertEquals(Suggestion.GET_APK, suggestion(current, null))
+        assertEquals(Suggestion.NONE, suggestion(current))
+        git("echo edited > file")
+        val edited = probe()
+        assertEquals(Suggestion.GET_APK, suggestion(edited))
+        val dirtyFailure = Revision(edited.head, clean = false, edits = edited.edits)
+        assertEquals(Suggestion.NONE, suggestion(edited, dirtyFailure))
+        git("echo changed > file")
+        assertEquals(Suggestion.GET_APK, suggestion(probe(), dirtyFailure))
+        git("git add . && git commit -qm change")
+        assertEquals(Suggestion.GET_APK, suggestion(probe()))
+        // New commits on main are useful even before pulling them to this checkout.
+        git("git push -q")
+        publish("new-file")
+        assertEquals(Suggestion.GET_APK, suggestion(probe()))
+    }
+
     @Test fun failuresAreNeverGreen() {
         prepare()
         run("mkdir plain; git init -q lonely")

@@ -1,5 +1,7 @@
 package de.fgna.pocketdev
 
+import de.fgna.pocketdev.preview.WebPreviewControls
+import de.fgna.pocketdev.preview.previewOutputUrls
 import android.os.Build
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -16,6 +18,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionState
+import androidx.compose.foundation.text.selection.rememberSelectionState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -39,6 +43,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.key
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -85,6 +92,7 @@ import de.fgna.pocketdev.ui.QuietButton
 import de.fgna.pocketdev.ui.SuggestedButton
 import de.fgna.pocketdev.workflow.StageStatus
 import java.io.File
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import de.fgna.pocketdev.ui.StaysOpen
@@ -137,6 +145,9 @@ internal fun WorkspaceScreen(
     onWorkspaceDownload: (WorkspaceListing, Set<String>) -> Unit = { _, _ -> },
     onCancelTransfer: () -> Unit = {},
     onRetryTransfer: () -> Unit = {},
+    onStartWebPreview: (String) -> Unit = {},
+    onPreviewUrl: (String) -> Unit = {},
+    onStopWebPreview: () -> Unit = {},
 ) {
     val profile = state.profile
     val project = state.project
@@ -146,6 +157,19 @@ internal fun WorkspaceScreen(
     val busy = execution.running || artifact.downloading
     var renamingTabId by remember { mutableStateOf<String?>(null) }
     var tabName by remember { mutableStateOf("") }
+    var selectedPreviewUrl by remember(project?.id) { mutableStateOf<String?>(null) }
+    selectedPreviewUrl?.let { url ->
+        AlertDialog(
+            onDismissRequest = { selectedPreviewUrl = null },
+            title = { Text("Open localhost preview?") },
+            text = { Text("Forward this HTTP URL through the project's SSH server:\n\n$url") },
+            confirmButton = { TextButton(enabled = !state.webPreview.busy, onClick = {
+                selectedPreviewUrl = null
+                onPreviewUrl(url)
+            }) { Text("Start preview") } },
+            dismissButton = { TextButton(onClick = { selectedPreviewUrl = null }) { Text("Cancel") } },
+        )
+    }
 
     if (renamingTabId != null) {
         AlertDialog(
@@ -226,6 +250,29 @@ internal fun WorkspaceScreen(
     }
     val tabTitle = WorkspaceTabs.labels(state.tabSelection.tabs, state.projects).firstOrNull { it.tabId == state.activeTabId }?.title ?: "PocketDev"
     val visibleOutput = remember(execution.outputTail, execution.stdout, execution.stderr, execution.outputTruncated) { execution.combinedOutput }
+
+    val outputScroll = remember(state.commandSessionId) { androidx.compose.foundation.ScrollState(0) }
+    val outputSelection = key(state.commandSessionId) { rememberSelectionState() }
+    var followingOutput by remember(state.commandSessionId, execution.startedAtMs) { mutableStateOf(true) }
+    // Observe position, not the growing scroll range: appended output must not count as scrolling away.
+    LaunchedEffect(outputScroll, execution.startedAtMs) {
+        snapshotFlow { outputScroll.value }.drop(1).collect { followingOutput = it >= outputScroll.maxValue }
+    }
+    val selectingOutput = outputSelection.selectedTexts.isNotEmpty()
+    val commandFailed = !execution.running && (execution.connectionError != null || execution.exitCode?.let { it != 0 } == true)
+    LaunchedEffect(outputScroll, selectingOutput) {
+        if (selectingOutput) followingOutput = false
+        else {
+            withFrameNanos { }
+            if (outputScroll.value >= outputScroll.maxValue) followingOutput = true
+        }
+    }
+    LaunchedEffect(outputScroll, visibleOutput, execution.running, commandFailed, execution.startedAtMs) {
+        if (visibleOutput.isBlank() && !commandFailed) return@LaunchedEffect
+        // Let this output be measured before using the end of the scroll range.
+        withFrameNanos { }
+        if (commandFailed || followingOutput && outputSelection.selectedTexts.isEmpty()) outputScroll.scrollTo(outputScroll.maxValue)
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -358,7 +405,7 @@ internal fun WorkspaceScreen(
         },
     ) { innerPadding ->
         Column(
-            modifier = Modifier.fillMaxSize().padding(innerPadding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp),
+            modifier = Modifier.fillMaxSize().padding(innerPadding).verticalScroll(outputScroll).padding(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             ConnectionAttentionCard(state, onTestSsh, onConfigure, onTestForgejo) { onNavigate(SettingsPage.GIT.title) }
@@ -413,7 +460,11 @@ internal fun WorkspaceScreen(
             val session = state.commandSessionId?.let { state.sessions[it] }
             WorkspaceDownloads(session?.workspaceListing, session?.workspaceListingError, transferState,
                 onWorkspaceDownload, onCancelTransfer, onRetryTransfer)
-            Output(state, visibleOutput, onCopy, onIssueDraft)
+            WebPreviewControls(state.webPreview, project?.id, canConnect, onStartWebPreview, onStopWebPreview)
+            Output(state, visibleOutput, onCopy, onIssueDraft,
+                onPreviewUrl = if (project != null && canConnect && !state.webPreview.busy) ({ url -> selectedPreviewUrl = url }) else null,
+                selection = outputSelection,
+            )
         }
     }
 }
@@ -496,7 +547,7 @@ private fun GitKeyLine(status: GitKeyStatus, onUnlock: () -> Unit, onCheck: () -
 }
 
 @Composable
-internal fun Output(state: PocketDevState, output: String, onCopy: (String) -> Unit, onIssueDraft: () -> Unit) {
+internal fun Output(state: PocketDevState, output: String, onCopy: (String) -> Unit, onIssueDraft: () -> Unit, onPreviewUrl: ((String) -> Unit)? = null, selection: SelectionState = rememberSelectionState()) {
     val execution = state.command
     val failed = execution.connectionError != null || (execution.exitCode != null && execution.exitCode != 0)
     val command = execution.executedCommand?.trim()?.lineSequence()?.firstOrNull().orEmpty()
@@ -507,14 +558,17 @@ internal fun Output(state: PocketDevState, output: String, onCopy: (String) -> U
         execution.exitCode != null -> listOf("Failed · exit ${execution.exitCode}", command)
         else -> emptyList()
     }.filter(String::isNotEmpty).joinToString(" · ")
-    if (result.isNotEmpty() || output.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            result, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (state.project != null && execution.exitCode != null && execution.exitCode != 0) TextButton(onClick = onIssueDraft) { Text("Git Issue") }
-        QuietButton(onClick = { onCopy(output) }, enabled = output.isNotBlank()) { Text("Copy") }
+    val resultRow: @Composable () -> Unit = {
+        if (result.isNotEmpty() || output.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                result, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (state.project != null && execution.exitCode != null && execution.exitCode != 0) TextButton(onClick = onIssueDraft) { Text("Git Issue") }
+            QuietButton(onClick = { onCopy(output) }, enabled = output.isNotBlank()) { Text("Copy") }
+        }
     }
+    if (!failed) resultRow()
     if (execution.codexAction != null) {
         var now by remember(execution.startedAtMs) { mutableStateOf(System.currentTimeMillis()) }
         LaunchedEffect(execution.running, execution.startedAtMs) {
@@ -546,7 +600,12 @@ internal fun Output(state: PocketDevState, output: String, onCopy: (String) -> U
         }
     }
     if (output.isBlank()) { if (result.isNotEmpty()) Text("No output yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-    else SelectionContainer { Text(output, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
+    else SelectionContainer(state = selection) { Text(output, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
+    // Failure actions stay beside the reason at the end of a long log.
+    if (failed) resultRow()
+    if (onPreviewUrl != null) remember(output) { previewOutputUrls(output) }.forEach { url ->
+        QuietButton(onClick = { onPreviewUrl(url) }) { Text("Web Preview · $url", maxLines = 2, overflow = TextOverflow.Ellipsis) }
+    }
 }
 
 /** [content] gets a function for an entry and one for a line between groups. */
