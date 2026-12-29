@@ -5,6 +5,7 @@ Each scenario checks what happened on the server or in Android, not only what th
 import argparse
 import getpass
 import hashlib
+import json
 import os
 import re
 import shlex
@@ -22,6 +23,8 @@ ROOT = Path(__file__).resolve().parent.parent
 RESULTS = ROOT / "build" / "emulator-tests"
 APP = "de.fgna.pocketdev"
 SAMPLE = "de.fgna.pocketdev.sample"
+DELIVERY_APP = "de.fgna.pocketdev.delivery"
+DELIVERY_FIXTURES = ROOT / "emulator-tests" / "delivery"
 # An update from this release must keep everything. Its screens are described in update().
 OLD_RELEASE = "v1.2.0"
 HOST = "10.0.2.2"  # this machine, seen from the emulator
@@ -60,6 +63,13 @@ class Server:
     def __init__(self, folder: Path, sdk: Path):
         self.folder, self.home, self.port = folder, folder / "home", free_port()
         self.home.mkdir()
+        tools = self.home / "tools"
+        tools.mkdir()
+        shutil.copy(DELIVERY_FIXTURES / "gh.py", tools / "gh")
+        (tools / "gh").chmod(0o755)
+        path = f"{tools}:{os.environ['PATH']}"
+        for profile in (".profile", ".bash_profile"):
+            (self.home / profile).write_text(f"export PATH={shlex.quote(path)}\n")
         program = next((p for p in ("/usr/sbin/sshd", "/usr/bin/sshd") if os.access(p, os.X_OK)), None)
         if not program:
             raise Failed("The OpenSSH server is not installed. It is only used as a program and needs no running service.")
@@ -86,7 +96,7 @@ PasswordAuthentication no
 StrictModes no
 MaxStartups 50
 LogLevel VERBOSE
-SetEnv HOME={self.home} ANDROID_HOME={sdk}
+SetEnv HOME={self.home} ANDROID_HOME={sdk} PATH={path}
 Subsystem sftp internal-sftp
 """)
         self.log = open(folder / "log", "w")
@@ -486,6 +496,155 @@ class Scenarios:
         if "assembleDebug" in self.calls()[len(before):]:
             raise Failed("The build started although the tests were stopped.")
 
+    def add_delivery_project(self, kind: str) -> Path:
+        phone = self.phone
+        project = prepare_delivery(self.server.home, kind)
+        phone.tap("More")
+        phone.tap("Projects")
+        phone.tap("Add project")
+        phone.tap("Advanced")
+        phone.type("Name", kind + " delivery")
+        phone.type("Remote path", str(project))
+        phone.type("GitHub repository (optional)", "example/" + project.name)
+        phone.tap("Save project")
+        phone.tap("Workspace")
+        phone.see("Project options")
+        return project
+
+    def project_option(self, name: str) -> None:
+        self.phone.tap("Project options")
+        self.phone.tap(name)
+
+    def verify_merge(self, project: Path, previous: str, checked: bool = True) -> str:
+        phone = self.phone
+        phone.tap("Merge into main", 60)
+        phone.tap("Merge")
+        wait("synthetic pull request was merged", lambda: delivery_state(project)["state"] == "MERGED", 120)
+        phone.see("The merged files are the checked ones." if checked else "All checks skipped", 120)
+        actual = delivery_ref(project, "main")
+        if actual == previous:
+            raise Failed("The origin did not receive the checked merge.")
+        state = delivery_state(project)
+        if state["state"] != "MERGED" or state["commit"] != actual:
+            raise Failed("The synthetic PR and actual Git origin disagree.")
+        return actual
+
+    def android_delivery(self) -> None:
+        """Check and merge a changed Android manifest, build its APK, install and compare the bytes."""
+        project = self.add_delivery_project("android")
+        phone = self.phone
+        previous = delivery_ref(project, "main")
+        self.project_option("Checks before merge")
+        phone.tap("#7 Delivery change")
+        phone.tap("Run checks", 90)
+        phone.see("Nothing stands in the way of a merge", 180)
+        merged = self.verify_merge(project, previous)
+        evidence = delivery_evidence(project, merged, {"unit", "build"})
+        phone.tap("Get APK", 90)
+        phone.see("Open APK", 180)
+        # Get APK must have updated the actual checkout and produced the changed manifest.
+        if run("git", "-C", project, "rev-parse", "HEAD").strip() != merged:
+            raise Failed("APK build did not use the merged checkout.")
+        apk = project / "app/build/outputs/apk/debug/app-debug.apk"
+        if not apk.is_file():
+            raise Failed("No real SDK-built APK was produced.")
+        phone.shell(f"appops set {APP} REQUEST_INSTALL_PACKAGES allow")
+        phone.tap("Open APK")
+        phone.tap("Install", 60)
+        wait("delivery APK installed", lambda: phone.installed(DELIVERY_APP), 60)
+        phone.see("APK is installed", 60)
+        path = phone.shell(f"pm path {DELIVERY_APP}").strip().removeprefix("package:")
+        if phone.sha256(path) != sha256(apk):
+            raise Failed("Installed bytes differ from the merged checkout's APK.")
+        if "versionCode=2" not in phone.shell(f"dumpsys package {DELIVERY_APP}"):
+            raise Failed("The installed APK is not the changed version.")
+        (RESULTS / "android-delivery.json").write_text(json.dumps({
+            "merge": merged, "tree": run("git", "-C", project, "rev-parse", "HEAD^{tree}").strip(),
+            "checked_tree": evidence, "installed_sha256": sha256(apk), "manual_interventions": 0, "manual_minutes": 0,
+            "github_service": "local CLI double", "android_build": "aapt2/apksigner fixture",
+        }, indent=2))
+
+    def web_delivery(self) -> None:
+        """Exercise required check failures, stale evidence, a real browser check and owner validation."""
+        project = self.add_delivery_project("web")
+        phone = self.phone
+        previous = delivery_ref(project, "main")
+        self.project_option("Owner checks")
+        phone.see("No open questions.", 60)
+        phone.tap("Workspace")
+        self.project_option("Checks before merge")
+        phone.tap("#7 Delivery change")
+        phone.see("Run checks")
+        if phone.find("Merge into main"):
+            raise Failed("Merge was enabled before checks.")
+        phone.tap("Run checks", 90)
+        phone.see("Failed: Unit", 90)
+        for _ in range(10):
+            button = phone.find("Merge into main", enabled=False)
+            if button:
+                if button["enabled"]:
+                    raise Failed("Merge was enabled after a required failure.")
+                break
+            phone.scroll(1)
+        else:
+            raise Failed("The disabled merge control was not found after the required failure.")
+        if delivery_ref(project, "main") != previous or delivery_state(project)["state"] != "OPEN":
+            raise Failed("A failed required check changed the origin.")
+        delivery_commit(project, "delivery", {"message.json": '{"message":"Delivery ready"}'})
+        phone.tap("Refresh")
+        phone.see("For an earlier state", 60)
+        phone.tap("Run checks", 90)
+        phone.see("Nothing stands in the way of a merge", 180)
+        # Change main after the check: the stale merge must be refused by the actual production path.
+        delivery_commit(project, "main", {"concurrent.txt": "base changed"})
+        changed = delivery_ref(project, "main")
+        phone.tap("Merge into main")
+        phone.tap("Merge")
+        phone.see("A branch changed", 90)
+        if delivery_ref(project, "main") != changed or delivery_state(project)["state"] != "OPEN":
+            raise Failed("Stale evidence allowed a merge.")
+        calls = (project.parent / (project.name + ".gh.log")).read_text().splitlines()
+        if any(json.loads(call)[:2] == ["pr", "merge"] for call in calls):
+            raise Failed("PocketDev sent a merge request despite missing, failed or stale checks.")
+        phone.tap("Refresh")
+        phone.tap("Run checks", 90)
+        phone.see("Nothing stands in the way of a merge", 180)
+        merged = self.verify_merge(project, changed)
+        evidence = delivery_evidence(project, merged, {"unit", "browser"})
+        phone.tap("Workspace")
+        phone.tap("Pull main")
+        phone.see(PULLED, 60)
+        self.project_option("Owner checks")
+        phone.see("1 to check", 60)
+        phone.tap("Start")
+        phone.see("Is the delivery usable?")
+        phone.tap("Passed")
+        phone.tap("Review results")
+        phone.tap("Post comment and tick 1")
+        phone.see("Saved to #7", 60)
+        state = delivery_state(project)
+        if "- [x]" not in state["body"] or len(state.get("comments", [])) != 1:
+            raise Failed("Owner question result was not written exactly once.")
+        # A low-risk docs-only revision may skip checks; the required failure above was never skippable.
+        checks_log = project.parent / (project.name + ".checks.jsonl")
+        before_skip = checks_log.read_bytes()
+        delivery_commit(project, "documentation", {"docs/note.md": "Documentation only"})
+        delivery_set_pr(project, "documentation", 8)
+        phone.tap("Workspace")
+        self.project_option("Checks before merge")
+        phone.tap("#8 Delivery change")
+        phone.see("Recommended: Skip")
+        phone.tap("Record as skipped")
+        phone.see("Nothing stands in the way of a merge", 90)
+        docs_merge = self.verify_merge(project, merged, checked=False)
+        if checks_log.read_bytes() != before_skip:
+            raise Failed("Skipping a low-risk revision unexpectedly executed required checks.")
+        (RESULTS / "web-delivery.json").write_text(json.dumps({
+            "checked_merge": merged, "checked_tree": evidence, "docs_merge": docs_merge, "stale_base": changed,
+            "owner_question_saved": True, "manual_interventions": 0, "manual_minutes": 0, "github_service": "local CLI double",
+            "checks": "real unit, loopback HTTP and Playwright Chromium",
+        }, indent=2))
+
     def files(self) -> None:
         """Files go from the phone to the server and back, using Android's own folder choice."""
         phone, folder = self.phone, self.server.home / "Downloads" / "PocketDevTransfer"
@@ -582,6 +741,97 @@ esac
     run("git", "-C", project, "push", "-q", "-u", "origin", "main")
 
 
+def delivery_ref(project: Path, branch: str) -> str:
+    return run("git", "-C", project.parent / (project.name + ".git"), "rev-parse", "refs/heads/" + branch).strip()
+
+
+def delivery_evidence(project: Path, merged: str, expected: set[str]) -> str:
+    tree = run("git", "-C", project.parent / (project.name + ".git"), "rev-parse", merged + "^{tree}").strip()
+    log = project.parent / (project.name + ".checks.jsonl")
+    records = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+    actual = {entry["check"] for entry in records if entry["tree"] == tree}
+    if not expected <= actual:
+        raise Failed(f"Merged tree {tree} lacks executed check evidence: {expected - actual}")
+    return tree
+
+
+def delivery_state(project: Path) -> dict:
+    return json.loads((project.parent / (project.name + ".pr.json")).read_text())
+
+
+def delivery_set_pr(project: Path, branch: str, number: int) -> None:
+    (project.parent / (project.name + ".pr.json")).write_text(json.dumps({
+        "number": number, "branch": branch, "title": "Delivery change", "state": "OPEN",
+        "body": "## Owner question\n\n- [ ] **Delivery:** Is the delivery usable?\n",
+    }))
+
+
+def delivery_commit(project: Path, branch: str, files: dict[str, str]) -> str:
+    origin = project.parent / (project.name + ".git")
+    with tempfile.TemporaryDirectory(dir=project.parent) as folder:
+        run("git", "clone", "-q", origin, folder)
+        refs = run("git", "-C", origin, "for-each-ref", "--format=%(refname)", "refs/heads/").splitlines()
+        if "refs/heads/" + branch in refs:
+            run("git", "-C", folder, "checkout", "-q", branch)
+        else:
+            run("git", "-C", folder, "checkout", "-q", "-b", branch)
+        for name, content in files.items():
+            path = Path(folder) / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content)
+        run("git", "-C", folder, "add", "-A")
+        run("git", "-C", folder, "-c", "user.name=Delivery Test", "-c", "user.email=test@example.invalid",
+            "-c", "commit.gpgsign=false", "commit", "-qm", "Synthetic delivery change")
+        run("git", "-C", folder, "push", "-q", "origin", "HEAD")
+    return delivery_ref(project, branch)
+
+
+def prepare_delivery(home: Path, kind: str) -> Path:
+    project = home / (kind + "-delivery")
+    origin = home / (project.name + ".git")
+    project.mkdir()
+    (project / ".pocketdev").mkdir()
+    (project / ".gitignore").write_text("build/\n")
+    python = shlex.quote(sys.executable)
+    if kind == "android":
+        (project / "app").mkdir()
+        (project / "settings.gradle").write_text("include ':app'\n")
+        (project / "app/build.gradle").write_text("plugins { id 'com.android.application' }\n")
+        manifest = """<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="de.fgna.pocketdev.delivery"
+ android:versionCode="1" android:versionName="1"><uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
+ <application android:hasCode="false" android:label="Delivery ready"><activity android:name="android.app.Activity" android:exported="true">
+ <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+ </activity></application></manifest>"""
+        (project / "app/AndroidManifest.xml").write_text(manifest)
+        shutil.copy(DELIVERY_FIXTURES / "android-build.py", project / "android-build.py")
+        (project / "gradlew").write_text(f'#!/bin/sh\nexec {python} android-build.py "$@"\n')
+        (project / "gradlew").chmod(0o755)
+        run("keytool", "-genkeypair", "-keystore", home / "delivery-test.jks", "-storepass", "android",
+            "-alias", "delivery", "-keyalg", "RSA", "-validity", "10000", "-dname", "CN=Delivery Test")
+        commands = [("unit", "Unit", "./gradlew testDebugUnitTest"), ("build", "Build", "./gradlew assembleDebug")]
+        changed = {"app/AndroidManifest.xml": manifest.replace('versionCode="1"', 'versionCode="2"').replace('versionName="1"', 'versionName="2"')}
+    else:
+        (project / "index.html").write_text("""<!doctype html><button>Show status</button><div role="status"></div>
+<script>document.querySelector('button').onclick=async()=>{document.querySelector('[role=status]').textContent=(await (await fetch('message.json')).json()).message;}</script>""")
+        (project / "message.json").write_text('{"message":"Delivery ready"}')
+        shutil.copy(DELIVERY_FIXTURES / "web-check.py", project / "web-check.py")
+        commands = [("unit", "Unit", f"{python} web-check.py unit"), ("browser", "Browser", f"{python} web-check.py browser")]
+        changed = {"message.json": '{"message":"broken"}', "index.html": "<h1>Delivery demo</h1>\n" + (project / "index.html").read_text()}
+    checks = [{"id": id, "name": name, "command": command, "required": True} for id, name, command in commands]
+    checks.append({"id": "optional", "name": "Optional", "command": "echo optional"})
+    (project / ".pocketdev/checks.json").write_text(json.dumps({"version": 1, "lowRisk": ["docs/**"], "checks": checks}))
+    run("git", "init", "-q", "--bare", "-b", "main", origin)
+    run("git", "init", "-q", "-b", "main", project)
+    run("git", "-C", project, "add", "-A")
+    run("git", "-C", project, "-c", "user.name=Delivery Test", "-c", "user.email=test@example.invalid",
+        "-c", "commit.gpgsign=false", "commit", "-qm", "Fixture")
+    run("git", "-C", project, "remote", "add", "origin", origin)
+    run("git", "-C", project, "push", "-q", "-u", "origin", "main")
+    delivery_commit(project, "delivery", changed)
+    delivery_set_pr(project, "delivery", 7)
+    return project
+
+
 def signer(sdk: Path, apk: Path) -> str:
     return re.search(r"certificate SHA-256 digest: (\w+)", run(tool(sdk, "apksigner"), "verify", "--print-certs", apk))[1]
 
@@ -616,14 +866,17 @@ def old_apk(sdk: Path, new: Path) -> Path:
 
 
 def main() -> int:
-    names = ["update", "setup", "apk", "background", "stop", "files"]
+    names = ["update", "setup", "apk", "background", "stop", "files", "android_delivery", "web_delivery"]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sdk", type=Path, required=True)
     parser.add_argument("--image", required=True)
     parser.add_argument("--apk", type=Path, required=True)
     parser.add_argument("--without-update", action="store_true", help="skip the update from the last release")
+    parser.add_argument("--delivery-only", action="store_true", help="run setup and the two delivery scenarios only")
     options = parser.parse_args()
-    if options.without_update:
+    if options.delivery_only:
+        names = ["setup", "android_delivery", "web_delivery"]
+    elif options.without_update:
         names.remove("update")
     shutil.rmtree(RESULTS, ignore_errors=True)
     RESULTS.mkdir(parents=True)
@@ -633,7 +886,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="pocketdev-emulator-") as folder:
         work = Path(folder)
         try:
-            old = None if options.without_update else old_apk(options.sdk, options.apk)
+            old = None if "update" not in names else old_apk(options.sdk, options.apk)
             server = Server(work, options.sdk.resolve())
             sample_project(server, sample_apk(options.sdk, work / "sample"))
             print("Starting the emulator", flush=True)
@@ -644,7 +897,14 @@ def main() -> int:
                 scenario, start = getattr(scenarios, name), time.monotonic()
                 try:
                     scenario()
-                    print(f"PASSED {name} ({time.monotonic() - start:.0f} s): {scenario.__doc__}", flush=True)
+                    seconds = round(time.monotonic() - start, 1)
+                    report = RESULTS / f"{name.replace('_', '-')}.json"
+                    if report.is_file():
+                        data = json.loads(report.read_text())
+                        data["elapsed_seconds"] = seconds
+                        data["pocketdev_revision"] = run("git", "-C", ROOT, "rev-parse", "HEAD").strip()
+                        report.write_text(json.dumps(data, indent=2))
+                    print(f"PASSED {name} ({seconds:.0f} s): {scenario.__doc__}", flush=True)
                 except (Failed, subprocess.TimeoutExpired) as error:
                     failed.append(name)
                     print(f"FAILED {name}: {scenario.__doc__}\n{error}", flush=True)

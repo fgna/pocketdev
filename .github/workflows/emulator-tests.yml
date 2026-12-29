@@ -47,10 +47,18 @@ jobs:
         run: |
           set +o pipefail
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" emulator "system-images;android-$POCKETDEV_TEST_API;default;x86_64" >/dev/null
+      - name: Install Playwright for the delivery fixture
+        run: |
+          python3 -m venv "$RUNNER_TEMP/delivery-venv"
+          "$RUNNER_TEMP/delivery-venv/bin/pip" install playwright==1.62.0
+          "$RUNNER_TEMP/delivery-venv/bin/python" -m playwright install --with-deps chromium
+          echo "$RUNNER_TEMP/delivery-venv/bin" >> "$GITHUB_PATH"
+      - name: Verify the local delivery fixture
+        run: python3 emulator-tests/test_delivery_fixture.py
       - name: Use PocketDev on the emulator
         run: bash scripts/emulator-test.sh
-      - name: Keep screens and logs of a failed run
-        if: failure()
+      - name: Keep delivery evidence and failure diagnostics
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: emulator-tests-${{ matrix.api }}
