@@ -108,12 +108,14 @@ data class AgentModels(
 }
 
 /** Runs that start by themselves before capacity expires. [note] says when and why the next one does, with [atMs] in place of {at}. */
-data class SpareStart(val on: Boolean, val note: String, val atMs: Long = 0, val prompt: String = "")
+data class SpareStart(val on: Boolean, val note: String, val atMs: Long = 0, val prompt: String = "", val available: Boolean = true)
 
-/** What only the owner can do after item [number] was merged. Older boards may not report [pull]. */
-data class OwnerSteps(val repository: String, val number: Int, val pull: Int?, val steps: List<String>) {
+/** Legacy boards report individual steps. Newer boards report the open count in a dedicated acceptance issue. */
+data class OwnerSteps(val repository: String, val number: Int, val pull: Int?, val steps: List<String>, val acceptanceCount: Int? = null) {
     val referenceNumber get() = pull ?: number
-    val inWords get() = "Left for you in ${repository.substringAfter('/')} #$referenceNumber" + when (steps.size) { 0 -> ""; 1 -> ": 1 step"; else -> ": ${steps.size} steps" }
+    val inWords get() = if (acceptanceCount != null) {
+        "Left for you in ${repository.substringAfter('/')}: $acceptanceCount ${if (acceptanceCount == 1) "step" else "steps"}"
+    } else "Left for you in ${repository.substringAfter('/')} #$referenceNumber" + when (steps.size) { 0 -> ""; 1 -> ": 1 step"; else -> ": ${steps.size} steps" }
     val url get() = if (pull != null) "https://github.com/$repository/pull/$pull" else "https://github.com/$repository/issues/$number"
 }
 
@@ -133,7 +135,7 @@ data class NightshiftBoard(
     val stoppedToday: Int,
     val log: String,
     val models: List<AgentModels> = emptyList(),
-    val spare: SpareStart = SpareStart(false, ""),
+    val spare: SpareStart = SpareStart(false, "", available = false),
     /** The newest week comes first. */
     val weeks: List<Results> = emptyList(),
     val byModel: List<Results> = emptyList(),
@@ -250,9 +252,17 @@ data class NightshiftBoard(
                 byRepository = json.optJSONObject("results")?.optJSONArray("repos")?.objects()?.map { results(it, it.optString("repo").substringAfter('/')) }.orEmpty(),
                 version = json.optString("version"),
                 queueRevision = json.optString("queue_revision"),
-                ownerSteps = json.optJSONArray("steps").objects().map { OwnerSteps(it.getString("repo"), it.getInt("number"), it.optInt("pull").takeIf { number -> number > 0 }, it.getJSONArray("steps").let { steps -> List(steps.length(), steps::getString) }) },
+                ownerSteps = json.optJSONArray("steps").objects().map { row ->
+                    val count = row.optInt("count", -1).takeIf { it >= 0 }
+                    OwnerSteps(
+                        row.getString("repo"), row.getInt("number"),
+                        if (count == null) row.optInt("pull").takeIf { it > 0 } else null,
+                        if (count == null) row.getJSONArray("steps").strings() else emptyList(),
+                        count,
+                    )
+                },
                 capacity = json.optBoolean("capacity"),
-                spare = json.optJSONObject("spare")?.let { SpareStart(it.optBoolean("on"), it.optString("note"), (it.optDouble("at", 0.0) * 1000).toLong(), it.optString("prompt")) } ?: SpareStart(false, ""),
+                spare = json.optJSONObject("spare")?.let { SpareStart(it.optBoolean("on"), it.optString("note"), (it.optDouble("at", 0.0) * 1000).toLong(), it.optString("prompt")) } ?: SpareStart(false, "", available = false),
             )
         }
 
