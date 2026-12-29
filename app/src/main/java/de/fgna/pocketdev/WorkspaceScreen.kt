@@ -79,7 +79,7 @@ import de.fgna.pocketdev.project.ActionDefinition
 import de.fgna.pocketdev.project.ActionProfileTemplates
 import de.fgna.pocketdev.project.ApkApps
 import de.fgna.pocketdev.project.GitProvider
-import de.fgna.pocketdev.project.GodotApp
+import de.fgna.pocketdev.project.ScriptApp
 import de.fgna.pocketdev.project.GradleWrapper
 import de.fgna.pocketdev.project.ProjectCommandBuilder
 import de.fgna.pocketdev.project.ProjectConfig
@@ -124,7 +124,7 @@ internal fun WorkspaceScreen(
     onRefreshStatus: (projectId: String) -> Unit,
     onSelectApp: (projectId: String, path: String) -> Unit,
     onUseWithoutAndroid: () -> Unit,
-    onSetUpGodot: (GodotApp) -> Unit,
+    onSetUpScriptApp: (ScriptApp) -> Unit,
     onFixWrapper: () -> Unit,
     onDownloadArtifact: () -> Unit,
     onOpenArtifact: (String) -> Unit,
@@ -448,15 +448,16 @@ internal fun WorkspaceScreen(
                         workflow?.let { ApkWorkflowView(it) }
                         if (android) artifact.localPath?.let { path -> InstallStatusView(path, artifact.sha256) { downloadInstalled = it } }
                     }
-                    if (state.gradleMissing && project.actionProfileId == ActionProfileTemplates.android.id) {
+                    val scriptApp = status?.scriptApp?.takeIf { actionsResult.isSuccess && ScriptApp.fits(project) }
+                    if (state.gradleMissing && scriptApp == null && project.actionProfileId == ActionProfileTemplates.android.id) {
                         OutlinedButton(onClick = onUseWithoutAndroid, enabled = !busy) { Text("Not an Android app? Remove Get APK") }
                     }
-                    status?.godot?.takeIf { actionsResult.isSuccess && GodotApp.fits(project) }?.let { app ->
+                    scriptApp?.let { app ->
                         Text(
-                            "This Godot game has an Android app. ${app.buildScript} builds it" + (if (app.testScript.isEmpty()) "." else ", ${app.testScript} tests it."),
+                            "This project has an Android app. ${app.buildScript} builds it" + (if (app.testScript.isEmpty()) "." else ", ${app.testScript} tests it."),
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        OutlinedButton(onClick = { onSetUpGodot(app) }, enabled = !busy) { Text("Set up Get APK") }
+                        OutlinedButton(onClick = { onSetUpScriptApp(app) }, enabled = !busy) { Text("Set up Get APK") }
                     }
                     state.blockedWrapper?.let { wrapper ->
                         Text(

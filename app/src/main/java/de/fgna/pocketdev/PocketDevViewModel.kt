@@ -52,7 +52,7 @@ import de.fgna.pocketdev.project.ProjectProvisioning
 import de.fgna.pocketdev.data.RepositorySettingsStore
 import de.fgna.pocketdev.project.GitProvider
 import de.fgna.pocketdev.project.AndroidSdk
-import de.fgna.pocketdev.project.GodotApp
+import de.fgna.pocketdev.project.ScriptApp
 import de.fgna.pocketdev.project.GradleWrapper
 import de.fgna.pocketdev.project.ImportProblem
 import de.fgna.pocketdev.project.QuickImport
@@ -1437,8 +1437,8 @@ class PocketDevViewModel(
         }
     }
 
-    /** Sets the scripts of a Godot game as Test and Build. Nothing runs yet. Returns the project if it was changed. */
-    fun setUpGodot(app: GodotApp): String? = if (_state.value.project?.let(GodotApp::fits) == true) changeActions(app::configure) else null
+    /** Sets the scripts that build the app as Test and Build. Nothing runs yet. Returns the project if it was changed. */
+    fun setUpScriptApp(app: ScriptApp): String? = if (_state.value.project?.let(ScriptApp::fits) == true) changeActions(app::configure) else null
 
     /** Saves other actions for the open project. What its tabs show about missing Gradle files is then outdated. */
     private fun changeActions(change: (ProjectConfig) -> ProjectConfig): String? {

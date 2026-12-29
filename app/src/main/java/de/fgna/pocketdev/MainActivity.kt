@@ -282,7 +282,7 @@ fun PocketDevApp(
                 onRefreshStatus = onRefreshStatus,
                 onSelectApp = onSelectApp,
                 onUseWithoutAndroid = vm::useWithoutAndroid,
-                onSetUpGodot = { app -> vm.setUpGodot(app)?.let(onRefreshStatus) },
+                onSetUpScriptApp = { app -> vm.setUpScriptApp(app)?.let(onRefreshStatus) },
                 onFixWrapper = vm::fixWrapper,
                 onDownloadArtifact = { withLanPermission { vm.downloadLatestApk() } },
                 onOpenArtifact = { path -> scope.launch { openApk(context, path) } },

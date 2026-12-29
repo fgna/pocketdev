@@ -1,11 +1,11 @@
 package de.fgna.pocketdev.project
 
-/** A Godot project with an Android export and a script that exports the APK. Paths are relative to the project. */
-data class GodotApp(
+/** An Android app that a script of the project builds, for example a Godot game or an embedded Gradle project. Paths are relative to the project. */
+data class ScriptApp(
     val buildScript: String,
     /** Empty if there is none next to [buildScript]. */
     val testScript: String = "",
-    /** Where Godot writes the APK, or empty. */
+    /** Where the script writes the APK, or empty if that is not known. */
     val exportPath: String = "",
 ) {
     /** The project with Get APK: its scripts take the place of Gradle in Test and Build. */

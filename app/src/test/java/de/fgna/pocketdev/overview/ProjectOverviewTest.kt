@@ -2,7 +2,9 @@ package de.fgna.pocketdev.overview
 
 import com.google.gson.Gson
 import de.fgna.pocketdev.workflow.ApkEvidence
-import de.fgna.pocketdev.project.GodotApp
+import de.fgna.pocketdev.project.ProjectCommandBuilder
+import de.fgna.pocketdev.project.ProjectConfig
+import de.fgna.pocketdev.project.ScriptApp
 import de.fgna.pocketdev.workflow.ApkWorkflowScripts
 import de.fgna.pocketdev.workflow.Revision
 import java.io.File
@@ -391,15 +393,37 @@ class ProjectOverviewTest {
         File(app, "scripts/a-web.sh").writeText("godot --headless --export-release Web build/web/index.html\n")
         File(app, "scripts/android.sh").writeText("godot --headless --export-release Android build/game.apk\n")
         git("git add .")
-        assertNull("no Android preset", probe().godot)
+        assertNull("no Android preset", probe().scriptApp)
         File(app, "export_presets.cfg").appendText(preset("Android", "build/game.apk").replace("preset.0", "preset.1"))
-        assertEquals(GodotApp("scripts/android.sh", "", "build/game.apk"), probe().godot)
+        assertEquals(ScriptApp("scripts/android.sh", "", "build/game.apk"), probe().scriptApp)
         File(app, "scripts/test.sh").writeText("true\n")
-        assertEquals("scripts/test.sh", probe(android = true).godot!!.testScript)
+        assertEquals("scripts/test.sh", probe(android = true).scriptApp!!.testScript)
         git("git rm -q --cached scripts/android.sh")
-        assertNull("only the browser version is left", probe().godot)
+        assertNull("only the browser version is left", probe().scriptApp)
         git("mv scripts/android.sh build.sh; git add build.sh")
-        assertEquals(GodotApp("build.sh", "", "build/game.apk"), probe().godot)
+        assertEquals(ScriptApp("build.sh", "", "build/game.apk"), probe().scriptApp)
+    }
+
+    @Test fun aScriptThatCallsGradleElsewhereIsRecognized() {
+        prepare()
+        fun script(path: String, text: String) = File(app, path).apply { parentFile!!.mkdirs() }.writeText(text)
+        script("android/build.sh", "cd .embedded/app\nbash gradlew testDebugUnitTest assembleDebug \\\n  -Pname=x\ncp app-debug.apk ../../dist/\n")
+        assertNull("Git does not know it", probe().scriptApp)
+        // Neither the server part nor a comment builds an app.
+        script("server.sh", "# later: gradlew assembleDebug, app.apk\nassemble_pages\n")
+        git("git add .")
+        assertEquals(ScriptApp("android/build.sh"), probe().scriptApp)
+        assertEquals("bash android/build.sh", ScriptApp("android/build.sh").configure(ProjectConfig("app", "/app", "", "")).let { ProjectCommandBuilder.command(it, "build") })
+        // The wrapper of the embedded project is not one of this project.
+        script(".embedded/app/gradlew", "")
+        script("android/test.sh", "true\n")
+        assertEquals(ScriptApp("android/build.sh", "android/test.sh"), probe(android = true).scriptApp)
+        script("release.sh", "./gradlew assembleRelease; cp app.apk dist/\n")
+        git("git add release.sh")
+        assertNull("not clear which one", probe().scriptApp)
+        git("git rm -q --cached release.sh")
+        script("android/gradlew", "")
+        assertNull("Get APK builds it anyway", probe().scriptApp)
     }
 
     @Test fun olderGitVersionsWorkToo() {
