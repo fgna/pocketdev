@@ -159,6 +159,36 @@ class SuggestionScreenTest {
         }
     }
 
+    @Test fun failedGetApkTestsRemoveTheHighlightInWorkspaceAndOverview(): Unit = LocalSshd().use { sshd ->
+        val process = ProcessBuilder("bash", "-c", """
+            git init -q --bare -b main phone.git; git clone -q phone.git phone 2>/dev/null; cd phone
+            git config user.name t; git config user.email t@example.org
+            echo build/ > .gitignore; echo one > source; git add .; git commit -q -m one; git push -q -u origin HEAD
+        """.trimIndent()).directory(sshd.home).start()
+        check(process.waitFor() == 0)
+        SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+        ProjectConfigRepository(app).upsert(ProjectConfig(
+            "phone", File(sshd.home, "phone").path, "seq 45; echo 'ExampleTest FAILED'; echo 'BUILD FAILED'; exit 7", "true",
+            id = "phone", actionProfileId = "android-gradle",
+        ))
+        ActivityScenario.launch(InteractiveMainActivity::class.java).use {
+            fun button(suggested: Boolean) = hasText("Get APK") and isEnabled() and SemanticsMatcher.expectValue(SuggestedKey, suggested)
+            compose.waitForOnScreen(button(true))
+            compose.openProject("phone")
+            compose.waitForOnScreen(button(true))
+            compose.onNode(button(true)).performClick()
+            compose.waitForOnScreen(hasText("Tests — Failed"))
+            compose.waitForOnScreen(button(false))
+            compose.onAllNodes(SemanticsMatcher.expectValue(SuggestedKey, true)).assertCountEquals(0)
+            compose.onNode(hasText("Overview") and hasClickAction()).performClick()
+            compose.waitForOverview()
+            compose.waitUntilDoesNotExist(hasText("Get APK") and SemanticsMatcher.expectValue(SuggestedKey, true), 90_000)
+            compose.onAllNodes(SemanticsMatcher.expectValue(SuggestedKey, true)).assertCountEquals(0)
+            compose.openProject("phone")
+            compose.waitForOnScreen(button(false))
+        }
+    }
+
     @Test fun theServerIsUpdatedWithOneTap() = updatesTheServer("cp level ../running", "")
 
     /** #357: Overview uses the same verified download and installer as Workspace. */

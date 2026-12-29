@@ -233,6 +233,25 @@ class ApkWorkflowRunnerTest {
         }
     }
 
+    @Test fun testFailureIsRememberedForBothTestAndGetApkAndClearedByPassingTests() {
+        for (buildApk in listOf(false, true)) {
+            write("check.sh", "test -e ../passing || { echo broken test; exit 7; }")
+            getApk(buildApk = buildApk)
+            assertEquals(failed, reports.last().stages[1].status)
+            val revision = ApkWorkflowScripts.parseFingerprint(run(home, ApkWorkflowScripts.fingerprint(project.path, "")).output).revision
+            assertEquals(revision, evidence.failedTests)
+            assertTrue(reports.last().stages[1].output.contains("broken test"))
+            // Passing without any source change clears the failure, including when reuse is uncertain.
+            File(root, "passing").writeText("")
+            environment["CHANGED_TOOL"] = "true"
+            getApk(buildApk = false)
+            assertEquals(passed, reports.last().stages[1].status)
+            assertEquals(null, evidence.failedTests)
+            File(root, "passing").delete()
+            environment.clear()
+        }
+    }
+
     @Test fun failuresAndStopKeepWhatIsStillValid() {
         write("fail-tests", "")
         assertStages(getApk(), passed, failed, pending, pending)

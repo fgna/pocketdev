@@ -80,6 +80,42 @@ class OverviewViewModelTest {
         id = name, serverId = server, actionProfileId = profile,
     )
 
+    @Test fun failedTestsSuppressTheSuggestionAfterReloadAndChangesOrPassingTestsRestoreIt() = LocalSshd().use { sshd ->
+        SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+        checkout(sshd, "weather")
+        File(sshd.home, "weather/.git/info/exclude").appendText("\nlocal.properties\n")
+        val config = project(sshd, "weather", "android-gradle").copy(testCommand = "test -e ../passing || { echo broken test; exit 7; }")
+        ProjectConfigRepository(app).upsert(config)
+        val workspace = PocketDevViewModel(app, openedTabs(app))
+        val overview = OverviewViewModel(app)
+        fun suggestion() = overview.refreshed().getValue("weather").suggestion()
+        fun tests(getApk: Boolean) {
+            if (getApk) workspace.getApk() else workspace.runTests()
+            await("tests") { workspace.state.value.workflow != null && !workspace.state.value.command.running }
+        }
+        assertEquals(Suggestion.GET_APK, suggestion())
+        tests(getApk = false)
+        assertEquals(Suggestion.NONE, suggestion())
+        // A fresh view model reads the persisted failure, rather than relying on a tab's last command.
+        assertEquals(Suggestion.NONE, OverviewViewModel(app).refreshed().getValue("weather").suggestion())
+        File(sshd.home, "weather/source").writeText("edit")
+        assertEquals(Suggestion.GET_APK, suggestion())
+        tests(getApk = true)
+        assertEquals(Suggestion.NONE, suggestion())
+        File(sshd.home, "passing").writeText("")
+        tests(getApk = false)
+        assertEquals(Suggestion.GET_APK, suggestion())
+        File(sshd.home, "passing").delete()
+        File(sshd.home, "weather/local.properties").writeText("changed=true")
+        tests(getApk = false)
+        assertEquals(Suggestion.NONE, suggestion())
+        File(sshd.home, "weather/source").writeText("one\n")
+        tests(getApk = false)
+        assertEquals(Suggestion.NONE, suggestion())
+        publish(sshd, "weather")
+        assertEquals(Suggestion.GET_APK, suggestion())
+    }
+
     @Test fun incomingPullRequestsRefreshWithTheStatusAndSurviveReadingTheCachedReport() = LocalSshd().use { sshd ->
         SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
         checkout(sshd, "weather")
