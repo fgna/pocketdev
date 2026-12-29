@@ -641,7 +641,8 @@ class Scenarios:
         phone.tap("Start")
         phone.see("Is the delivery usable?")
         phone.tap("Passed")
-        phone.tap("Review results")
+        # Answering the last question opens the report automatically.
+        phone.see("Comment on #7", 30)
         phone.tap("Post comment and tick 1")
         phone.see("Saved to #7", 60)
         state = delivery_state(project)
