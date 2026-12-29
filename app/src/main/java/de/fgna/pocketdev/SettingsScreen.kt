@@ -111,8 +111,10 @@ internal fun SettingsMenu(
             ) { onNavigate(SettingsPage.GIT.title) }
         }
         Group("App") {
-            TerminalKeyboardSetting(usePocketDevKeyboard, onPocketDevKeyboard)
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            if (OFFER_TERMINAL_KEYBOARD) {
+                TerminalKeyboardSetting(usePocketDevKeyboard, onPocketDevKeyboard)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
             Entry("Nightshift", if (nightshift.enabled) "On" else "Off") { onNavigate(SettingsPage.NIGHTSHIFT.title) }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Entry("Setup wizard", onClick = onSetup)

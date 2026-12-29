@@ -26,6 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import de.fgna.pocketdev.nightshift.NightshiftState
 import de.fgna.pocketdev.ssh.ShellActivity
 import de.fgna.pocketdev.ui.SuggestedKey
 import org.junit.Assert.*
@@ -256,19 +257,22 @@ class TerminalInputTest {
         assertEquals(listOf("\u001bOC", "\u001b[1;3C", "\u001b[Z", "\r"), sent)
     }
 
-    @Test fun settingsSwitchShowsTheActiveKeyboardAndPersistsTheChoice() {
+    @Test fun theHiddenKeyboardIsNotOfferedAndAnEarlierChoiceDoesNotCount() {
         val app = org.robolectric.RuntimeEnvironment.getApplication()
         val vm = TerminalsViewModel(app)
+        var menu by mutableStateOf(false)
         compose.setContent {
             val state by vm.state.collectAsState()
-            TerminalKeyboardSetting(state.usePocketDevKeyboard, vm::setPocketDevKeyboard)
+            if (menu) SettingsMenu(PocketDevState(), NightshiftState(), 0, state.usePocketDevKeyboard, vm::setPocketDevKeyboard, {}, {})
+            else TerminalKeyboardSetting(state.usePocketDevKeyboard, vm::setPocketDevKeyboard)
         }
         compose.onNodeWithText("Off: the Android keyboard is used", substring = false).assertExists()
         compose.onNodeWithText("PocketDev terminal keyboard").assertIsOff().performClick()
         compose.onNodeWithText("PocketDev terminal keyboard").assertIsOn()
-        assertTrue(TerminalsViewModel(app).state.value.usePocketDevKeyboard)
-        compose.onNodeWithText("PocketDev terminal keyboard").performClick()
         assertFalse(TerminalsViewModel(app).state.value.usePocketDevKeyboard)
+        menu = true
+        compose.onNodeWithText("Setup wizard").assertExists()
+        compose.onNodeWithText("PocketDev terminal keyboard").assertDoesNotExist()
     }
 
     @Test fun buttonNamesWhatIsSent() {
