@@ -215,13 +215,13 @@ def work(cfg, gh, data: Path, only: str, echo, spare: bool, ahead: Ahead) -> int
             state["ending"] = True  # cancellation cannot overtake the committed boundary
         return True
 
-    def waiting(slug: str, entry: dict) -> bool:
+    def waiting(slug: str, entry: dict, claim: bool = False) -> bool:
         outcome = finished.get((slug, entry["number"]))
-        if outcome and outcome != "error":  # queued again, or only an outdated list?
+        if claim or (outcome and outcome != "error"):  # Recheck labels before claiming, or an item before retrying.
             try:
-                entry = gh.issue(slug, entry["number"])
+                entry = {**entry, "labels": gh.pages(f"repos/{slug}/issues/{entry['number']}/labels")} if claim else gh.issue(slug, entry["number"])
             except GitHubError:
-                return False
+                return claim  # An unavailable claim lookup must not stop known queued work.
         return outcome != "error" and entry["state"] == "open" and has_label(entry, cfg.label)
 
     def queued() -> list[tuple[str, dict]]:
@@ -245,7 +245,7 @@ def work(cfg, gh, data: Path, only: str, echo, spare: bool, ahead: Ahead) -> int
             named = f"#{entry['number']} {entry.get('body')}"
             if (slug != current.slug or not re.search(rf"#{current.number}\b", named)) and fits(entry):
                 with control.run_state(data) as state:
-                    if not state["stop_after_pr"] and has_label(gh.issue(slug, entry["number"]), cfg.label):
+                    if not state["stop_after_pr"] and waiting(slug, entry, claim=True):
                         ahead.start(prepare(cfg, gh, data, quota, slug, entry,
                                             lambda text: echo(f"  meanwhile #{entry['number']}: {text.strip()}")))
                 return
@@ -280,7 +280,7 @@ def work(cfg, gh, data: Path, only: str, echo, spare: bool, ahead: Ahead) -> int
                         retry = None
                         continue
                     slug, entry = found
-                if not has_label(gh.issue(slug, entry["number"]), cfg.label):
+                if not waiting(slug, entry, claim=True):
                     continue
                 taking = ahead.item and (ahead.item.slug, ahead.item.number) == (slug, entry["number"])
                 item, begun = ahead.take() if taking else (prepare(cfg, gh, data, quota, slug, entry, echo), None)

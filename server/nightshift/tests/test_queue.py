@@ -119,6 +119,28 @@ def test_dismissed_entry_cannot_be_claimed_from_an_older_queue_read(world, monke
         assert world.show("main:work") == "saved"
 
 
+@pytest.mark.parametrize("overlap", [False, True])
+def test_unreachable_claim_labels_do_not_end_work(world, monkeypatch, overlap):
+    numbers = (7, 8) if overlap else (7,)
+    for number in numbers:
+        world.gh.add(number)
+    api, looked = world.gh.api, set()
+
+    def unavailable(method, path, body=None):
+        if method == "GET" and path.partition("?")[0].endswith("/labels"):
+            looked.add(int(path.split("/")[-2]))
+            raise GitHubError("no connection")
+        return api(method, path, body)
+
+    monkeypatch.setattr(world.gh, "api", unavailable)
+    world.run(claude=[{"shell": f"echo saved > work-{n}"} for n in numbers], codex=[APPROVE] * len(numbers))
+    assert looked == set(numbers)
+    assert world.code == 0 and len(world.gh.merged) == len(numbers)
+    assert len(world.calls) == 2 * len(numbers)
+    for number in numbers:
+        assert world.show(f"main:work-{number}") == "saved"
+
+
 def test_stale_move_and_concurrent_git_update_are_rejected(world, monkeypatch):
     for number in (7, 8, 9):
         world.gh.add(number)
