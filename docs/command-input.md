@@ -21,9 +21,8 @@ Up to five terminals can be open. Each workspace tab opens its own, **+** adds a
 row at the top switches between them. With several servers, **+** asks for the server; on another one the terminal starts in the home directory. They go on while another page is shown; a dot marks one with something new.
 
 What you type goes straight into the terminal, letter by letter, so that fish can show its suggestions. Tap the terminal
-to open the Android keyboard, or PocketDev's own if **More → PocketDev terminal keyboard** is on. A connected hardware
-keyboard works without either. The key row has what a phone keyboard lacks, such as **Ctrl-C**, **Tab** and the arrows;
-**Alt →** accepts one word of a fish suggestion, **Paste** types the text from the clipboard.
+to open the Android keyboard. A connected hardware keyboard works without it. The key row has what a phone keyboard
+lacks, such as **Ctrl-C**, **Tab** and the arrows; **Alt →** accepts one word of a fish suggestion, **Paste** types the text from the clipboard.
 
 The quiet **Copy** button above the output copies the last command's output, without the prompt or the typed command.
 While it runs, Copy takes its output so far, including lines above the visible screen. Spaces and line breaks are kept.

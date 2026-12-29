@@ -58,12 +58,15 @@ data class TerminalsState(
     }
 }
 
+/** PocketDev's own keyboard is hidden for now (#474). Then a choice made earlier does not count, as nobody could undo it. */
+internal const val OFFER_TERMINAL_KEYBOARD = false
+
 /** All open terminals. They go on while another page is shown, and survive Activity recreation. */
 class TerminalsViewModel(application: Application) : AndroidViewModel(application) {
     private val preferences = application.getSharedPreferences("pocketdev-terminal", Context.MODE_PRIVATE)
     private val _state = MutableStateFlow(
         TerminalsState(
-            usePocketDevKeyboard = preferences.getBoolean(POCKETDEV_KEYBOARD, false),
+            usePocketDevKeyboard = OFFER_TERMINAL_KEYBOARD && preferences.getBoolean(POCKETDEV_KEYBOARD, false),
             useTextField = preferences.getBoolean(TEXT_FIELD, false),
         ),
     )
