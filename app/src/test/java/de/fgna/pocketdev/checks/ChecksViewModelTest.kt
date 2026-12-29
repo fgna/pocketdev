@@ -325,18 +325,11 @@ class ChecksViewModelTest {
         await("ready") { !state.loading }
         assertNull("$state", gate)
 
-        // Something changes between the owner's look and the tap.
-        for ((name, value, reason) in listOf(
-            Triple("review", "REVIEW_REQUIRED", "A required review is missing"), Triple("merge", "BLOCKED", "The branch protection on GitHub does not allow this merge yet"),
-            Triple("checks", """{"name":"scan","status":"COMPLETED","conclusion":"FAILURE"}""", "Failed on GitHub: scan"),
-        )) {
-            open("feature")
-            val usual = File(sshd.home, "pr/$name").readText()
-            sshd.set(name, value)
-            merge()
-            assertEquals("$reason. Nothing was merged.", state.error)
-            sshd.set(name, usual)
-        }
+        // Something changes between the owner's look and the tap. MergeGateTest knows all the reasons.
+        sshd.set("review", "REVIEW_REQUIRED")
+        merge()
+        assertEquals("A required review is missing. Nothing was merged.", state.error)
+        sshd.set("review", "")
         open("feature")
         sshd.push("main", "echo more > more.txt")
         merge()

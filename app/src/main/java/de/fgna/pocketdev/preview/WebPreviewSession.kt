@@ -1,6 +1,7 @@
 package de.fgna.pocketdev.preview
 
 import com.google.gson.JsonParser
+import de.fgna.pocketdev.ssh.PromptSockets
 import de.fgna.pocketdev.ssh.SshConnectionFactory
 import de.fgna.pocketdev.ssh.SshProfile
 import net.schmizz.sshj.SSHClient
@@ -170,7 +171,7 @@ internal class WebPreviewSession(
 
     /** Register the socket before connect, including Stop just before SSHJ starts its handshake. */
     private val ownedSocketFactory = object : SocketFactory() {
-        override fun createSocket(): Socket = ownResource(Socket()) { sshSocket = it }
+        override fun createSocket(): Socket = ownResource(PromptSockets.createSocket()) { sshSocket = it }
         override fun createSocket(host: String, port: Int): Socket = createSocket().apply { connect(InetSocketAddress(host, port)) }
         override fun createSocket(host: InetAddress, port: Int): Socket = createSocket().apply { connect(InetSocketAddress(host, port)) }
         override fun createSocket(host: String, port: Int, local: InetAddress, localPort: Int): Socket = createSocket().apply {
