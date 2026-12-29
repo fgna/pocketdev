@@ -68,6 +68,7 @@ import de.fgna.pocketdev.ui.HEADER_HEIGHT
 import de.fgna.pocketdev.ui.PocketDevTabs
 import de.fgna.pocketdev.ui.QuietButton
 import de.fgna.pocketdev.ui.SuggestedButton
+import de.fgna.pocketdev.data.ApkRecovery
 import kotlinx.coroutines.delay
 
 @Composable
@@ -86,6 +87,8 @@ fun OverviewScreen(
     nightshift: NightshiftState = NightshiftState(),
     onNightshift: (queue: Boolean) -> Unit = {},
     onNightshiftRefresh: () -> Unit = {},
+    recoveries: Map<String, ApkRecovery> = emptyMap(),
+    recovered: Set<String> = emptySet(),
     hasServer: Boolean = true,
     onStart: () -> Unit = {},
     onClone: (projectId: String) -> Unit = {},
@@ -104,7 +107,7 @@ fun OverviewScreen(
     }
     OverviewContent(state, onNavigate, onOpen, onGetApk, onUpdateServer, onChecks, onBranch, vm::sortBy,
         { vm.refresh(); if (nightshift.enabled) onNightshiftRefresh() }, work, onPrepare, failures, onOpenApk, nightshift, onNightshift,
-        hasServer, onStart, onClone, onEdit)
+        recoveries, recovered, hasServer, onStart, onClone, onEdit)
 }
 
 @Composable
@@ -126,6 +129,8 @@ internal fun OverviewContent(
     onOpenApk: (projectId: String, path: String) -> Unit = { _, _ -> },
     nightshift: NightshiftState = NightshiftState(),
     onNightshift: (queue: Boolean) -> Unit = {},
+    recoveries: Map<String, ApkRecovery> = emptyMap(),
+    recovered: Set<String> = emptySet(),
     hasServer: Boolean = true,
     /** Adds the first project, or the server that it needs. */
     onStart: () -> Unit = {},
@@ -133,7 +138,7 @@ internal fun OverviewContent(
     onEdit: (projectId: String) -> Unit = {},
 ) {
     val summary = OverviewSummary.of(state.projects)
-    val (working, current) = summary.current.partition { it.projectId in work }
+    val (working, current) = summary.current.partition { it.projectId in work || it.projectId in recoveries }
     // With nothing else to show, the projects themselves are more useful than their number.
     var showCurrent by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val expanded = showCurrent ?: (summary.current.size == state.projects.size)
@@ -167,7 +172,7 @@ internal fun OverviewContent(
             if (state.projects.isNotEmpty()) search?.let { SearchField(it, onChange = { text -> search = text }, onClose = { search = null }) }
             LazyColumn(state = list, modifier = Modifier.fillMaxSize().navigationBarsPadding().padding(horizontal = 16.dp)) {
                 fun rows(projects: List<ProjectOverview>, server: Boolean = false) = items(projects, key = { it.projectId }) {
-                    ProjectRow(it, work[it.projectId], failures[it.projectId], state.sort, onOpen, onGetApk, onUpdateServer, onChecks, onBranch, onPrepare, onOpenApk, onClone, onEdit, server)
+                    ProjectRow(it, work[it.projectId], failures[it.projectId], state.sort, onOpen, onGetApk, onUpdateServer, onChecks, onBranch, onPrepare, onOpenApk, recoveries[it.projectId], it.projectId in recovered, onClone, onEdit, server)
                 }
                 if (query != null) {
                     val found = summary.all.filter { it.matches(query) }
@@ -280,6 +285,8 @@ private fun ProjectRow(
     onBranch: (String, OwnBranch) -> Unit,
     onPrepare: (String, String) -> Unit,
     onOpenApk: (projectId: String, path: String) -> Unit,
+    recovery: ApkRecovery?,
+    recovered: Boolean,
     onClone: (projectId: String) -> Unit,
     onEdit: (projectId: String) -> Unit,
     showServer: Boolean = false,
@@ -295,11 +302,13 @@ private fun ProjectRow(
                 Text(project.name, style = MaterialTheme.typography.titleMedium)
                 if (showServer && !details) Text(project.server, style = MaterialTheme.typography.bodySmall, color = quiet)
                 val text = when {
+                    recovery != null -> recovery.message
+                    recovered -> "Get APK recovered"
                     current -> project.mainAtMs?.let { "main changed ${age(it)}" }
                     else -> line.reason
                 }
                 val problem = !project.checking && (project.error != null || project.overall == OverviewStatus.BLOCKED)
-                val going = work ?: "Checking…".takeIf { project.checking }
+                val going = work ?: "Checking…".takeIf { project.checking && recovery == null }
                 if (going != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     CircularProgressIndicator(modifier = Modifier.size(14.dp), color = quiet, strokeWidth = 2.dp)
                     Text(going, style = MaterialTheme.typography.bodyMedium, color = if (work != null) MaterialTheme.colorScheme.onSurface else quiet)
@@ -317,7 +326,9 @@ private fun ProjectRow(
             // A button only appears if this project needs it, so it always stands out.
             when {
                 // What just ran may have changed the state, so nothing is offered before it is known.
-                work != null || project.checking -> Unit
+                work != null -> Unit
+                recovery != null -> SuggestedButton(true, onClick = { onGetApk(project.projectId, null) }) { Text(recovery.action) }
+                project.checking -> Unit
                 project.status == OverviewStatus.BLOCKED -> ResolveBranch(project, onPrepare)
                 branch != null -> SuggestedButton(true, onClick = { onBranch(project.projectId, branch) }) { Text(branch.next.branchLabel) }
                 line.action == Suggestion.UPDATE_SERVER -> SuggestedButton(true, onClick = { onUpdateServer(project.projectId) }) { Text("Update server") }
@@ -330,8 +341,8 @@ private fun ProjectRow(
                 Text(if (details) "▴" else "▾", style = MaterialTheme.typography.titleLarge, color = quiet, modifier = Modifier.clearAndSetSemantics { })
             }
         }
-        if (project.folderMissing && work == null && !project.checking) MissingFolder(project, { onClone(project.projectId) }, { onEdit(project.projectId) })
-        if (details) ProjectDetails(project, work != null || project.checking, onGetApk, onChecks)
+        if (project.folderMissing && work == null && recovery == null && !project.checking) MissingFolder(project, { onClone(project.projectId) }, { onEdit(project.projectId) })
+        if (details) ProjectDetails(project, work != null || project.checking || recovery != null, onGetApk, onChecks)
     }
 }
 

@@ -28,6 +28,10 @@ class ApkWorkflowRunnerTest {
     private var cancelAt: String? = null
     private var retrieveError: Exception? = null
     private var blockedWrapper: String? = null
+    private var checkpoint: ApkCheckpoint? = null
+    private var interruptAt: ApkStage? = null
+    private var detachedResult: RemoteResult? = null
+    private var attachments = 0
 
     private val test = "sh check.sh"
     private val build = "sh make.sh"
@@ -86,13 +90,29 @@ class ApkWorkflowRunnerTest {
             retrieved += path to File(project, path).readText()
         }
         override fun report(workflow: ApkWorkflow) { reports += workflow }
+        override fun checkpoint(checkpoint: ApkCheckpoint?) { this@ApkWorkflowRunnerTest.checkpoint = checkpoint }
+        override suspend fun executeOwned(command: String, preparation: String, shown: String, job: ApkCheckpoint, resume: Boolean): RemoteResult {
+            if (resume) {
+                attachments++
+                assertEquals(checkpoint!!.jobId, job.jobId)
+                return detachedResult!!
+            }
+            assertEquals(job, checkpoint)
+            val result = execute(command, preparation, shown)
+            if (job.stage == interruptAt) {
+                interruptAt = null
+                detachedResult = result
+                throw kotlin.coroutines.cancellation.CancellationException("process ended")
+            }
+            return result
+        }
         override fun loadEvidence() = evidence
         override fun saveEvidence(evidence: ApkEvidence) { this@ApkWorkflowRunnerTest.evidence = evidence }
     }
 
     private fun getApk(
         apkPath: String = "", test: String? = this.test, build: String? = this.build,
-        tests: List<String> = listOf(TestCatalog.PROJECT), buildApk: Boolean = true, findsGradle: Boolean = false,
+        tests: List<String> = listOf(TestCatalog.PROJECT), buildApk: Boolean = true, findsGradle: Boolean = false, recovery: ApkCheckpoint? = null,
     ): Map<ApkStage, StageStatus> {
         commands.clear()
         reports.clear()
@@ -100,7 +120,7 @@ class ApkWorkflowRunnerTest {
         runBlocking {
             val runner = ApkWorkflowRunner(
                 project.path, apkPath, test?.let { WorkflowAction(it, findsGradle) }, build?.let { WorkflowAction(it, findsGradle) }, host,
-                tests.associateWith { it.removePrefix("check:") }, buildApk,
+                tests.associateWith { it.removePrefix("check:") }, buildApk, recovery = recovery,
             )
             runner.run()
             blockedWrapper = runner.blockedWrapper
@@ -117,6 +137,109 @@ class ApkWorkflowRunnerTest {
     private val reused = StageStatus.REUSED
     private val failed = StageStatus.FAILED
     private val pending = StageStatus.PENDING
+
+    private fun interrupt(stage: ApkStage) {
+        interruptAt = stage
+        try {
+            getApk()
+            fail("the process should have ended")
+        } catch (_: kotlin.coroutines.cancellation.CancellationException) { }
+        assertEquals(stage, checkpoint!!.stage)
+    }
+
+    @Test fun recreationConsumesEachCompletedStageOnceAndKeepsTheExactInputCache() {
+        for (stage in listOf(ApkStage.TEST, ApkStage.BUILD)) {
+            evidence = ApkEvidence()
+            interrupt(stage)
+            val saved = checkpoint!!
+            getApk(recovery = saved)
+            assertEquals(StageStatus.PASSED, reports.last().stages.last().status)
+            assertTrue(reports.last().recovered)
+            assertEquals(null, checkpoint)
+            assertEquals(if (stage == ApkStage.TEST) listOf(build) else emptyList<String>(), commands)
+            getApk()
+            assertTrue(commands.isEmpty())
+        }
+        assertEquals(2, attachments)
+    }
+
+    @Test fun changedSourcesToolsOrCommandsRejectTheRecoveredResultWithoutLaunchingAJob() {
+        for (change in listOf("source", "tools", "command")) {
+            evidence = ApkEvidence()
+            interrupt(ApkStage.BUILD)
+            val saved = checkpoint!!
+            when (change) {
+                "source" -> write("src.txt", "two")
+                "tools" -> write("local.properties", "sdk.dir=/different/sdk")
+            }
+            getApk(build = if (change == "command") "$build; echo changed" else build, recovery = saved)
+            assertTrue(commands.isEmpty())
+            assertEquals(StageStatus.FAILED, reports.last().stages.first { it.stage == ApkStage.BUILD }.status)
+            assertTrue(note(ApkStage.BUILD), "does not count" in note(ApkStage.BUILD))
+            assertEquals(null, checkpoint)
+            write("src.txt", "one")
+            File(project, "local.properties").delete()
+        }
+    }
+
+    @Test fun stagesAfterTheRecoveredOneKeepTheNormalExactInputCacheRules() {
+        interrupt(ApkStage.TEST)
+        during = { write("local.properties", "sdk.dir=/new/sdk") }
+        getApk(recovery = checkpoint)
+        assertTrue(reports.last().ready)
+        assertEquals(null, evidence.build)
+        assertEquals(null, checkpoint)
+    }
+
+    @Test fun aFailedRecoveryCheckLeavesNoStageRunningAndNoJobToReplay() {
+        interrupt(ApkStage.BUILD)
+        getApk(build = null, recovery = checkpoint)
+        assertTrue(commands.isEmpty())
+        assertEquals(StageStatus.FAILED, reports.last().stages.first().status)
+        assertEquals(false, reports.last().running)
+        assertEquals(null, checkpoint)
+    }
+
+    @Test fun theCheckAfterARecoveredNamedTestIsShown() {
+        rules("unit=echo unit")
+        commit()
+        fun attempt(recovery: ApkCheckpoint? = null, build: String? = this.build) = getApk(tests = listOf("check:unit"), build = build, recovery = recovery)
+        for (failing in listOf(false, true)) {
+            evidence = ApkEvidence()
+            interruptAt = ApkStage.TEST
+            try {
+                attempt()
+                fail("the process should have ended")
+            } catch (_: kotlin.coroutines.cancellation.CancellationException) { }
+            assertEquals("check:unit", checkpoint!!.test)
+            attempt(checkpoint, if (failing) null else build)
+            assertEquals(if (failing) failed else passed, reports.last().stages.first { it.stage == ApkStage.CHECK }.status)
+            assertEquals(!failing, reports.last().ready)
+            assertTrue(note(ApkStage.CHECK).isNotBlank())
+        }
+    }
+
+    @Test fun recoveryDoesNotPullWhileAttachingOrAcceptAnExpiredResult() {
+        interrupt(ApkStage.TEST)
+        publish("src.txt", "from upstream")
+        getApk(recovery = checkpoint)
+        assertEquals("one", File(project, "src.txt").readText())
+        assertTrue(reports.last().ready)
+        evidence = ApkEvidence()
+        interrupt(ApkStage.BUILD)
+        detachedResult = RemoteResult(125, "", "PocketDev: this job is unavailable or expired. No command was started.")
+        getApk(recovery = checkpoint)
+        assertTrue(commands.isEmpty())
+        assertTrue(note(ApkStage.BUILD).contains("unavailable or expired"))
+        assertEquals(null, checkpoint)
+    }
+
+    /** The build did run, so nobody may read that no command was started. */
+    @Test fun aBuildThatTheServerEndedIsNotCalledExpired() {
+        val note = runCatching { RemoteResult(137, "unavailable or expired. No command was started.", "PocketDev: the command ended on the server without a result.").orEnd() }.exceptionOrNull()!!.message!!
+        assertTrue(note, "The server ended the command" in note)
+        assertEquals("", runCatching { RemoteResult(1, "certificate unavailable or expired", "").orEnd() }.exceptionOrNull()!!.message)
+    }
 
     @Test fun unchangedInputsAreReusedAndEveryChangeRunsAgain() {
         for (name in listOf("bash", "sh")) {

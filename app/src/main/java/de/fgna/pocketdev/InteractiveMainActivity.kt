@@ -435,6 +435,8 @@ private fun PocketDevInteractiveApp(
                     val session = state.sessions[tab.id] ?: return@mapNotNull null
                     workInWords(session.command, session.artifact, session.workflow)?.let { tab.projectId to it }
                 }.toMap(),
+                recoveries = state.apkRecoveries,
+                recovered = state.tabSelection.tabs.filter { state.sessions[it.id]?.workflow?.let { workflow -> workflow.recovered && workflow.ready } == true }.map { it.projectId }.toSet(),
                 failures = state.tabSelection.tabs.mapNotNull { tab -> failureInWords(state.sessions[tab.id]?.workflow)?.let { tab.projectId to it } }.toMap(),
                 onNavigate = ::navigate,
                 onOpen = { id -> leaveFor { vm.selectProject(id) } },
