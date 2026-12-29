@@ -110,6 +110,7 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, p
     var repository by rememberSaveable { mutableStateOf<String?>(null) }
     var choosing by rememberSaveable { mutableStateOf(false) }
     var queueing by rememberSaveable { mutableStateOf(false) }
+    var dismissing by remember(state.serverId) { mutableStateOf<List<BoardItem>?>(null) }
     var answering by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(state.openQueue) {
         if (state.openQueue) {
@@ -130,6 +131,17 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, p
     state.task?.let {
         TaskPage(it, vm::closeTask)
         return
+    }
+    dismissing?.let { entries ->
+        AlertDialog(
+            onDismissRequest = { dismissing = null },
+            title = { Text("Dismiss ${entries.size} queued ${if (entries.size == 1) "entry" else "entries"}?") },
+            text = { Text("This removes waiting entries across all repositories from the queue. Issues, PRs and work are kept. Active runs continue.") },
+            confirmButton = {
+                QuietButton(enabled = !state.acting, onClick = { dismissing = null; vm.dismissAll(entries) }) { Text("Dismiss all") }
+            },
+            dismissButton = { QuietButton(onClick = { dismissing = null }) { Text("Cancel") } },
+        )
     }
     Column(modifier = Modifier.fillMaxSize()) {
         Surface(color = MaterialTheme.colorScheme.surface) {
@@ -193,6 +205,9 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, p
                             repository?.substringAfter('/') ?: "All repositories",
                             listOf(null to "All repositories") + board.repositories.map { it to it.substringAfter('/') } + (MANAGE to "Add or remove…"),
                         ) { if (it == MANAGE) choosing = true else repository = it }
+                        if (selected == Column.QUEUED && board.count(Column.QUEUED) > 0) {
+                            QuietButton(enabled = !state.acting, onClick = { dismissing = board.items.filter { it.column == Column.QUEUED } }) { Text("Dismiss all") }
+                        }
                         if (shown.none { it.column == selected }) Quiet(selected.empty)
                     }
                 }

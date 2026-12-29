@@ -262,8 +262,11 @@ class Board:
             self.gh.add_label(slug, number, self.cfg.label)
             self.gh.remove_label(slug, number, f"{self.cfg.label}-stopped")
         else:
-            for label in (self.cfg.label, f"{self.cfg.label}-next"):
-                self.gh.remove_label(slug, number, label)
+            with control.run_state(self.data):
+                if (slug, number) in self.running()[1]:
+                    raise ValueError("This item is running. Refresh the board and try again.")
+                for label in (self.cfg.label, f"{self.cfg.label}-next"):
+                    self.gh.remove_label(slug, number, label)
         self.changed(slug, number)
         self.pending()
 

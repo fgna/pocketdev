@@ -1,5 +1,6 @@
 """Queue order is shared by the board and worker, and stored only on GitHub."""
 import fcntl
+from copy import deepcopy
 
 import pytest
 from conftest import APPROVE, sh
@@ -44,6 +45,78 @@ def test_moves_boundaries_append_and_restart(world):
     found.queue("o/r", 7, True)
     assert snapshot(board.Board(cfg, world.gh, world.data))[0] == [9, 8, 1, 7]
     assert [i["number"] for _, i in cli.queue(cfg, world.gh)] == [9, 8, 1, 7]
+
+
+def test_dismiss_waiting_queue_preserves_work_and_persists_until_requeued(world):
+    world.gh.add(7)
+    world.gh.add(8, pull="feature")
+    world.gh.add_label("o/r", 7, "nightshift-next")
+    world.gh.add_label("o/r", 7, "bug")
+    world.push("feature", "echo saved > work")
+    cfg, found = make(world)
+    before = sh("git show-ref", world.remote)
+    history = cli.records(world.data)
+    for number in snapshot(found)[0]:
+        found.queue("o/r", number, False)
+    assert snapshot(found)[0] == snapshot(board.Board(cfg, world.gh, world.data))[0] == []
+    assert cli.queue(cfg, world.gh) == []
+    assert world.gh.labels(7) == ["bug"] and world.gh.labels(8) == []
+    assert all(i["state"] == "open" for i in world.gh.items.values())
+    assert world.gh.prs[8]["state"] == "open" and not world.gh.said
+    assert cli.records(world.data) == history
+    # The existing queue-order ref changes, but source branches and their work do not.
+    assert sh("git show-ref --heads", world.remote) == "\n".join(line for line in before.splitlines() if "refs/heads/" in line)
+    found.queue("o/r", 8, True)
+    assert snapshot(board.Board(cfg, world.gh, world.data))[0] == [8]
+
+
+def test_dismiss_refuses_items_that_started_after_the_phone_read_the_queue(world):
+    for number in (7, 8, 9):
+        world.gh.add(number)
+    _, found = make(world)
+    waiting = snapshot(found)[0]
+    with cli.locked(world.data):
+        with control.run_state(world.data) as run:
+            run.update(id="current-run", stop_after_pr=False, ending=False)
+        # Both the current item and the overlapping writer must be protected.
+        for number in (7, 8):
+            record(world.data, "o/r", {"number": number}, "started", step="writing")
+        history = cli.records(world.data)
+        failures = []
+        for number in waiting:
+            try:
+                found.queue("o/r", number, False)
+            except ValueError as exc:
+                failures.append((number, str(exc)))
+        assert failures == [(n, "This item is running. Refresh the board and try again.") for n in (7, 8)]
+        assert snapshot(found)[0] == []
+        assert all(world.gh.labels(n) == ["nightshift"] for n in (7, 8))
+        assert world.gh.labels(9) == [] and cli.records(world.data) == history
+        assert found.state()["run"]["active"] and not found.state()["run"]["stop_after_pr"]
+
+
+@pytest.mark.parametrize("overlap", [False, True])
+def test_dismissed_entry_cannot_be_claimed_from_an_older_queue_read(world, monkeypatch, overlap):
+    world.gh.add(7)
+    if overlap:
+        world.gh.add(8)
+    _, found = make(world)
+    queue, reads, target = cli.queue, [], 8 if overlap else 7
+
+    def stale_queue(*args, **kwargs):
+        items = deepcopy(queue(*args, **kwargs))
+        reads.append(items)
+        if len(reads) == (2 if overlap else 1):
+            found.queue("o/r", target, False)
+        return items
+
+    monkeypatch.setattr(cli, "queue", stale_queue)
+    world.run(claude=[{"shell": "echo saved > work"}] if overlap else [], codex=[APPROVE] if overlap else [])
+    assert not any(r["number"] == target and r["outcome"] == "started" for r in cli.records(world.data))
+    assert world.gh.labels(target) == []
+    assert len(world.calls) == (2 if overlap else 0)
+    if overlap:
+        assert world.show("main:work") == "saved"
 
 
 def test_stale_move_and_concurrent_git_update_are_rejected(world, monkeypatch):

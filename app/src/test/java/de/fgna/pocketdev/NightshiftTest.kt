@@ -128,6 +128,8 @@ class NightshiftTest {
         var roles = JSONObject().put("implementer", "auto").put("reviewer", "auto")
         /** Holds back answers about the board, but not to actions. */
         @Volatile var slow: java.util.concurrent.CountDownLatch? = null
+        /** Holds a queue removal so its immediate feedback can be checked. */
+        @Volatile var removing: java.util.concurrent.CountDownLatch? = null
         /** Requests for the board whose answer is decided, even if it is still held back. */
         val reads = java.util.concurrent.atomic.AtomicInteger()
         private val threads = java.util.concurrent.Executors.newCachedThreadPool()
@@ -135,6 +137,7 @@ class NightshiftTest {
             executor = threads
             createContext("/") { exchange ->
                 val body = exchange.requestBody.readBytes().decodeToString()
+                if (exchange.requestURI.path == "/api/queue" && !JSONObject(body).getBoolean("queued")) removing?.await()
                 val (status, answer) = if (exchange.requestHeaders.getFirst("X-Nightshift-Key") != key) 403 to JSONObject().put("error", "Wrong or missing key.")
                     else if (exchange.requestMethod == "GET") 200 to state().also { val gate = slow; reads.incrementAndGet(); gate?.await() }
                     else post(exchange.requestURI.path, JSONObject(body))
@@ -195,6 +198,7 @@ class NightshiftTest {
 
         override fun close() {
             slow?.countDown()
+            removing?.countDown()
             server.stop(0)
             threads.shutdown()
         }
@@ -1193,6 +1197,92 @@ class NightshiftTest {
                 compose.waitUntilDoesNotExist(hasText("Which \"name\" should it have?"), 90_000)
                 assertEquals("open", board.cards.first { it.getInt("number") == 2 }.getString("column"))
                 assertEquals("stopped", board.cards.first { it.getInt("number") == 3 }.getString("column"))
+            }
+        }
+    }
+
+    @Test fun dismissAllConfirmsTheWholeWaitingQueueAndSurvivesReopening(): Unit = LocalSshd().use { sshd ->
+        FakeBoard().use { board ->
+            install(sshd, "echo '${board.url}'")
+            board.cards.clear()
+            board.cards += card(1, "queued", "First waiting task")
+            board.cards += card(2, "queued", "Other repository task").put("repo", "example/other")
+            board.cards += card(3, "running", "Active task")
+            board.cards += card(4, "stopped", "Needs a decision")
+            board.cards += card(5, "open", "Unqueued task")
+            board.repositories.writeText("me/app\nexample/other\n")
+            board.active = true
+            SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+            NightshiftWatch.preferences(app).edit().putBoolean("enabled", true).commit()
+            ActivityScenario.launch(InteractiveMainActivity::class.java).use {
+                fun click(text: String) {
+                    val button = hasText(text) and hasClickAction() and isEnabled()
+                    compose.waitUntilAtLeastOneExists(button, 90_000)
+                    compose.onNode(button).performClick()
+                }
+                click("Nightshift"); click("Queued 2")
+                // Even with a repository filter, the confirmation explicitly covers the whole queue.
+                click("All repositories ▾"); click("app")
+                click("Dismiss all")
+                compose.onNodeWithText("Dismiss 2 queued entries?").assertIsDisplayed()
+                compose.onNode(hasText("across all repositories", substring = true)).assertIsDisplayed()
+                click("Cancel")
+                assertTrue(board.requests.isEmpty())
+                click("Dismiss all")
+                compose.onNode(hasText("Dismiss all") and hasAnyAncestor(isDialog())).performClick()
+                compose.waitUntilAtLeastOneExists(hasText("2 entries are dismissed."), 90_000)
+                assertEquals(listOf(1, 2), board.requests.map { it.second.getInt("number") })
+                assertTrue(board.requests.all { it.first == "/api/queue" && !it.second.getBoolean("queued") })
+                assertEquals(listOf("open", "open", "running", "stopped", "open"), board.cards.map { it.getString("column") })
+                assertTrue(board.active)
+                click("Refresh")
+                compose.waitUntilAtLeastOneExists(hasText("Nothing is queued. Queue items from Open."), 90_000)
+                compose.onNode(hasText("Dismiss all") and hasClickAction()).assertDoesNotExist()
+            }
+            ActivityScenario.launch(InteractiveMainActivity::class.java).use {
+                val nightshift = hasText("Nightshift") and hasClickAction()
+                compose.waitUntilAtLeastOneExists(nightshift, 90_000)
+                compose.onNode(nightshift).performClick()
+                compose.waitUntilAtLeastOneExists(hasText("Queued 0"), 90_000)
+                assertEquals(2, board.requests.size)
+            }
+        }
+    }
+
+    @Test fun dismissAllRetainsFailuresAndOffersRetry(): Unit = LocalSshd().use { sshd ->
+        FakeBoard().use { board ->
+            install(sshd, "echo '${board.url}'")
+            board.cards.clear()
+            for (number in 1..3) board.cards += card(number, "queued", "Waiting task $number")
+            board.refused = 2
+            board.removing = java.util.concurrent.CountDownLatch(1)
+            SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+            NightshiftWatch.preferences(app).edit().putBoolean("enabled", true).commit()
+            ActivityScenario.launch(InteractiveMainActivity::class.java).use {
+                fun click(text: String) {
+                    val button = hasText(text) and hasClickAction() and isEnabled()
+                    compose.waitUntilAtLeastOneExists(button, 90_000)
+                    compose.onNode(button).performClick()
+                }
+                click("Nightshift"); click("Dismiss all")
+                compose.onNode(hasText("Dismiss all") and hasAnyAncestor(isDialog())).performClick()
+                compose.waitUntilAtLeastOneExists(hasText("Dismissing 1 of 3…"), 90_000)
+                compose.onNode(hasText("Dismiss all") and hasClickAction()).assertIsNotEnabled()
+                board.removing?.countDown()
+                compose.waitUntilAtLeastOneExists(hasText("2 of 3 entries are dismissed.\nme/app #2: This item is closed.\nRefresh the board, then retry the remaining entries."), 90_000)
+                compose.waitUntilAtLeastOneExists(hasText("Queued 1"), 90_000)
+                compose.onNodeWithText("Waiting task 2").assertExists()
+                compose.onNodeWithText("Waiting task 1").assertDoesNotExist()
+                compose.onNodeWithText("Waiting task 3").assertDoesNotExist()
+                assertEquals(listOf(1, 2, 3), board.requests.map { it.second.getInt("number") })
+                board.refused = 0
+                click("Dismiss all")
+                compose.onNodeWithText("Dismiss 1 queued entry?").assertIsDisplayed()
+                compose.onNode(hasText("Dismiss all") and hasAnyAncestor(isDialog())).performClick()
+                compose.waitUntilAtLeastOneExists(hasText("1 entry is dismissed."), 90_000)
+                assertEquals(listOf(1, 2, 3, 2), board.requests.map { it.second.getInt("number") })
+                compose.waitUntilAtLeastOneExists(hasText("Queued 0"), 90_000)
+                compose.onNode(hasText("Dismiss all") and hasClickAction()).assertDoesNotExist()
             }
         }
     }

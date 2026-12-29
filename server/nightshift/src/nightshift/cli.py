@@ -245,7 +245,7 @@ def work(cfg, gh, data: Path, only: str, echo, spare: bool, ahead: Ahead) -> int
             named = f"#{entry['number']} {entry.get('body')}"
             if (slug != current.slug or not re.search(rf"#{current.number}\b", named)) and fits(entry):
                 with control.run_state(data) as state:
-                    if not state["stop_after_pr"]:
+                    if not state["stop_after_pr"] and has_label(gh.issue(slug, entry["number"]), cfg.label):
                         ahead.start(prepare(cfg, gh, data, quota, slug, entry,
                                             lambda text: echo(f"  meanwhile #{entry['number']}: {text.strip()}")))
                 return
@@ -280,6 +280,8 @@ def work(cfg, gh, data: Path, only: str, echo, spare: bool, ahead: Ahead) -> int
                         retry = None
                         continue
                     slug, entry = found
+                if not has_label(gh.issue(slug, entry["number"]), cfg.label):
+                    continue
                 taking = ahead.item and (ahead.item.slug, ahead.item.number) == (slug, entry["number"])
                 item, begun = ahead.take() if taking else (prepare(cfg, gh, data, quota, slug, entry, echo), None)
                 retry = None
