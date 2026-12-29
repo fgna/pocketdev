@@ -9,21 +9,50 @@ on:
 permissions:
   contents: read
 
+# A newer push replaces the run of a pull request. On main every merge is tested.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
 jobs:
   release-build:
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 2
+      # The job itself always runs, so that a rule that requires it is met.
+      - name: Look for more than documents
+        id: change
+        env:
+          # Updates of a pull request have a `before` too, but there the whole pull request counts.
+          BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
+        run: |
+          before=HEAD^1  # of a pull request, GitHub checks out the merge into its base branch
+          if [ -n "$BEFORE" ]; then
+            before=$BEFORE
+            git fetch -q --depth=1 origin "$BEFORE" || before=
+          fi
+          if [ -n "$before" ] && files=$(git diff --name-only "$before" HEAD) && [ -n "$files" ] &&
+              ! grep -qvE '^docs/|\.md$|^fastlane/|^LICENSE$' <<< "$files"; then
+            echo "Only documents changed."
+          else
+            echo "app=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Set up JDK 17
+        if: steps.change.outputs.app
         uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
           java-version: '17'
           cache: gradle
       - name: Make Gradle wrapper executable
+        if: steps.change.outputs.app
         run: chmod +x gradlew
       - name: Install fish for the shell tests
+        if: steps.change.outputs.app
         run: sudo apt-get update -q && sudo apt-get install -y -q fish
       - name: Test, lint and build unsigned release APK
+        if: steps.change.outputs.app
         run: ./gradlew clean testDebugUnitTest lintRelease assembleRelease

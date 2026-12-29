@@ -175,14 +175,16 @@ class Item:
                 continue
             now, _ = self.git.fetch(self.base_name)
             if now == base:
-                break
+                self.checks = (f"Passed: {self.tests(self.passed)}. {self.review_name()} approved "
+                               f"{self.head[:12]} after {self.corrections} correction(s).")
+                if not (problem := self.merge(base)):
+                    return
+                self.correct(task, base, "github", "A check on GitHub fails", problem)
+                continue
             refreshes += 1
             if refreshes > REFRESHES:
                 raise Stop("conflict", f"{self.base_name} kept changing during the run.")
             base = self.take_in(now)
-        self.checks = (f"Passed: {self.tests(self.passed)}. {self.review_name()} approved "
-                       f"{self.head[:12]} after {self.corrections} correction(s).")
-        self.merge(base)
 
     def take_in(self, base: str) -> str:
         """Merge the new base branch into the candidate."""
@@ -550,7 +552,8 @@ class Item:
         if not merges(self.slug, self.repo.merge):
             raise Stop("manual", "Ready. Automatic merging is off for this repository.")
 
-    def merge(self, base: str) -> None:
+    def merge(self, base: str) -> str:
+        """Return what failed only on GitHub, if this change causes it."""
         number = self.pull["number"]
         if paths := protected(self.git.changed(base, self.head), self.repo.protected):
             raise Stop("protected", "Ready, but it changes protected files. Please merge it yourself.",
@@ -573,6 +576,10 @@ class Item:
                 raise Stop("github", "The pull request was closed during the run.")
             if pull["head"]["sha"] == self.head and pull.get("mergeable_state") in ("clean", "has_hooks"):
                 break
+            failed = self.gh.failed_checks(self.slug, self.head)
+            for name in failed.keys() - (self.gh.failed_checks(self.slug, base) if failed else {}).keys():
+                log = proc.redact(condensed(self.gh.check_log(self.slug, failed[name])))
+                return f"`{name}` fails on GitHub, but not on {self.base_name}.\n{log}"
             if time.monotonic() >= deadline:
                 if pull["head"]["sha"] != self.head:
                     raise Stop("github", "Someone else pushed to the branch during the run.")
@@ -581,6 +588,7 @@ class Item:
             time.sleep(10)
         self.may_merge()  # waiting for GitHub can take minutes
         self.gh.merge(self.slug, number, self.head, f"{self.title()} (#{number})")
+        return ""
 
 
 def left_for_owner(steps: list[str]) -> str:

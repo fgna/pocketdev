@@ -118,12 +118,20 @@ This repository is public. Do not name or link private repositories, hosts, acco
 
 Before claiming a build succeeded, use an actual build result. Do not infer CI/build success from code inspection.
 
-For Android validation, the standard local gate is:
+Many small tests, few large ones. While you work, run only the tests that fit the change. GitHub runs all of them once before the merge, so do not repeat the complete run on the development server. Only the [emulator tests](docs/emulator-tests.md) wait until a release.
 
 ```bash
-./gradlew testDebugUnitTest assembleDebug
+bash scripts/test-changed.sh          # the unit tests that fit the change, all of them in doubt
+./gradlew assembleDebug
 adb install -r --user 0 app/build/outputs/apk/debug/app-debug.apk
 ```
+
+Keep the tests few and fast:
+
+- Test at the lowest level that shows the behaviour. Rules, parsing and generated commands need no screen and no SSH server.
+- Extend or adjust an existing test before you add one. Start a whole screen or an SSH server only for what cannot be seen without it, and check one flow there, not every special case.
+- A fixed bug gets one test that fails without the fix.
+- Never remove a test of host keys, secrets, the APK integrity chain or Stop without one that covers the same.
 
 For changes in `server/nightshift`, run `python -m pytest` there. `NightshiftTest` installs the real files, so changes of the installation or of the board need both.
 

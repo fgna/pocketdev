@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from urllib.parse import quote
 
@@ -93,6 +94,18 @@ class GitHub:
 
     def pull(self, slug: str, number: int) -> dict:
         return self.api("GET", f"repos/{slug}/pulls/{number}")
+
+    def failed_checks(self, slug: str, commit: str) -> dict[str, int]:
+        try:
+            runs = self.api("GET", f"repos/{slug}/commits/{commit}/check-runs?per_page=100")["check_runs"]
+        except GitHubError:  # the login may not read them; the merge state still counts
+            return {}
+        return {run["name"]: run["id"] for run in runs if run["conclusion"] in ("failure", "timed_out")}
+
+    def check_log(self, slug: str, check: int) -> str:
+        """What GitHub Actions wrote until the failure, without the times. Other services give nothing."""
+        log = proc.run(["gh", "api", f"repos/{slug}/actions/jobs/{check}/logs"], timeout=60).out
+        return re.sub(r"(?m)^\ufeff?\S+Z ", "", log).partition("##[error]Process completed")[0]
 
     def reviews(self, slug: str, number: int) -> list[dict]:
         return self.pages(f"repos/{slug}/pulls/{number}/reviews")

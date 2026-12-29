@@ -1,7 +1,8 @@
 import json
 
 from conftest import APPROVE, reject, sh
-from nightshift import cli
+from nightshift import cli, proc
+from nightshift.github import GitHub
 from nightshift.records import records
 
 
@@ -316,3 +317,32 @@ def test_unexpected_error_stops_only_one_item(world, monkeypatch):
     assert len(comments) == 1 and "ValueError" in comments[0] and "private diagnostic" not in comments[0]
     assert "ValueError: private diagnostic" in next((world.data / "logs").glob("*/error.log")).read_text()
     assert row["outcome"] == "merged" and world.gh.labels(8) == ["nightshift-merged"]
+
+
+def test_what_fails_only_on_github_goes_back_to_the_agent(world):
+    world.gh.add(7)
+    main = sh("git rev-parse main", world.remote)
+    # `old` is red on main too, so that only `new` is a reason for a correction.
+    world.gh.red = lambda commit: {"old": "old log"} if commit == main else (
+        {} if sh(f"git show {commit}:new", world.remote) == "fixed" else {"old": "old log", "new": "SlowTest > opens FAILED"})
+    row = world.run(claude=[{"shell": "echo x > new"}, {"shell": "echo fixed > new"}], codex=[APPROVE] * 2)
+    assert (row["outcome"], row["corrections"]) == ("merged", 1)
+    prompt = next(c["prompt"] for c in world.calls if "SlowTest" in c["prompt"])
+    assert "`new` fails on GitHub, but not on main" in prompt and "old log" not in prompt
+
+
+def test_what_fails_on_github_without_the_change_is_no_correction(world):
+    world.gh.add(7)
+    world.gh.red = lambda commit: {"old": "old log"}
+    row = world.run(claude=[{"shell": "echo x > new"}], codex=[APPROVE])
+    assert (row["code"], row["corrections"]) == ("github", 0) and not world.gh.merged
+
+
+def test_failed_checks_and_their_log_are_read(monkeypatch):
+    runs = [{"name": "tests", "id": 5, "conclusion": "failure"}, {"name": "lint", "id": 6, "conclusion": None}]
+    log = "\ufeff2026-12-29T05:00:00.1Z start\n2026-12-29T05:00:01.2Z a > b FAILED\n2026-12-29T05:00:02Z ##[error]Process completed with exit code 1.\n2026-12-29T05:00:03Z cleanup\n"
+    monkeypatch.setattr(proc, "run", lambda argv, **_: proc.Result(0, log if argv[-1].endswith("jobs/5/logs") else json.dumps({"check_runs": runs})))
+    assert GitHub().failed_checks("o/r", "abc") == {"tests": 5}
+    assert GitHub().check_log("o/r", 5) == "start\na > b FAILED\n"
+    monkeypatch.setattr(proc, "run", lambda argv, **_: proc.Result(1, "", "HTTP 403"))
+    assert GitHub().failed_checks("o/r", "abc") == {}

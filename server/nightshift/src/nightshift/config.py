@@ -72,7 +72,7 @@ class Config:
     corrections: int = 2
     agent_minutes: int = 45
     test_minutes: int = 30
-    merge_wait_minutes: int = 10
+    merge_wait_minutes: int = 20
     max_hours: float = 7
     board_host: str = "127.0.0.1"
     board_port: int = 8790
