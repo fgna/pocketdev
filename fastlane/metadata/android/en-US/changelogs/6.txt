@@ -1,6 +1,7 @@
-- Project overview, multiple servers and guided setup
-- Interactive SSH terminals and self-hosted Forgejo projects
-- Get APK: reuse valid test/build results and verify downloads
-- Exact-candidate checks before merge and guided owner acceptance
-- Optional experimental Nightshift: queue and monitor coding agents on your server
-- Better SSH key support, transfers, command input and connection recovery
+- Overview of all projects, several servers and guided setup
+- Interactive SSH terminals, also for Codex and Claude Code
+- Get APK: survives lost connections and verifies every download
+- Tests on the exact commit before a pull request is merged
+- Projects on your own Forgejo server
+- Download files from a folder listing; share and drop files
+- Optional, experimental: Nightshift lets coding agents on your server work through issues

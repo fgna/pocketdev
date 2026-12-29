@@ -84,6 +84,7 @@ import de.fgna.pocketdev.ssh.SshProbeResult
 import de.fgna.pocketdev.ssh.SshProfile
 import de.fgna.pocketdev.ssh.sshFailureKind
 import de.fgna.pocketdev.ssh.SshjCommandExecutor
+import de.fgna.pocketdev.transfer.LsCommand
 import de.fgna.pocketdev.transfer.WorkspaceListing
 import de.fgna.pocketdev.transfer.SshFileTransferClient
 import kotlinx.coroutines.CancellationException
@@ -2015,20 +2016,21 @@ class PocketDevViewModel(
                     )
                 }
             }
-            if (commandText == "ls" && lastUpdate?.command?.succeeded == true) {
+            val ls = if (lastUpdate?.command?.succeeded == true) LsCommand.parse(commandText) else null
+            if (ls != null) {
                 val directory = lastUpdate?.workingDirectory
                 try {
                     requireNotNull(directory) { "Could not determine the listing directory." }
-                    val listing = SshFileTransferClient().listWorkspace(profile, secret, directory)
+                    val listing = SshFileTransferClient().listWorkspace(profile, secret, directory, ls)
                     updateSession(tabId) { current ->
-                        if (current.run == listingRun && current.command.succeeded && current.command.executedCommand == "ls")
+                        if (listing != null && current.run == listingRun && current.command.succeeded)
                             current.copy(workspaceListing = WorkspaceListing(profile, listing)) else current
                     }
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
                     updateSession(tabId) { current ->
-                        if (current.run == listingRun && current.command.succeeded && current.command.executedCommand == "ls")
+                        if (current.run == listingRun && current.command.succeeded)
                             current.copy(workspaceListingError = error.message ?: "Could not list files.") else current
                     }
                 }
@@ -2088,7 +2090,7 @@ class PocketDevViewModel(
             val current = state.sessions[tabId] ?: ProjectSessionState()
             val next = transform(current)
             val updated = if (next.run != current.run || next.command.running ||
-                next.command.executedCommand != "ls" || !next.command.succeeded)
+                next.command.executedCommand != current.command.executedCommand || !next.command.succeeded)
                 next.copy(workspaceListing = null, workspaceListingError = null) else next
             val sessions = state.sessions + (tabId to updated)
             val displayedProject = if (state.activeTabId == tabId) {

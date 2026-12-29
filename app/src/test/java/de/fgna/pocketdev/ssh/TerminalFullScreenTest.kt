@@ -62,6 +62,26 @@ class TerminalFullScreenTest {
         assertEquals("", screen.takeReplies())
     }
 
+    /** #477: Codex empties the screen at the start of each drawing. Only the complete ones are for the eye. */
+    @Test fun knowsWhenADrawingIsComplete() {
+        val screen = TerminalScreen(40, 10)
+        val shown = mutableListOf<String>()
+        fun receive(chunk: String) {
+            screen.consume(chunk) { shown += screen.render() }
+            if (!screen.updating) shown += screen.render()
+        }
+        receive("\u001b[?2026h\u001b[H\u001b[Jone")
+        receive(" two\u001b[?20")
+        receive("26l\u001b[?2026h\u001b[H\u001b[J")
+        receive("three\u001b[?2026l")
+        assertEquals(listOf("one two", "three"), shown)
+        receive("\u001b[?2026h\u001b[2J")
+        assertTrue(screen.updating)
+        screen.endUpdate()
+        receive("\u001b[Hshell")
+        assertEquals("shell", shown.last())
+    }
+
     @Test fun tracksApplicationCursorKeys() {
         val screen = screen("\u001b[?1h")
         assertTrue(screen.applicationCursorKeys)

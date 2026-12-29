@@ -19,6 +19,6 @@ Key features include:
 * foreground protection for long-running commands and transfers
 * reviewable diagnostic issue drafts
 * tests on the exact commits of a pull request before it is merged
-* guided checks for the open points of your acceptance issues
+* one question per big new feature: does it do what you wanted?
 
 PocketDev is free and open source software licensed under GPL-3.0-or-later.

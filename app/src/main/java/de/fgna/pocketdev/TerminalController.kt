@@ -15,6 +15,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -108,32 +109,60 @@ class TerminalController(private val application: Application, private val scope
         _state.value = PtyTerminalState(
             output = earlier, copyableOutput = earlier, running = true, session = token, lastCommandAndOutput = _state.value.lastCommandAndOutput,
         )
+        fun show() {
+            val display = currentScreen.display()
+            val line = currentScreen.textBeforeCursor()
+            val asked = InputPromptDetector.asksForSecret(line)
+            val activity = current.activity
+            _state.update {
+                // At the shell's own prompt the question can only be part of what is being typed.
+                if (it.acceptsOutput(token)) it.copy(
+                    output = display.text.trimEnd(), display = display, activity = activity,
+                    copyableOutput = currentScreen.copyableOutput(activity),
+                    lastCommandAndOutput = current.lastCommandAndOutput ?: it.lastCommandAndOutput,
+                    secretPrompt = asked && !noSecret && activity != ShellActivity.READY,
+                    // Programs that ask for marked pastes edit lines themselves, such as Claude Code or a shell in tmux.
+                    takesLine = activity != ShellActivity.RUNNING || currentScreen.bracketedPaste || InputPromptDetector.asksForLine(line),
+                ) else it
+            }
+        }
         scope.launch {
+            // Shows a drawing that the program does not finish. The lock keeps the order between the two threads.
+            var overdue: Job? = null
+            fun showUnfinished() = synchronized(currentScreen) {
+                if (currentScreen.updating) {
+                    currentScreen.endUpdate()
+                    if (!current.initializing) show()
+                }
+            }
             try {
                 val secret = withContext(Dispatchers.IO) {
                     SshProfileRepository(application).loadSecret(profile.id)
                 } ?: error("No SSH credentials stored")
                 if (token != generation) return@launch
                 current.run(profile, secret, size = { viewport }) { chunk ->
-                    currentScreen.consume(chunk)
+                    synchronized(currentScreen) {
+                        currentScreen.consume(chunk) {
+                            // The next drawing gets its own time.
+                            overdue?.cancel()
+                            overdue = null
+                            if (!current.initializing) show()
+                        }
+                    }
                     currentScreen.takeReplies().takeIf(String::isNotEmpty)?.let { current.reply(it) }
-                    if (current.initializing) return@run
-                    val display = currentScreen.display()
-                    val line = currentScreen.textBeforeCursor()
-                    val asked = InputPromptDetector.asksForSecret(line)
-                    val activity = current.activity
-                    _state.update {
-                        // At the shell's own prompt the question can only be part of what is being typed.
-                        if (it.acceptsOutput(token)) it.copy(
-                            output = display.text.trimEnd(), display = display, activity = activity,
-                            copyableOutput = currentScreen.copyableOutput(activity),
-                            lastCommandAndOutput = current.lastCommandAndOutput ?: it.lastCommandAndOutput,
-                            secretPrompt = asked && !noSecret && activity != ShellActivity.READY,
-                            // Programs that ask for marked pastes edit lines themselves, such as Claude Code or a shell in tmux.
-                            takesLine = activity != ShellActivity.RUNNING || currentScreen.bracketedPaste || InputPromptDetector.asksForLine(line),
-                        ) else it
+                    synchronized(currentScreen) {
+                        if (!currentScreen.updating) {
+                            overdue?.cancel()
+                            overdue = null
+                            if (!current.initializing) show()
+                        } else if (overdue?.isActive != true) overdue = scope.launch(Dispatchers.Default) {
+                            delay(UPDATE_LIMIT_MS)
+                            // It may have been cancelled while it waited for the lock.
+                            synchronized(currentScreen) { if (isActive) showUnfinished() }
+                        }
                     }
                 }
+                showUnfinished()
                 if (current.initializing) {
                     // A failed startup has no shell report, but its diagnostic still belongs on screen.
                     val output = currentScreen.display().text.trimEnd()
@@ -141,6 +170,7 @@ class TerminalController(private val application: Application, private val scope
                 }
                 finish(token, null)
             } catch (error: Exception) {
+                showUnfinished()
                 finish(token, if (_state.value.display != null) LOST else error.message ?: "SSH terminal failed")
             }
         }
@@ -237,7 +267,7 @@ class TerminalController(private val application: Application, private val scope
                 currentScreen.resize(width, height)
                 current.resize(width, height)
             }
-            if (token == generation && _state.value.running) {
+            if (token == generation && _state.value.running && !currentScreen.updating) {
                 val display = currentScreen.display()
                 val copyable = currentScreen.copyableOutput(current.activity)
                 _state.update { if (it.display == null) it else it.copy(output = display.text.trimEnd(), display = display, copyableOutput = copyable) }
@@ -259,5 +289,6 @@ class TerminalController(private val application: Application, private val scope
         const val PASTE_GAP_MS = 60L
         const val PASTE_WAITS = 15
         const val RESIZE_SETTLE_MS = 150L
+        const val UPDATE_LIMIT_MS = 1_000L
     }
 }
