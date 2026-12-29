@@ -200,6 +200,25 @@ class ApkWorkflowRunnerTest {
         assertEquals(null, checkpoint)
     }
 
+    @Test fun theCheckAfterARecoveredNamedTestIsShown() {
+        rules("unit=echo unit")
+        commit()
+        fun attempt(recovery: ApkCheckpoint? = null, build: String? = this.build) = getApk(tests = listOf("check:unit"), build = build, recovery = recovery)
+        for (failing in listOf(false, true)) {
+            evidence = ApkEvidence()
+            interruptAt = ApkStage.TEST
+            try {
+                attempt()
+                fail("the process should have ended")
+            } catch (_: kotlin.coroutines.cancellation.CancellationException) { }
+            assertEquals("check:unit", checkpoint!!.test)
+            attempt(checkpoint, if (failing) null else build)
+            assertEquals(if (failing) failed else passed, reports.last().stages.first { it.stage == ApkStage.CHECK }.status)
+            assertEquals(!failing, reports.last().ready)
+            assertTrue(note(ApkStage.CHECK).isNotBlank())
+        }
+    }
+
     @Test fun recoveryDoesNotPullWhileAttachingOrAcceptAnExpiredResult() {
         interrupt(ApkStage.TEST)
         publish("src.txt", "from upstream")

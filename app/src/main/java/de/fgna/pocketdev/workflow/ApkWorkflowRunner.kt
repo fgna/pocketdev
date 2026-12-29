@@ -109,6 +109,7 @@ class ApkWorkflowRunner(
                 confirmedEnd = recoveredResult!!.exitCode != null
                 recoveredResult!!.orEnd()
                 set(StageStatus.PENDING, "Command completed; checking recovered inputs", recoveredResult!!.output)
+                test = "" // the check that follows belongs to no test
             }
             val buildCommand = check()
             if (recovery != null) {
