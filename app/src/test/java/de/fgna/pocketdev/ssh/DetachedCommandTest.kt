@@ -127,11 +127,24 @@ class DetachedCommandTest {
             DetachedCommand(run.id, jobId = jobId, resumeOnly = true) { script, id ->
                 run.executor.execute(run.sshd.profile.copy(port = run.relay.port), run.sshd.clientKey, script, commandId = id)
             }.execute("touch \$HOME/duplicate", false).collect { run.state = CommandStateReducer.reduce(run.state, it) }
-            assertTrue(run.state.stderr, "unavailable or expired" in run.state.stderr)
+            assertTrue(run.state.stderr, (if (attempt == 2) DetachedCommand.NO_RESULT else DetachedCommand.UNAVAILABLE) in run.state.stderr)
             assertFalse(run.file("duplicate").exists())
         }
         assertEquals("1", run.file(".cache/pocketdev/jobs/$jobId/pid").readText())
         assertFalse(run.file(".cache/pocketdev/jobs/$jobId/exit").exists())
+    }
+
+    /** Following a build must not read the process list several times a second. A server without this ps works, too. */
+    @Test fun followingIsCheapAndDoesNotNeedPs() = test("detached-ps") { run ->
+        File(run.sshd.home, "bin").mkdirs()
+        run.file("bin/ps").apply { writeText("#!/bin/sh\necho call >> \"${run.sshd.home}/calls\"\nexit 1\n"); setExecutable(true) }
+        val follow = DetachedCommand(run.id) { script, id ->
+            run.executor.execute(run.sshd.profile, run.sshd.clientKey, "PATH=\"${run.sshd.home}/bin:\$PATH\"; export PATH; $script", commandId = id)
+        }
+        follow.execute("sleep 2; echo done", false).collect { run.state = CommandStateReducer.reduce(run.state, it) }
+        assertEquals("done\n", run.state.stdout)
+        assertEquals(0, run.state.exitCode)
+        assertEquals(1, run.file("calls").readLines().size)
     }
 
     @Test fun outputAndExitCodeArriveLikeWithoutDetaching() = test("detached-plain") { run ->

@@ -1,5 +1,6 @@
 package de.fgna.pocketdev.workflow
 
+import de.fgna.pocketdev.ssh.DetachedCommand
 import de.fgna.pocketdev.project.AndroidSdk
 import de.fgna.pocketdev.project.ApkArtifactPath
 import de.fgna.pocketdev.project.GradleWrapper
@@ -37,10 +38,15 @@ internal class StageEnd(val status: StageStatus, message: String, val output: St
 internal fun RemoteResult.orEnd(): RemoteResult {
     if (exitCode == 0) return this
     val details = listOf(output, errors).filter { it.isNotBlank() }.joinToString("\n").trim()
+    val lastLine = details.substringAfterLast('\n') // PocketDev itself has the last word there
     throw when (exitCode) {
         130 -> StageEnd(StageStatus.CANCELLED, "Stopped", details)
         null -> StageEnd(StageStatus.FAILED, errors.ifBlank { "The connection failed" }, details)
-        else -> StageEnd(StageStatus.FAILED, if ("unavailable or expired" in details) "The interrupted job is unavailable or expired. No command was started." else "", details)
+        else -> StageEnd(StageStatus.FAILED, when {
+            DetachedCommand.UNAVAILABLE in lastLine -> "The interrupted job is ${DetachedCommand.UNAVAILABLE}"
+            DetachedCommand.NO_RESULT in lastLine -> "The server ended the command before it was done. Its memory may have been full."
+            else -> ""
+        }, details)
     }
 }
 

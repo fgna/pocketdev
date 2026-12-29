@@ -215,6 +215,13 @@ class ApkWorkflowRunnerTest {
         assertEquals(null, checkpoint)
     }
 
+    /** The build did run, so nobody may read that no command was started. */
+    @Test fun aBuildThatTheServerEndedIsNotCalledExpired() {
+        val note = runCatching { RemoteResult(137, "unavailable or expired. No command was started.", "PocketDev: the command ended on the server without a result.").orEnd() }.exceptionOrNull()!!.message!!
+        assertTrue(note, "The server ended the command" in note)
+        assertEquals("", runCatching { RemoteResult(1, "certificate unavailable or expired", "").orEnd() }.exceptionOrNull()!!.message)
+    }
+
     @Test fun unchangedInputsAreReusedAndEveryChangeRunsAgain() {
         for (name in listOf("bash", "sh")) {
             shell = name
