@@ -23,11 +23,11 @@ internal object AcceptanceScripts {
         """
         export GH_PROMPT_DISABLED=1 NO_COLOR=1
         ask() {
-          found="@(gh api "@__AT__" --jq "@fields" </dev/null | tr -d '\n')"
+          found="@(gh api --paginate "@__AT__" --jq "@fields" </dev/null)" # one line for each page
           [ -n "@found" ] || { echo 'GitHub did not answer. Check that gh is signed in on the server.' >&2; exit 5; }
-          printf '$ISSUES%s\n' "@found"
+          printf '%s\n' "@found" | sed 's/^/$ISSUES/'
         }
-        fields='[(.items // [.])[] | $FIELDS]'
+        fields='[(.items // [.])[] | $FIELDS] | tojson'
         for kind in is:issue 'is:pull-request is:merged'; do
           ask -X GET search/issues -f "q=@kind is:closed in:body "${quote("repo:$repository \"${AcceptanceIssue.SECTION}\"")} -f sort=updated -f per_page=100
         done

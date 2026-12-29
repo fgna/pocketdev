@@ -162,6 +162,15 @@ def test_steps_for_the_owner_stay_with_the_merged_change_until_they_are_done(wor
         make(world)[1].dismiss("o/r", 7)
 
 
+def test_no_step_is_lost_among_many_merges(world):
+    for number in range(1, 41):
+        world.gh.add(number)
+        world.gh.items[number].update(state="closed", state_reason="completed", closed_at="2026-01-01T00:00:00Z")
+        for label in ("nightshift-merged", "nightshift-left"):
+            world.gh.add_label("o/r", number, label)
+    assert [s["number"] for s in steps(world)] == list(range(1, 41))
+
+
 def test_an_older_register_and_changes_without_steps_are_left_alone(world):
     world.gh.add(3, title="Acceptance: steps left for you", body="- [ ] Mine")
     world.gh.remove_label("o/r", 3, "nightshift")

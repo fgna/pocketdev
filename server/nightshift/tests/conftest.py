@@ -148,8 +148,9 @@ class FakeGitHub(GitHub):
 
     def open_items(self, slug): return [i for i in self.items.values() if i["state"] == "open"]
 
-    def closed_items(self, slug, label):
-        return [i for n, i in self.items.items() if i["state"] == "closed" and label in self.labels(n)]
+    def closed_items(self, slug, label, every=False):
+        found = [i for n, i in self.items.items() if i["state"] == "closed" and label in self.labels(n)]
+        return found if every else found[-30:]
 
     def queue(self, slug, label):
         found = [i for i in self.open_items(slug) if label in self.labels(i["number"])]

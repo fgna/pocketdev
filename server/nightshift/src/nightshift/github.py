@@ -74,9 +74,10 @@ class GitHub:
     def open_items(self, slug: str) -> list[dict]:
         return self.pages(f"repos/{slug}/issues?state=open&sort=updated")
 
-    def closed_items(self, slug: str, label: str) -> list[dict]:
-        """The 30 most recent ones are enough for an overview."""
-        return self.api("GET", f"repos/{slug}/issues?state=closed&sort=updated&per_page=30&labels={quote(label)}")
+    def closed_items(self, slug: str, label: str, every: bool = False) -> list[dict]:
+        """The 30 most recent ones are enough for an overview, but not for what still has to be done."""
+        path = f"repos/{slug}/issues?state=closed&sort=updated&labels={quote(label)}"
+        return self.pages(path) if every else self.api("GET", f"{path}&per_page=30")
 
     def contents(self, slug: str, path: str = ""):
         return self.api("GET", f"repos/{slug}/contents/{quote(path)}".rstrip("/"))

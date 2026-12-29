@@ -104,7 +104,7 @@ class Board:
             return self.settled(slug, *cached[1:])
         opened, closed = self.gh.open_items(slug), []
         for label in (f"{self.cfg.label}-merged", f"{self.cfg.label}-stopped", f"{self.cfg.label}-left"):  # stopped: merged by the owner
-            for item in self.gh.closed_items(slug, label):
+            for item in self.gh.closed_items(slug, label, every=label.endswith("-left")):
                 pull = item.get("pull_request")
                 done = pull.get("merged_at") if pull else item.get("state_reason") == "completed"
                 if done and item["number"] not in [c["number"] for c in closed]:

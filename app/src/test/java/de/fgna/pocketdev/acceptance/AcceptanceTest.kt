@@ -97,10 +97,13 @@ class AcceptanceTest {
         .put("number", number).put("title", title).put("body", body).put("state", "closed").put("state_reason", "completed").put("author_association", "OWNER").put("pr", false).put("merged", JSONObject.NULL)
         .apply { more.forEach { (name, value) -> put(name, value ?: JSONObject.NULL) } }
 
+    private var laterPage = "not_planned"
+
     private fun LocalSshd.publish() {
-        File(home, "hub/old").writeText(JSONArray(listOf(record(171, "Acceptance: are the new features what you wanted?", issue.readText(), "state_reason" to "not_planned"))).toString(1))
+        File(home, "hub/old").writeText(JSONArray(listOf(record(171, "Acceptance: are the new features what you wanted?", issue.readText(), "state_reason" to "not_planned"))).toString())
         // The search also finds what only mentions the section.
-        File(home, "hub/list").writeText(JSONArray(listOf(record(8, "Guide the Owner question", "It says Owner question.\n- [ ] not a question"))).toString(1))
+        File(home, "hub/list").writeText(JSONArray(listOf(record(8, "Guide the Owner question", "It says Owner question.\n- [ ] not a question"))).toString() + "\n" +
+            JSONArray(listOf(record(7, "Maps", "## Owner question\n- [ ] **Maps:** do you find your way?", "state_reason" to laterPage))).toString())
     }
 
     private fun withProject(block: (LocalSshd) -> Unit) = LocalSshd().use { sshd ->
@@ -219,6 +222,16 @@ class AcceptanceTest {
         assertEquals(1, Regex("## Owner checks").findAll(sshd.comments.readText()).count())
         assertTrue(sshd.comments.readText().startsWith(text))
         assertTrue(state.answered.isEmpty())
+    }
+
+    /** Answered questions stay in the search, so an open one can be on any page. */
+    @Test fun questionsOnLaterPagesAreFound() = withProject { sshd ->
+        laterPage = "completed"
+        sshd.publish()
+        load { vm.refresh("app") }
+        assertNull(state.error)
+        assertEquals(listOf(171, 7), state.issues.map { it.number })
+        assertTrue(File(sshd.home, "hub/log").readLines().filter { "search/issues" in it }.let { it.size == 2 && it.all { call -> "--paginate" in call } })
     }
 
     @Test fun changedIssuesAndVersionsAreNoticed() = withProject { sshd ->
