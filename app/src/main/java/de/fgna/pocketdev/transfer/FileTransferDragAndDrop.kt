@@ -76,7 +76,6 @@ internal fun Modifier.phoneFileDrag(uris: List<Uri>, enabled: Boolean): Modifier
 @Composable
 internal fun UploadDropTarget(
     enabled: Boolean,
-    destination: String,
     onFiles: (List<Uri>, () -> Unit) -> Unit,
 ) {
     val activity = LocalActivity.current
@@ -107,8 +106,7 @@ internal fun UploadDropTarget(
     ) {
         Column(Modifier.padding(16.dp)) {
             Text(if (hovering) "Release to prepare upload" else "Drop files here to upload", style = MaterialTheme.typography.titleSmall)
-            Text("From another app → Server: $destination", style = MaterialTheme.typography.bodySmall)
-            Text(if (enabled) "Review files before uploading. Choose files or Android Share also work." else "Available when the current operation finishes.", style = MaterialTheme.typography.bodySmall)
+            Text(if (enabled) "Existing files are kept. Copies receive a numbered name." else "Available when the current operation finishes.", style = MaterialTheme.typography.bodySmall)
         }
     }
 }

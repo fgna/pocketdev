@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.text.font.FontFamily
+import de.fgna.pocketdev.ui.QuietButton
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -265,6 +267,8 @@ fun PocketDevApp(
                 onRun = runWithLanPermission,
                 onStop = onStop,
                 onProjectHome = { if (vm.prepareProjectHome()) runWithLanPermission() },
+                onClone = { state.project?.id?.let(vm::offerProjectCreate) },
+                onEdit = { vm.openProjectEditor() },
                 onPullMain = { if (vm.preparePullMain()) runWithLanPermission() },
                 onBranch = { id, branch ->
                     if (branch.next == Suggestion.CHECK_BRANCH) onCheckBranch(id, branch.name)
@@ -346,6 +350,7 @@ fun PocketDevApp(
             if (project != null) {
                 ProjectCreateDialog(
                     project = project,
+                    continues = request.command.isNotEmpty(),
                     gitKeyStatus = state.connection(project.serverId).gitKeyStatus,
                     onDismiss = vm::dismissProjectCreate,
                     onCreate = vm::createPendingProject,
@@ -396,8 +401,11 @@ fun PocketDevApp(
     }
 }
 
+/** Shows the fingerprints of all host keys, in every shell. */
+internal const val FINGERPRINT_COMMAND = "sh -c 'for f in /etc/ssh/ssh_host_*.pub; do ssh-keygen -lf \$f; done'"
+
 @Composable
-private fun SshFingerprintDialog(fingerprint: String, server: String?, onTrust: () -> Unit, onCancel: () -> Unit) {
+internal fun SshFingerprintDialog(fingerprint: String, server: String?, onTrust: () -> Unit, onCancel: () -> Unit) {
     AlertDialog(
         onDismissRequest = onCancel,
         title = { Text("Trust this server?") },
@@ -406,7 +414,10 @@ private fun SshFingerprintDialog(fingerprint: String, server: String?, onTrust: 
                 Text("Compare this fingerprint with the one on your server before signing in.")
                 server?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
                 SelectionContainer { Text(fingerprint, style = MaterialTheme.typography.bodySmall) }
-                Text("On your server, run: for f in /etc/ssh/ssh_host_*.pub; do ssh-keygen -lf \$f; done", style = MaterialTheme.typography.bodySmall)
+                val context = LocalContext.current
+                Text("On your server, run:", style = MaterialTheme.typography.bodySmall)
+                SelectionContainer { Text(FINGERPRINT_COMMAND, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)) }
+                QuietButton(onClick = { copyText(context, FINGERPRINT_COMMAND) }) { Text("Copy command") }
             }
         },
         confirmButton = { TextButton(onClick = onTrust) { Text("Trust and connect") } },
@@ -417,6 +428,7 @@ private fun SshFingerprintDialog(fingerprint: String, server: String?, onTrust: 
 @Composable
 private fun ProjectCreateDialog(
     project: ProjectConfig,
+    continues: Boolean,
     gitKeyStatus: GitKeyStatus,
     onDismiss: () -> Unit,
     onCreate: () -> Unit,
@@ -437,7 +449,7 @@ private fun ProjectCreateDialog(
                 } else {
                     Text("No Git repository is configured, so PocketDev will create an empty directory.")
                 }
-                Text("The original command will continue automatically after creation succeeds.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (continues) Text("The original command will continue automatically after creation succeeds.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
         confirmButton = { TextButton(onClick = onCreate) { Text("Create") } },
