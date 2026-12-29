@@ -1480,6 +1480,62 @@ class NightshiftTest {
         }
     }
 
+    @Test fun modelSettingsAreReachableFromActiveAndIdleBoardWithoutMutations(): Unit = LocalSshd().use { sshd ->
+        FakeBoard().use { board ->
+            install(sshd, "echo '${board.url}'")
+            SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+            NightshiftWatch.preferences(app).edit().putBoolean("enabled", true).commit()
+            board.active = true
+            ActivityScenario.launch(InteractiveMainActivity::class.java).use {
+                fun waitFor(matcher: SemanticsMatcher) = compose.waitUntilAtLeastOneExists(matcher, 90_000)
+                fun click(matcher: SemanticsMatcher) {
+                    val enabled = matcher and hasClickAction() and isEnabled()
+                    waitFor(enabled)
+                    compose.onAllNodes(enabled).onLast().performSemanticsAction(SemanticsActions.OnClick)
+                }
+                click(hasText("Nightshift"))
+                for (active in listOf(true, false)) {
+                    if (!active) {
+                        board.active = false
+                        click(hasText("Refresh"))
+                    }
+                    waitFor(hasText(if (active) "Stop run" else "Start now"))
+                    if (compose.onAllNodes(hasText("Model settings")).fetchSemanticsNodes().isEmpty()) click(hasText("Run settings"))
+                    waitFor(hasText("Implements"))
+                    waitFor(hasText("Reviews"))
+                    click(hasText("Model settings"))
+                    waitFor(hasText("Reviews its own work with"))
+                    waitFor(hasText("effort: instant"))
+                    waitFor(hasText("effort: medium"))
+                    waitFor(hasText("effort: high"))
+                    click(hasContentDescription("Back"))
+                    waitFor(hasText("Run settings"))
+                    waitFor(hasText(if (active) "Stop run" else "Start now"))
+                    assertTrue("Navigation must not write server settings or start/stop runs", board.requests.isEmpty())
+                    assertEquals(active, board.active)
+                }
+            }
+        }
+    }
+
+    @Test fun unavailableCapacitySettingCannotBeToggled(): Unit = FakeBoard().use { fake ->
+        fake.spare = null
+        val board = NightshiftBoard.parse(fake.state(), "")
+        assertFalse(board.spare.available)
+        val model = NightshiftViewModel(app)
+        ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { it.setContent { de.fgna.pocketdev.ui.PocketDevTheme {
+                androidx.compose.runtime.CompositionLocalProvider(de.fgna.pocketdev.ui.LocalNightshiftShown provides true) {
+                    NightshiftScreen(model, NightshiftState(board = board), emptyList(), {})
+                }
+            } } }
+            compose.onNodeWithText("Run settings").performClick()
+            compose.onNodeWithText("Start before capacity expires").assertIsNotEnabled()
+            compose.onNodeWithText("Capacity-expiry starts are unavailable on this server version.").assertExists()
+            compose.onNodeWithText("Model settings").assertIsEnabled()
+        }
+    }
+
     @Test fun aRunCanStartByItselfBeforeCapacityExpires(): Unit = LocalSshd().use { sshd ->
         FakeBoard().use { board ->
             install(sshd, "echo '${board.url}'")
@@ -1500,12 +1556,14 @@ class NightshiftTest {
                 click(hasText("Nightshift"))
                 startStandsOut(true)
                 click(hasText("Run settings"))
-                click(switch)
+                click(switch and isOff())
+                waitFor(switch and isOn() and isEnabled())
                 val starts = "Starts " + android.text.format.DateUtils.formatDateTime(app, board.spareAt * 1000, android.text.format.DateUtils.FORMAT_SHOW_WEEKDAY or android.text.format.DateUtils.FORMAT_ABBREV_WEEKDAY or android.text.format.DateUtils.FORMAT_SHOW_TIME) + " to use up"
                 waitFor(hasText(starts, substring = true))
                 startStandsOut(false)
                 picture(scenario, "n6")
-                click(switch)
+                click(switch and isOn())
+                waitFor(switch and isOff() and isEnabled())
                 startStandsOut(true)
                 compose.onNode(hasText(starts, substring = true)).assertDoesNotExist()
                 assertEquals(listOf("/api/spare" to true, "/api/spare" to false), board.requests.map { (path, body) -> path to body.getBoolean("on") })
@@ -1764,6 +1822,22 @@ class NightshiftTest {
             ), board.ownerSteps.map { it.url })
             assertEquals("Left for you in weather-app #12: 1 step", board.ownerSteps.first().inWords)
             assertEquals(listOf("Register the app"), board.ownerSteps.first().steps)
+        }
+    }
+
+    @Test fun acceptanceCountFromNewerBoardKeepsModelSettingsReadable() {
+        FakeBoard().use { fake ->
+            fake.models.getJSONObject("claude").put("model", "sonnet")
+            val state = fake.state().put("steps", JSONArray()
+                .put(JSONObject().put("repo", "example/weather-app").put("number", 19).put("count", 2)))
+            val board = NightshiftBoard.parse(state, "")
+            assertEquals("sonnet", board.models.single().model)
+            assertEquals(3, board.items.size)
+            val acceptance = board.ownerSteps.single()
+            assertEquals(2, acceptance.acceptanceCount)
+            assertEquals("Left for you in weather-app: 2 steps", acceptance.inWords)
+            assertEquals("https://github.com/example/weather-app/issues/19", acceptance.url)
+            assertTrue(acceptance.steps.isEmpty())
         }
     }
 

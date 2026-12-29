@@ -357,12 +357,17 @@ private val CLAUDE_MODELS = listOf("opus" to "Opus", "sonnet" to "Sonnet", "haik
 private fun NightshiftModels(nightshift: NightshiftState, onModels: (AgentModels) -> Unit) {
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     Text("Models", style = MaterialTheme.typography.titleMedium)
+    Text("The reviewer selected under Run settings uses its configured default model when reviewing another provider’s work. Each provider can also have a same-provider review fallback. Model changes apply from the next run.", style = MaterialTheme.typography.bodySmall, color = quiet)
     nightshift.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     nightshift.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = quiet) }
     when {
         nightshift.setup == NightshiftSetup.EMPTY -> Text("Choose the repositories on the Nightshift page first.", color = quiet)
         nightshift.board == null && nightshift.setup == null -> if (nightshift.error == null) Text("Asking the server…", color = quiet)
-        else -> nightshift.board?.models?.forEach { ModelsOf(it, !nightshift.acting, onModels) }
+        nightshift.board?.models.isNullOrEmpty() -> Text("Model settings are unavailable from this server.", color = quiet)
+        else -> {
+            if (nightshift.boardLoadFailed) Text("Showing the last successful refresh. Refresh to change models.", color = quiet)
+            nightshift.board?.models?.forEach { ModelsOf(it, !nightshift.acting && !nightshift.boardLoadFailed, onModels) }
+        }
     }
 }
 

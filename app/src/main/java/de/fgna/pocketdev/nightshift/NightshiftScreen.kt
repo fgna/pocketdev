@@ -189,6 +189,7 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, p
                         Quiet("Choose what it may work on. It finds the test command of Android, Node and Python projects itself.")
                         SuggestedButton(true, enabled = !state.acting, onClick = { choosing = true }) { Text("Choose repositories") }
                     }
+                    if (board == null) Line("Model settings", onClick = { onNavigate(SettingsPage.NIGHTSHIFT.title) })
                     board?.problems?.forEach { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                 }
             }
@@ -197,7 +198,7 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, p
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Section("Run")
                         RunCard(board, state.acting, mayStandOut = next == null && !needsModel && !state.outdated, vm, onNavigate, onQueue = { queueing = true })
-                        RunSettings(board, state.acting, vm) { choosing = true }
+                        RunSettings(board, state.acting, state.boardLoadFailed, vm, onModels = { onNavigate(SettingsPage.NIGHTSHIFT.title) }) { choosing = true }
                         Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                             lists.forEach { entry -> FilterChip(entry == selected, { column = entry }, { Text("${entry.label} ${shown.count { it.column == entry }}") }) }
                         }
@@ -350,31 +351,40 @@ private fun RunCard(board: NightshiftBoard, acting: Boolean, mayStandOut: Boolea
             dismissButton = { QuietButton(onClick = { left = null }) { Text("Later") } },
         )
     }
-    board.ownerSteps.forEach { steps -> Line(steps.inWords) { left = steps } }
+    board.ownerSteps.forEach { steps ->
+        Line(steps.inWords) {
+            // A count-only row refers to a live checklist; never dismiss it as a legacy merged item.
+            if (steps.acceptanceCount != null) open(context, steps.url) else left = steps
+        }
+    }
     if (!board.needsWork) Line(if (board.candidates.isEmpty()) "Queue issues" else "Queue issues: ${board.readyCount} ready", onClick = onQueue)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RunSettings(board: NightshiftBoard, acting: Boolean, vm: NightshiftViewModel, onRepositories: () -> Unit) {
+private fun RunSettings(board: NightshiftBoard, acting: Boolean, stale: Boolean, vm: NightshiftViewModel, onModels: () -> Unit, onRepositories: () -> Unit) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     var choosingTime by remember { mutableStateOf(false) }
     Column {
         Line("Run settings", expanded, onClick = { expanded = !expanded })
         if (expanded) Card {
             Quiet(board.rolesInWords)
-            Roles(board, acting, vm::choose)
-            Line(if (board.nightly.isEmpty()) "Start every night…" else "Every night at ${board.nightly}", enabled = !acting, onClick = { choosingTime = true })
+            Roles(board, acting || stale, vm::choose)
+            Line("Model settings", onClick = onModels)
             board.spare.let { spare ->
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                val enabled = !acting && !stale && spare.available
                 Row(
-                    modifier = Modifier.fillMaxWidth().toggleable(spare.on, enabled = !acting, role = Role.Switch, onValueChange = vm::setSpare).heightIn(min = 48.dp).padding(vertical = 6.dp),
+                    modifier = Modifier.fillMaxWidth().toggleable(spare.on, enabled = enabled, role = Role.Switch, onValueChange = vm::setSpare).heightIn(min = 48.dp).padding(vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text("Start before capacity expires", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = spare.on, onCheckedChange = null, enabled = !acting)
+                    Switch(checked = spare.on, onCheckedChange = null, enabled = enabled)
                 }
             }
+            if (!board.spare.available) Quiet("Capacity-expiry starts are unavailable on this server version.")
+            if (stale) Quiet("Settings are from the last successful refresh. Refresh to change them.")
+            Line(if (board.nightly.isEmpty()) "Start every night…" else "Every night at ${board.nightly}", enabled = !acting && !stale, onClick = { choosingTime = true })
             Line("Repositories (${board.repositories.size})", onClick = onRepositories)
         }
     }

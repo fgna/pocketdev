@@ -196,6 +196,7 @@ private fun PocketDevInteractiveApp(
     var settingsPage by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
     // Back leads to where the page was opened.
     var settingsFromWorkspace by rememberSaveable { mutableStateOf(false) }
+    var settingsFromNightshift by rememberSaveable { mutableStateOf(false) }
 
     // The app starts with all projects. Opening one there adds its tab to the workspace.
     var showOverview by rememberSaveable { mutableStateOf(state.projects.isNotEmpty() && state.activeTabId == null && !state.setupOpen) }
@@ -213,6 +214,7 @@ private fun PocketDevInteractiveApp(
     }
 
     fun navigate(destination: String) {
+        settingsFromNightshift = destination == SettingsPage.NIGHTSHIFT.title && showNightshift
         showOverview = destination == "Overview"
         showNightshift = destination == NIGHTSHIFT_PAGE
         checksProjectId = null
@@ -474,7 +476,7 @@ private fun PocketDevInteractiveApp(
                 onNightshiftReset = nightshift::setReset,
                 onNightshiftInstall = nightshift::install,
                 onNightshiftAutomerge = nightshift::setAutomerge,
-                onSettingsBack = { navigate(if (settingsFromWorkspace) "Workspace" else MORE_PAGE) },
+                onSettingsBack = { navigate(if (settingsFromNightshift && nightshiftState.enabled) NIGHTSHIFT_PAGE else if (settingsFromWorkspace) "Workspace" else MORE_PAGE) },
                 onChecks = { id -> checksFromOverview = false; checksProjectId = id },
                 onCheckBranch = { id, branch -> checkBranch(id, branch, fromOverview = false) },
                 onAcceptance = { id -> acceptanceProjectId = id },
