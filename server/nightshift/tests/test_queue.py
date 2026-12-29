@@ -70,6 +70,79 @@ def test_dismiss_waiting_queue_preserves_work_and_persists_until_requeued(world)
     assert snapshot(board.Board(cfg, world.gh, world.data))[0] == [8]
 
 
+@pytest.mark.parametrize("failure", ["priority", "membership", "state"])
+def test_partial_dismissal_failures_stay_queued_and_can_be_retried(world, monkeypatch, failure):
+    for number in (7, 8, 9):
+        world.gh.add(number)
+        world.gh.add_label("o/r", number, "nightshift-next")
+    cfg, found = make(world)
+    assert snapshot(found)[0] == [7, 8, 9]
+    remove, issue = world.gh.remove_label, world.gh.issue
+    error = f"HTTP 503: {failure} failed; try again."
+
+    def removing(slug, number, label):
+        if number == 8 and label == ("nightshift-next" if failure == "priority" else "nightshift") and failure != "state":
+            raise GitHubError(error)
+        remove(slug, number, label)
+
+    def reading(slug, number):
+        if number == 8 and failure == "state" and "nightshift-next" not in world.gh.labels(number):
+            raise GitHubError(error)
+        return issue(slug, number)
+
+    failed = []
+    with monkeypatch.context() as patch:
+        patch.setattr(world.gh, "remove_label", removing)
+        patch.setattr(world.gh, "issue", reading)
+        for number in (7, 8, 9):
+            try:
+                found.queue("o/r", number, False)
+            except GitHubError as exc:
+                failed.append((number, str(exc)))
+    assert failed == [(8, error)]
+    assert snapshot(found)[0] == snapshot(board.Board(cfg, world.gh, world.data))[0] == [8]
+    assert world.gh.labels(8) == (["nightshift", "nightshift-next"] if failure == "priority" else ["nightshift"])
+    found.queue("o/r", 8, False)
+    assert snapshot(found)[0] == snapshot(board.Board(cfg, world.gh, world.data))[0] == []
+    assert all(item["state"] == "open" for item in world.gh.items.values())
+
+
+@pytest.mark.parametrize("update", ["issue", "pending"])
+def test_dismissal_has_no_remote_state_updates_after_membership_is_removed(world, monkeypatch, update):
+    world.gh.add(7)
+    cfg, found = make(world)
+    assert snapshot(found)[0] == [7]
+    target = world.gh if update == "issue" else found
+    original = getattr(target, update)
+
+    def unavailable_after_commit(*args, **kwargs):
+        if "nightshift" not in world.gh.labels(7):
+            raise GitHubError("HTTP 503: state update unavailable")
+        return original(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(target, update, unavailable_after_commit)
+        found.queue("o/r", 7, False)
+    assert found.state()["cards"][0]["column"] == "open"
+    assert snapshot(found)[0] == snapshot(board.Board(cfg, world.gh, world.data))[0] == []
+
+
+def test_dismissal_updates_cached_membership_even_when_github_lists_lag(world, monkeypatch):
+    world.gh.add(7)
+    world.gh.add_label("o/r", 7, "nightshift-next")
+    cfg, found = make(world)
+    assert snapshot(found)[0] == [7]
+    old = deepcopy(world.gh.open_items("o/r"))
+    with monkeypatch.context() as patch:
+        patch.setattr(world.gh, "open_items", lambda slug: old)
+        found.queue("o/r", 7, False)
+        assert found.state()["cards"][0]["column"] == "open"
+        assert snapshot(found)[0] == []
+        found.queue("o/r", 7, True)
+        assert snapshot(found)[0] == [7]
+    assert snapshot(board.Board(cfg, world.gh, world.data))[0] == [7]
+
+
 def test_dismiss_refuses_items_that_started_after_the_phone_read_the_queue(world):
     for number in (7, 8, 9):
         world.gh.add(number)
