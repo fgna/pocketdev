@@ -248,7 +248,7 @@ class TerminalsTest {
 
             // A multi-line command that completes.
             val n = "$" + "n"
-            terminal.type(if (shell == "fish") "for n in 1 2\nsleep 1\necho m-$n\nend" else "for n in 1 2; do\nsleep 1\necho m-$n\ndone")
+            terminal.type(if (shell == "fish") "for n in 1 2\nsleep 0.3\necho m-$n\nend" else "for n in 1 2; do\nsleep 0.3\necho m-$n\ndone")
             terminal.reports(ShellActivity.RUNNING)
             terminal.reports(ShellActivity.READY)
             terminal.shows("m-2")

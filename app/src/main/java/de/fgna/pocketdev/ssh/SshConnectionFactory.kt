@@ -16,14 +16,29 @@ import net.schmizz.sshj.transport.NegotiatedAlgorithms
 import net.schmizz.sshj.transport.verification.HostKeyVerifier
 import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.Socket
 import java.security.MessageDigest
 import java.security.PublicKey
 import java.util.Base64
 import java.util.concurrent.TimeUnit
+import javax.net.SocketFactory
 
 internal sealed interface SshProbeResult {
     data class HostKey(val fingerprint: String) : SshProbeResult
     data class Authenticated(val publicKeyFingerprint: String?) : SshProbeResult
+}
+
+/**
+ * Sockets that send at once. Otherwise the system holds back small packets until the previous one is confirmed, and
+ * signing in and starting a command each wait about 40 ms for nothing, even in the local network.
+ */
+internal object PromptSockets : SocketFactory() {
+    private fun Socket.prompt() = apply { tcpNoDelay = true }
+    override fun createSocket() = Socket().prompt()
+    override fun createSocket(host: String, port: Int) = Socket(host, port).prompt()
+    override fun createSocket(host: String, port: Int, localHost: InetAddress, localPort: Int) = Socket(host, port, localHost, localPort).prompt()
+    override fun createSocket(host: InetAddress, port: Int) = Socket(host, port).prompt()
+    override fun createSocket(address: InetAddress, port: Int, localAddress: InetAddress, localPort: Int) = Socket(address, port, localAddress, localPort).prompt()
 }
 
 /** Trust and sign-in for commands, terminals and transfers. Discovery never authenticates. */
@@ -108,6 +123,7 @@ internal object SshConnectionFactory {
             macFactories = macFactories.allowed(MACS)
             if (keepAlive) setKeepAliveProvider(KeepAliveProvider.KEEP_ALIVE)
         }).also { client ->
+            client.socketFactory = PromptSockets
             // Without this an unreachable server blocks until the operating system gives up.
             client.connectTimeout = CONNECT_TIMEOUT_MS
             // SSHJ starts this thread in onConnect only when already enabled.

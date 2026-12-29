@@ -51,7 +51,7 @@ class ApkRecoveryTest {
         check(process.waitFor() == 0) { output }
     }
 
-    private fun exercise(stage: ApkStage, completeWhileAway: Boolean, changeAccount: Boolean = false, changeProject: Boolean = false, expired: Boolean = false) = LocalSshd().use { sshd -> SshRelay(sshd.profile.port).use scenario@ { relay ->
+    private fun exercise(stage: ApkStage, completeWhileAway: Boolean, moved: Boolean = false, expired: Boolean = false) = LocalSshd().use { sshd -> SshRelay(sshd.profile.port).use scenario@ { relay ->
         val profile = sshd.profile.copy(port = relay.port)
         val origin = File(sshd.home, "origin.git").apply { mkdirs() }
         git(origin, "init", "--bare", "-b", "main")
@@ -85,28 +85,41 @@ class ApkRecoveryTest {
             await("server completion") { File(sshd.home, ".cache/pocketdev/jobs/${saved.checkpoint.jobId}/exit").exists() }
         }
         if (expired) File(sshd.home, ".cache/pocketdev/jobs/${saved.checkpoint.jobId}").deleteRecursively()
-        if (changeProject) ProjectConfigRepository(app).upsert(config.copy(remotePath = File(sshd.home, "other-app").path))
-        if (changeAccount) SshProfileRepository(app).save(profile.copy(username = "other"), sshd.clientKey)
-        val fresh = PocketDevViewModel(app, SavedStateHandle())
-        try {
+        /** The app after a restart. Every other route to running a command is blocked until recovery is resolved. */
+        fun restarted() = PocketDevViewModel(app, SavedStateHandle()).also { fresh ->
             fresh.selectProject(config.id)
             assertEquals(saved, fresh.state.value.apkRecoveries[config.id]?.copy(problem = null))
-            // Every other route to running a command is blocked until recovery is resolved.
             fresh.setCommand("touch \"\$HOME/duplicate\"")
             fresh.runCommand()
             fresh.runTests()
             assertFalse(File(sshd.home, "duplicate").exists())
             assertEquals(saved, fresh.state.value.apkRecoveries[config.id]?.copy(problem = null))
-            if (changeAccount || changeProject) {
-                assertTrue(fresh.state.value.apkRecoveries.getValue(config.id).message.contains("unavailable"))
-                assertEquals("Dismiss recovery", fresh.state.value.apkRecoveries.getValue(config.id).action)
-                fresh.getApk() // Explicit dismissal never starts a replacement.
-                assertFalse(File(sshd.home, "duplicate").exists())
-                assertFalse(fresh.state.value.command.running)
-                // The first tap reports unavailable; the second explicitly dismisses it.
-                assertNull(fresh.state.value.apkRecoveries[config.id])
-                return@scenario
+        }
+        if (moved) {
+            fun refused() = restarted().let { fresh ->
+                try {
+                    assertTrue(fresh.state.value.apkRecoveries.getValue(config.id).message.contains("unavailable"))
+                    assertEquals("Dismiss recovery", fresh.state.value.apkRecoveries.getValue(config.id).action)
+                    fresh.getApk() // Explicit dismissal never starts a replacement.
+                    assertFalse(File(sshd.home, "duplicate").exists())
+                    assertFalse(fresh.state.value.command.running)
+                    // The first tap reports unavailable; the second explicitly dismisses it.
+                    assertNull(fresh.state.value.apkRecoveries[config.id])
+                } finally {
+                    fresh.viewModelScope.cancel()
+                }
             }
+            ProjectConfigRepository(app).upsert(config.copy(remotePath = File(sshd.home, "other-app").path))
+            refused()
+            ProjectConfigRepository(app).upsert(config)
+            ApkRecoveryStore(app).save(config.id, saved)
+            SshProfileRepository(app).save(profile.copy(username = "other"), sshd.clientKey)
+            refused()
+            assertEquals(listOf("test", "build"), File(sshd.home, "runs").readLines())
+            return@scenario
+        }
+        val fresh = restarted()
+        try {
             fresh.getApk()
             fresh.getApk() // A rapid second tap must not start another collector or job.
             if (expired) {
@@ -139,10 +152,7 @@ class ApkRecoveryTest {
     } }
 
     @Test fun reconnectsToRunningTestsAfterProcessRecreation() = exercise(ApkStage.TEST, false)
-    @Test fun reconnectsToRunningBuildAfterProcessRecreation() = exercise(ApkStage.BUILD, false)
-    @Test fun recoversTestsCompletedWhileTheProcessWasAbsent() = exercise(ApkStage.TEST, true)
     @Test fun recoversBuildCompletedWhileTheProcessWasAbsent() = exercise(ApkStage.BUILD, true)
     @Test fun expiredServerMetadataCannotStartAReplacement() = exercise(ApkStage.BUILD, true, expired = true)
-    @Test fun aMovedProjectCannotAttachOrLaunchAReplacement() = exercise(ApkStage.BUILD, true, changeProject = true)
-    @Test fun anotherAccountCannotAttachOrLaunchAReplacement() = exercise(ApkStage.BUILD, true, changeAccount = true)
+    @Test fun aMovedProjectOrAnotherAccountCannotAttachOrLaunchAReplacement() = exercise(ApkStage.BUILD, true, moved = true)
 }

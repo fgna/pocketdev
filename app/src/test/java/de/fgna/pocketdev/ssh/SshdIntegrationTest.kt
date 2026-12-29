@@ -64,6 +64,10 @@ class SshdIntegrationTest {
         assertNull(error.publicKeyFingerprint)
     }
 
+    @Test fun smallPacketsAreSentAtOnce() = SshConnectionFactory.createClient().use { client ->
+        client.socketFactory.createSocket().use { assertTrue(it.tcpNoDelay) }
+    }
+
     @Test fun brokenAlgorithmsAreRefused() {
         for (options in listOf(
             "Ciphers 3des-cbc", "Ciphers aes128-cbc", "Ciphers aes128-ctr\nMACs hmac-sha1", "Ciphers aes128-ctr\nMACs hmac-md5",
@@ -253,9 +257,11 @@ class SshdIntegrationTest {
     @Test fun slowAgentStartIsNotOvertakenByWaitingTabs() = LocalSshd().use { sshd ->
         val bin = File(sshd.home, "slow-bin").apply { mkdirs() }
         File(bin, "ssh-agent").apply {
-            writeText("#!/bin/sh\necho start >> '${sshd.home}/starts'\nsleep 13\nPATH=\"\${PATH#*:}\" exec ssh-agent \"\$@\"\n")
+            writeText("#!/bin/sh\necho start >> '${sshd.home}/starts'\n/bin/sleep 1.3\nPATH=\"\${PATH#*:}\" exec ssh-agent \"\$@\"\n")
             setExecutable(true)
         }
+        // As many looks as in 13 seconds, longer than tabs once waited, but ten times as fast.
+        File(bin, "sleep").apply { writeText("#!/bin/sh\nexec /bin/sleep 0.1\n"); setExecutable(true) }
         val command = "PATH='$bin':\"\$PATH\"\n" + GitSshAgent.wrap("ssh-add -l >/dev/null 2>&1; echo $?")
         val tabs = runBlocking(Dispatchers.IO) {
             (1..3).map { tab -> async { run(sshd, command, "slow-agent-$tab") } }.awaitAll()
