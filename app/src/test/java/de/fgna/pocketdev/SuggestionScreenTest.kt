@@ -22,6 +22,7 @@ import de.fgna.pocketdev.data.ApkEvidenceStore
 import de.fgna.pocketdev.artifact.SshArtifactRetriever
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -275,9 +276,20 @@ class SuggestionScreenTest {
     }
 
     @Test fun theRepositoryBringsTheServerUpdate() =
-        updatesTheServer("", "mkdir .pocketdev; echo 'cp level ../running' > .pocketdev/server-update.sh; git add .;")
+        updatesTheServer("", "mkdir .pocketdev; echo 'cp level ../running' > .pocketdev/server-update.sh; echo 'cat level >> ../restarted' > .pocketdev/server-restart.sh; git add .;") { sshd ->
+            // #471: the menu restarts the same version, but only after a question. Later commits stay where they are.
+            val process = ProcessBuilder("bash", "-c", "cd other; echo three > level; git commit -q -am three; git push -q").directory(sshd.home).start()
+            check(process.waitFor() == 0)
+            compose.onNodeWithContentDescription("Project options").performClick()
+            compose.onNodeWithText("Restart server").performClick()
+            compose.onNodeWithText("Run Restart server?").assertExists()
+            assertFalse(File(sshd.home, "restarted").exists())
+            compose.onNode(hasText("Run") and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
+            compose.waitUntil(90_000) { File(sshd.home, "restarted").run { exists() && readText() == "two\n" } }
+            assertEquals("two\n", File(sshd.home, "game/level").readText())
+        }
 
-    private fun updatesTheServer(command: String, script: String): Unit = LocalSshd().use { sshd ->
+    private fun updatesTheServer(command: String, script: String, then: (LocalSshd) -> Unit = {}): Unit = LocalSshd().use { sshd ->
         val process = ProcessBuilder("bash", "-c", """
             git init -q --bare -b main game.git; git clone -q game.git game 2>/dev/null; cd game
             git config user.name t; git config user.email t@example.org
@@ -300,6 +312,7 @@ class SuggestionScreenTest {
             waitFor(hasText("The server is up to date", substring = true))
             compose.waitUntilDoesNotExist(SemanticsMatcher.expectValue(SuggestedKey, true), 90_000)
             assertEquals("two\n", File(sshd.home, "running").readText())
+            then(sshd)
         }
     }
 

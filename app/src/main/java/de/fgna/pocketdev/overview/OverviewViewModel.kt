@@ -286,7 +286,7 @@ class OverviewViewModel(application: Application) : AndroidViewModel(application
         val steps = probe?.let {
             if (known == null) return@let null
             val installed = if (hasApp) InstalledPackage.read(getApplication(), known.packageOf(project.apkPath)) else InstalledApp.NoPackage
-            ProjectSteps.of(it, hasApp, project.apkPath, known, installed, running(entry.server!!, project, it))
+            ProjectSteps.of(it, hasApp, project.apkPath, known, installed, running(entry.server!!, project, it)).copy(restart = it.restartScript)
         }
         val web = entry.endpoint?.let { runCatching { it.web(project.githubRepository) }.getOrNull() }
         return ProjectOverview(

@@ -60,9 +60,9 @@ data class ServerPart(val commit: String?)
 
 /**
  * [missing] counts the commits of main that the checkout does not have. [server] is null if no part of the project runs on the server.
- * With [appFolder], new commits do not always need a new APK.
+ * With [appFolder], new commits do not always need a new APK. [restart] tells whether the checkout can restart its part on the server.
  */
-data class ProjectSteps(val sync: Step, val build: Step, val install: Step, val missing: Int = 0, val server: Step? = null, val appFolder: Boolean = false, val branch: OwnBranch? = null, val testsFailed: Boolean = false, val folderMissing: Boolean = false) {
+data class ProjectSteps(val sync: Step, val build: Step, val install: Step, val missing: Int = 0, val server: Step? = null, val appFolder: Boolean = false, val branch: OwnBranch? = null, val testsFailed: Boolean = false, val folderMissing: Boolean = false, val restart: Boolean = false) {
     val status: OverviewStatus
         get() = when {
             sync.state == StepState.BLOCKED -> OverviewStatus.BLOCKED

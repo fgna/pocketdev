@@ -54,7 +54,7 @@ class WorkspaceWithoutProjectTest {
             WorkspaceScreen(
                 state = state, onTestSsh = {}, onTestForgejo = {}, onConfigure = {}, onNavigate = { visited += it }, tabsWithNews = emptyList(),
                 onChecks = {}, onAcceptance = {}, onSelectProject = {}, onOpenTab = { visited += it }, onCloseTab = {}, onRenameTab = { _, _ -> },
-                onProjectAction = {}, onGetApk = { visited += "recover" }, onUpdateServer = {}, onTests = {}, overview = emptyList(), onRefreshStatus = {},
+                onProjectAction = {}, onGetApk = { visited += "recover" }, onUpdateServer = {}, onRestartServer = {}, onTests = {}, overview = emptyList(), onRefreshStatus = {},
                 onSelectApp = { _, _ -> }, onUseWithoutAndroid = {}, onSetUpScriptApp = {}, onFixWrapper = { visited += "fix" }, onDownloadArtifact = {}, onOpenArtifact = {}, onCommandChange = {},
                 onCommandFavoriteChange = { _, _, _ -> }, onLoadCommandFavorite = { _, _ -> }, onRun = {}, onStop = {}, onProjectHome = {},
                 onPullMain = {}, onBranch = { _, _ -> }, onCopy = {}, onUnlockGitKey = {}, onBranches = {}, onRefreshGitKey = {}, onIssueDraft = {},
