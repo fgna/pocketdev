@@ -147,6 +147,42 @@ class DetachedCommandTest {
         assertEquals(1, run.file("calls").readLines().size)
     }
 
+    /** Without a usable ps, Stop ends the own job, but never a process that only might be it. */
+    @Test fun stopNeedsProofOfOwnership() = test("detached-owner") { run ->
+        File(run.sshd.home, "bin").mkdirs()
+        val ps = run.file("bin/ps").apply { writeText("#!/bin/sh\nexit 1\n"); setExecutable(true) }
+        val jobId = java.util.UUID.randomUUID().toString()
+        fun command(resume: Boolean) = DetachedCommand(run.id, jobId = if (resume) jobId else java.util.UUID.randomUUID().toString(), resumeOnly = resume) { script, id ->
+            run.executor.execute(run.sshd.profile, run.sshd.clientKey, "PATH=\"${run.sshd.home}/bin:\$PATH\"; export PATH; $script", commandId = id)
+        }
+        suspend fun stopped(resume: Boolean) {
+            run.state = CommandUiState()
+            val job = launch(Dispatchers.IO) { command(resume).execute("echo \$\$ > \$HOME/own; echo here; exec sleep 100", false).collect { run.state = CommandStateReducer.reduce(run.state, it) } }
+            run.until("output") { "here" in run.state.stdout }
+            withContext(Dispatchers.IO) { assertTrue(SshjCommandExecutor.cancelMatching(run.id)) }
+            job.join()
+        }
+        stopped(resume = false)
+        run.until("the own job to end") { !alive(run.file("own").readText().trim()) }
+
+        // The job is gone, and another process has its number.
+        val stranger = ProcessBuilder("setsid", "sh", "-c", "echo \$\$ > ${run.file("stranger")}; exec sleep 100").start()
+        try {
+            ps.writeText("#!/bin/sh\nexit 0\n")
+            val job = run.file(".cache/pocketdev/jobs/$jobId").apply { mkdirs() }
+            run.until("the stranger") { run.file("stranger").let { it.exists() && it.readText().isNotBlank() } }
+            File(job, "pid").writeText(run.file("stranger").readText())
+            File(job, "out").writeText("here\n")
+            File(job, "err").writeText("")
+            stopped(resume = true)
+            assertTrue("${run.state}", alive(run.file("stranger").readText().trim()))
+            assertFalse("${run.state}", File(job, "exit").exists())
+            assertTrue("${run.state}", run.state.exitCode != 130 && "may still be running" in "${run.state}")
+        } finally {
+            stranger.destroyForcibly()
+        }
+    }
+
     @Test fun outputAndExitCodeArriveLikeWithoutDetaching() = test("detached-plain") { run ->
         val expected = SshjCommandExecutor().let { plain ->
             val seen = StringBuilder()

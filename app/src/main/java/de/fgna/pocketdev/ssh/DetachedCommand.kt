@@ -134,13 +134,17 @@ internal class DetachedCommand(
             dir="@jobs/@1"
             mask="@(umask)"
             umask 077
-            # The process may be gone and its number taken by another one.
-            running() {
-              [ ! -e "@dir/exit" ] && kill -0 "@pid" 2>/dev/null || return 1
-              # A ps without these options says nothing about the process.
-              case "@(ps -p "@pid" -o args= 2>/dev/null)" in ''|*"@dir"*) true ;; *) false ;; esac
+            alive() { [ ! -e "@dir/exit" ] && kill -0 "@pid" 2>/dev/null; }
+            # The process may be gone and its number taken by another one. Not every ps knows these options.
+            owner() {
+              case "@({ ps -p "@pid" -o args= || tr '\000' ' ' < "/proc/@pid/cmdline"; } 2>/dev/null)" in
+                *"@dir"*) echo mine ;;
+                '') echo unknown ;;
+                *) echo other ;;
+              esac
             }
-            group() { kill -s "@1" -- "-@pid" 2>/dev/null; }
+            # Only what is certainly the job of this command gets a signal.
+            group() { [ "@(owner)" = mine ] && kill -s "@1" -- "-@pid" 2>/dev/null; }
             pause=0.3
             sleep 0.1 2>/dev/null || pause=1
             """,
@@ -204,10 +208,11 @@ internal class DetachedCommand(
             done
             pid="@(cat "@dir/pid")"
             trap 'group INT' INT
-            trap 'group TERM; quiet setsid -f sh -c __REAP__ pocketdev-reap "@dir" "@pid"' TERM
+            trap 'group TERM && quiet setsid -f sh -c __REAP__ pocketdev-reap "@dir" "@pid"' TERM
             input=
             mine=
-            if running; then
+            # Reading along is harmless, so there it is enough that the process is not known to be another one.
+            if alive && [ "@(owner)" != other ]; then
               mine=1
               exec 4<&0
               cat <&4 2>/dev/null > "@dir/in" &
@@ -226,7 +231,7 @@ internal class DetachedCommand(
             while :; do
               over=
               # Whose process it is was checked above. This runs all the time, so it must stay cheap.
-              if [ -e "@dir/exit" ] || [ -z "@mine" ] || ! kill -0 "@pid" 2>/dev/null; then over=1; fi
+              if [ -z "@mine" ] || ! alive; then over=1; fi
               next="@(size "@dir/out")"
               [ "@next" -le "@out" ] || tail -c "+@((out + 1))" "@dir/out" | head -c "@((next - out))"
               out="@next"
@@ -261,12 +266,16 @@ internal class DetachedCommand(
             [ ! -e "@dir/exit" ] || exit 0
             pid="@(cat "@dir/pid")"
             for signal in INT TERM; do
-              running || exit 0
+              alive || exit 0
+              case "@(owner)" in
+                other) exit 0 ;;
+                unknown) exit 1 ;; # Nothing was stopped, and PocketDev must not say so.
+              esac
               group "@signal"
               tries=0
               while [ "@tries" -lt 5 ] && [ ! -e "@dir/exit" ]; do sleep "@pause"; tries=@((tries + 1)); done
             done
-            running || exit 0
+            alive || exit 0
             group KILL && echo 137 > "@dir/exit"
             """,
         )
