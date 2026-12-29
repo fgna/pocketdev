@@ -247,25 +247,28 @@ class Board:
         return text.removeprefix("Run ended: ") if text.startswith(("Run ended: ", "Time limit")) else f"Ended unexpectedly at: {text}"
 
     def queue(self, slug: str, number: int, wanted: bool, answer: str = "") -> None:
-        """Queue an item, with an answer to its question, or take it back. ValueError if a run would refuse it."""
         if slug not in self.cfg.repos:
             raise ValueError("This repository is not configured.")
         item = self.gh.issue(slug, number)
         if item["state"] != "open":
             raise ValueError("This item is closed.")
         self.pending()  # what is queued already keeps its place
-        if wanted:
-            if not trusted(item, self.cfg.repos[slug]):
-                raise ValueError("The author is not allowed for this repository.")
-            if answer.strip():
-                self.gh.comment(slug, number, answer.strip())  # agents read it like any other comment
-            self.gh.add_label(slug, number, self.cfg.label)
-            self.gh.remove_label(slug, number, f"{self.cfg.label}-stopped")
-        else:
-            for label in (self.cfg.label, f"{self.cfg.label}-next"):
-                self.gh.remove_label(slug, number, label)
-        self.changed(slug, number)
-        self.pending()
+        with control.run_state(self.data):
+            if not wanted and (slug, number) in self.running()[1]:
+                raise ValueError("This item is running. Refresh the board and try again.")
+            if wanted:
+                if not trusted(item, self.cfg.repos[slug]):
+                    raise ValueError("The author is not allowed for this repository.")
+                if answer.strip():
+                    self.gh.comment(slug, number, answer.strip())  # agents read it like any other comment
+                self.gh.add_label(slug, number, self.cfg.label)
+                self.gh.remove_label(slug, number, f"{self.cfg.label}-stopped")
+            else:
+                self.gh.remove_label(slug, number, f"{self.cfg.label}-next")
+            self.changed(slug, number)
+            if not wanted:
+                self.gh.remove_label(slug, number, self.cfg.label)  # Commit last; preceding failures leave it queued.
+                self.known[slug, number]["labels"] = [l for l in self.known[slug, number]["labels"] if l["name"] != self.cfg.label]
 
     def move(self, slug: str, number: int, direction: int, expected: str) -> None:
         revision, current, keys, waiting = self.ordered(self.running()[1])

@@ -178,6 +178,27 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
 
     fun dismiss(item: BoardItem) = act("/api/dismiss", item.json(), "#${item.number} is dismissed.")
 
+    fun dismissAll(items: List<BoardItem>) {
+        val waiting = items.filter { it.column == Column.QUEUED }
+        if (waiting.isEmpty()) return
+        val asked = generation
+        act(if (waiting.size == 1) "1 entry is dismissed." else "${waiting.size} entries are dismissed.") {
+            val failed = waiting.mapIndexedNotNull { index, item ->
+                if (asked != generation) return@act
+                _state.update { it.copy(message = "Dismissing ${index + 1} of ${waiting.size}…") }
+                val result = attempt { NightshiftScripts.parse(run(NightshiftScripts.post("/api/queue", item.json().put("queued", false)))) }
+                result.exceptionOrNull()?.let { "${item.repository} #${item.number}: ${it.message}" }
+            }
+            if (asked != generation) return@act
+            if (failed.isNotEmpty()) {
+                _state.update { it.copy(message = null) }
+                load(asked, fresh = false)
+                error("${waiting.size - failed.size} of ${waiting.size} entries are dismissed.\n" + failed.joinToString("\n") +
+                    "\nRefresh the board, then retry the remaining entries.")
+            }
+        }
+    }
+
     fun merge(item: BoardItem) = act("/api/merge", item.json(), "#${item.number} is merged.")
 
     fun prepareTask(item: BoardItem) = act("") {
