@@ -1,6 +1,7 @@
 package de.fgna.pocketdev
 
 import de.fgna.pocketdev.preview.WebPreviewControls
+import de.fgna.pocketdev.preview.offersWebPreview
 import de.fgna.pocketdev.preview.previewOutputUrls
 import android.os.Build
 import androidx.compose.foundation.clickable
@@ -482,7 +483,7 @@ internal fun WorkspaceScreen(
             val session = state.commandSessionId?.let { state.sessions[it] }
             WorkspaceDownloads(session?.workspaceListing, session?.workspaceListingError, transferState,
                 onWorkspaceDownload, onCancelTransfer, onRetryTransfer)
-            WebPreviewControls(state.webPreview, project?.id, canConnect, onStartWebPreview, onStopWebPreview)
+            WebPreviewControls(state.webPreview, project?.id, canConnect, onStartWebPreview, onStopWebPreview, offered = project?.offersWebPreview(offersApk) == true)
             Output(state, visibleOutput, onCopy, onIssueDraft,
                 onPreviewUrl = if (project != null && canConnect && !state.webPreview.busy) ({ url -> selectedPreviewUrl = url }) else null,
                 selection = outputSelection,

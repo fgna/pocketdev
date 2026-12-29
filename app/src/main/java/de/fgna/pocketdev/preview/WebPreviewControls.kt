@@ -14,18 +14,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
+import de.fgna.pocketdev.project.ProjectConfig
 import de.fgna.pocketdev.ui.QuietButton
+
+/** An app alone has no website to show. With a web page or a part on the server, the project may have one. */
+internal fun ProjectConfig.offersWebPreview(hasApp: Boolean) = !hasApp || webPage.isNotBlank() || serverUpdate.isNotBlank()
 
 @Composable
 internal fun WebPreviewControls(
     state: WebPreviewState, projectId: String?, enabled: Boolean,
-    onStart: (String) -> Unit, onStop: () -> Unit,
+    onStart: (String) -> Unit, onStop: () -> Unit, offered: Boolean = true,
 ) {
     var selectRoot by remember(projectId) { mutableStateOf(false) }
     var directory by remember(projectId) { mutableStateOf("") }
     var browserError by remember(state.browserUrl) { mutableStateOf(false) }
     val browser = LocalUriHandler.current
-    if (projectId != null) QuietButton(onClick = { selectRoot = true }, enabled = enabled && !state.busy) { Text("Web Preview") }
+    if (projectId != null && offered) QuietButton(onClick = { selectRoot = true }, enabled = enabled && !state.busy) { Text("Web Preview") }
     if (state.busy) {
         Text("Web Preview · ${state.projectName} · " + when (state.phase) {
             PreviewPhase.READY -> "ready"
