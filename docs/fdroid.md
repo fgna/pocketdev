@@ -36,9 +36,11 @@ The screenshots show the real screens with sample data. Replace them when the in
 
 `fdroid/de.fgna.pocketdev.yml` is the source for the `fdroiddata` merge request, where it is added as `metadata/de.fgna.pocketdev.yml`. It lists only the version to be built first; F-Droid picks up later tags by itself.
 
-An earlier merge request, [fdroiddata !47713](https://gitlab.com/fdroid/fdroiddata/-/merge_requests/47713), was closed for inactivity and can be reopened.
+An earlier merge request, [fdroiddata !47713](https://gitlab.com/fdroid/fdroiddata/-/merge_requests/47713), was closed for inactivity on November 5, 2026. Reopen it once the signed reproducible build metadata is ready. The reviewer asked for a binary URL, allowed signing-key fingerprint and signing-key backup. Track the remaining work in [#379](https://github.com/fgna/pocketdev/issues/379).
 
-1. Complete the one-time signing setup in [release-signing.md](release-signing.md), including a backup of the key. Do this before creating the GitHub release, because the release starts the signing workflow.
+Keep the initial inclusion build pinned to an immutable release commit while the review is in progress. Development on `main` and later GitHub releases may continue; do not move a tag or repeatedly replace the initial candidate simply because a newer release exists. Select a newer candidate only to address a concrete review, security or reproducibility requirement. After inclusion, let F-Droid's tag-based updates take over.
+
+1. Check whether the existing release key and all four signing secrets already exist (for names only, run `gh secret list --repo fgna/pocketdev`). Never regenerate an existing key. Complete the one-time signing setup if it is missing in [release-signing.md](release-signing.md), including a backup of the key. Do this before creating the GitHub release, because the release starts the signing workflow.
 2. Follow the checklist in `RELEASING.md` for 1.3.0. Confirm that `v1.3.0` points to a commit containing versionName 1.3.0 and versionCode 6, and that `PocketDev-1.3.0.apk` is attached to the GitHub release.
 3. Compare the published APK with a local build as described under "Reproducibility check" in [release-signing.md](release-signing.md).
 4. Complete the YAML for fdroiddata:

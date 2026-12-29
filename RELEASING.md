@@ -30,7 +30,7 @@ The following must agree for every release:
 3. Git tag `v<versionName>`
 4. GitHub Release version
 5. `fastlane/metadata/android/en-US/changelogs/<versionCode>.txt`
-6. F-Droid metadata
+6. F-Droid metadata (the first inclusion build remains pinned during its review; subsequent GitHub releases can proceed independently)
 
 Published tags are immutable. Never move or replace an existing release tag. Fix a bad release with a new PATCH version.
 
@@ -42,7 +42,7 @@ Published tags are immutable. Never move or replace an existing release tag. Fix
 4. Run the release validation build:
 
 ```bash
-./gradlew clean testDebugUnitTest assembleRelease
+./gradlew clean testDebugUnitTest lintRelease assembleRelease
 ```
 
 5. Merge the version/changelog change to `main`.
