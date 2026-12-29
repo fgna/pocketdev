@@ -353,7 +353,8 @@ class NightshiftTest {
                 open(issue.title, issue.url)
                 open("PR #${issue.number + 10}", issue.pullUrl)
                 open(pull.title, pull.url)
-                compose.onAllNodesWithContentDescription("Options for #${pull.number}").onLast().performClick()
+                // Repositories can share issue numbers, and sorting can put either card first.
+                compose.onNode(hasContentDescription("Options for #${pull.number}") and hasParent(hasAnyDescendant(hasText(pull.title)))).performClick()
                 compose.onNodeWithText("Open on GitHub").performClick()
                 assertEquals(pull.url, Shadows.shadowOf(app).nextStartedActivity.dataString)
             }
