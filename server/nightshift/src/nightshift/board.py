@@ -83,7 +83,7 @@ def cards(cfg, slug: str, opened: list[dict], closed: list[dict], last: dict, ru
             "minutes": row.get("minutes") if column in ("stopped", "merged") else None,
             "model": (row.get("model") or row.get("implementer") or "") if column in ("stopped", "merged") else "",
             "used": share(row) if column in ("stopped", "merged") else None,
-            "updated": item["closed_at"] if not is_open else item["updated_at"]})
+            "created": item.get("created_at"), "updated": item["closed_at"] if not is_open else item["updated_at"]})
     return result
 
 

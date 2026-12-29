@@ -39,6 +39,7 @@ import de.fgna.pocketdev.nightshift.NightshiftWatchService
 import de.fgna.pocketdev.nightshift.Agent
 import de.fgna.pocketdev.nightshift.Column
 import de.fgna.pocketdev.nightshift.NightshiftBoard
+import de.fgna.pocketdev.nightshift.OpenSort
 import de.fgna.pocketdev.nightshift.OwnerSteps
 import de.fgna.pocketdev.nightshift.NightshiftScripts
 import de.fgna.pocketdev.nightshift.QuotaWindow
@@ -1157,6 +1158,102 @@ class NightshiftTest {
         }
     }
 
+    @Test fun openSortUsesGithubTimestampsAcrossRepositoriesAndCombinesWithFiltering() {
+        fun issue(repo: String, number: Int, created: String?, updated: String?) = card(number, "open", "Task")
+            .put("repo", repo).put("created", created ?: JSONObject.NULL).put("updated", updated ?: JSONObject.NULL)
+        val cards = JSONArray()
+            .put(issue("example/zebra", 2, "2026-12-03T00:00:00Z", "2026-12-03T00:00:00Z"))
+            .put(issue("example/alpha", 900, "2026-12-01T00:00:00Z", "2026-12-09T00:00:00Z"))
+            .put(issue("example/alpha", 4, "2026-12-02T00:00:00Z", "2026-12-02T00:00:00Z"))
+            .put(issue("example/alpha", 3, "2026-12-02T01:00:00+01:00", "2026-12-02T00:00:00Z"))
+            .put(issue("example/zebra", 1, null, null))
+            .put(issue("example/alpha", 1, "invalid", ""))
+            .put(issue("example/alpha", 5, null, "2026-12-10T00:00:00Z"))
+            .put(card(99, "open", "Acceptance: for the owner").put("gap", "for you, not for an agent"))
+            .put(card(8, "queued", "First queued").put("queue_position", 0))
+            .put(card(7, "queued", "Second queued").put("queue_position", 1))
+            .put(card(6, "running", "Running"))
+            .put(card(5, "merged", "Merged"))
+            .put(card(4, "stopped", "Stopped"))
+        val json = JSONObject().put("cards", cards).put("run", JSONObject().put("active", true))
+        val board = NightshiftBoard.parse(json, "")
+        fun order(sort: OpenSort = OpenSort.NEWEST, repo: String? = null) = board.openIssues(repo, sort).map { "${it.repository}#${it.number}" }
+        val newest = listOf("example/zebra#2", "example/alpha#3", "example/alpha#4", "example/alpha#900", "example/alpha#1", "example/alpha#5", "example/zebra#1")
+        assertEquals(newest, order())
+        assertEquals(listOf("example/alpha#900", "example/alpha#3", "example/alpha#4", "example/zebra#2", "example/alpha#1", "example/alpha#5", "example/zebra#1"), order(OpenSort.OLDEST))
+        assertEquals(listOf("example/alpha#5", "example/alpha#900", "example/zebra#2", "example/alpha#3", "example/alpha#4", "example/alpha#1", "example/zebra#1"), order(OpenSort.UPDATED))
+        assertEquals(listOf("example/alpha#3", "example/alpha#4", "example/alpha#900", "example/alpha#1", "example/alpha#5", "example/zebra#2", "example/zebra#1"), order(OpenSort.REPOSITORY))
+        for (sort in OpenSort.entries) {
+            assertEquals(order(sort).filter { it.startsWith("example/alpha#") }, order(sort, "example/alpha"))
+            assertTrue(order(sort, "example/absent").isEmpty())
+        }
+        assertEquals(newest, board.copy(items = board.items.reversed()).openIssues().map { "${it.repository}#${it.number}" })
+        assertEquals(listOf(8, 7), board.listed.filter { it.column == Column.QUEUED }.map { it.number })
+        assertEquals(listOf(2, 900, 4, 3, 1, 1, 5, 99), board.candidates.map { it.number })
+        assertEquals(listOf(6), board.running.map { it.number })
+        assertEquals(cards.length(), board.items.size)
+        // Refresh while a run is active: a newly discovered issue goes straight to its chronological position.
+        cards.put(issue("example/alpha", 2, "2026-12-04T00:00:00Z", "2026-12-04T00:00:00Z"))
+        val refreshed = NightshiftBoard.parse(json, "")
+        assertEquals(listOf("example/alpha#2") + newest, refreshed.openIssues().map { "${it.repository}#${it.number}" })
+        assertEquals(board.items, refreshed.items.dropLast(1))
+    }
+
+    @Test fun openSortControlIsLocalAndKeepsItsChoiceAfterReopening(): Unit = LocalSshd().use { sshd ->
+        FakeBoard().use { board ->
+            install(sshd, "echo '${board.url}'")
+            board.cards.clear()
+            board.cards += card(1, "open", "New issue").put("created", "2026-12-03T00:00:00Z")
+            board.cards += card(9, "queued", "Waiting task")
+            SshProfileRepository(app).save(sshd.profile, sshd.clientKey)
+            NightshiftWatch.preferences(app).edit().putBoolean("enabled", true).commit()
+            fun click(text: String) {
+                val button = hasText(text) and hasClickAction()
+                compose.waitUntilAtLeastOneExists(button, 90_000)
+                compose.onNode(button).performClick()
+            }
+            ActivityScenario.launch(InteractiveMainActivity::class.java).use {
+                click("Nightshift")
+                compose.waitUntilAtLeastOneExists(hasText("Queued 1"), 90_000)
+                compose.onNodeWithText("Newest first ▾").assertDoesNotExist()
+                click("Open 1")
+                for ((before, after) in listOf("Newest first" to "Oldest first", "Oldest first" to "Recently updated", "Recently updated" to "By repository")) {
+                    click("$before ▾"); click(after)
+                    compose.onNodeWithText("$after ▾").assertExists()
+                }
+                click("All repositories ▾"); click("app")
+                compose.onNodeWithText("By repository ▾").assertExists()
+                click("Queued 1")
+                compose.onNodeWithText("By repository ▾").assertDoesNotExist()
+            }
+            ActivityScenario.launch(InteractiveMainActivity::class.java).use {
+                click("Nightshift")
+                compose.waitUntilAtLeastOneExists(hasText("Queued 1"), 90_000)
+                click("Open 1")
+                compose.onNodeWithText("By repository ▾").assertExists()
+                assertTrue(board.requests.isEmpty())
+                assertEquals(listOf("open", "queued"), board.cards.map { it.getString("column") })
+            }
+        }
+    }
+
+    @Test fun openSortPreferenceDefaultsToNewestAndSurvivesNewViewModels() {
+        val prefs = NightshiftWatch.preferences(app)
+        val model = NightshiftViewModel(app)
+        assertEquals(OpenSort.NEWEST, model.state.value.openSort)
+        assertFalse(prefs.contains("open-sort"))
+        for (sort in OpenSort.entries) {
+            model.setOpenSort(sort)
+            assertEquals(sort, model.state.value.openSort)
+            assertEquals(sort, NightshiftViewModel(app).state.value.openSort)
+            assertFalse(model.state.value.acting || model.state.value.loading)
+        }
+        model.setServer("another-server")
+        assertEquals(OpenSort.REPOSITORY, model.state.value.openSort)
+        prefs.edit().putString("open-sort", "unknown").commit()
+        assertEquals(OpenSort.NEWEST, NightshiftViewModel(app).state.value.openSort)
+    }
+
     @Test fun queuePositionsAndRevisionSurviveParsingWithoutFiltering() {
         val json = JSONObject().put("queue_revision", "saved-order")
             .put("run", JSONObject().put("active", true).put("id", "current-run").put("stop_after_pr", true))
@@ -1375,7 +1472,13 @@ class NightshiftTest {
               setsid bash -c 'echo @@ > "@HOME/pid"; exec "@HOME/.local/bin/nightshift" board' >"@HOME/board.log" 2>&1 </dev/null &
               until [ -s "@HOME/pid" ]; do sleep 0.02; done; } ;; esac
         """.trimIndent().replace("@", at))
-        tool("gh", """case "@*" in auth*) exit 1 ;; *contents*) echo '[{"name":"gradlew"},{"name":"app"}]' ;; *) echo '[]' ;; esac""".replace("@", at))
+        File(sshd.home, "open-issues.json").writeText(JSONArray().put(
+            card(42, "open", "A newly created issue").put("repo", "example/weather-app")
+                .put("state", "open").put("body", "- [ ] It works").put("author_association", "OWNER")
+                .put("html_url", "https://github.com/example/weather-app/issues/42")
+                .put("created_at", "2026-12-01T00:00:00Z").put("updated_at", "2026-12-09T00:00:00Z")
+        ).toString())
+        tool("gh", """case "@*" in auth*) exit 1 ;; *contents*) echo '[{"name":"gradlew"},{"name":"app"}]' ;; *repos/example/weather-app/issues?state=open*) cat "@HOME/open-issues.json" ;; *) echo '[]' ;; esac""".replace("@", at))
         tool("codex", "exit 1") // The installed board reads quota without using a real agent or account.
         tool("loginctl", "echo no")
         // The login shell finds the tools too.
@@ -1410,6 +1513,9 @@ class NightshiftTest {
             assertEquals(File(sshd.home, "board.log").takeIf { it.exists() }?.readText(), null, nightshift.state.value.error)
             assertEquals(listOf("example/other", "example/weather-app"), nightshift.state.value.board!!.repositories)
             assertFalse("the version of the app", nightshift.state.value.outdated)
+            val issue = nightshift.state.value.board!!.openIssues().single()
+            assertEquals(java.time.Instant.parse("2026-12-01T00:00:00Z"), issue.createdAt)
+            assertEquals(java.time.Instant.parse("2026-12-09T00:00:00Z"), issue.updatedAt)
             for (on in listOf(false, true)) {
                 nightshift.setAutomerge("example/other", on)
                 await("the change") { !it.acting }

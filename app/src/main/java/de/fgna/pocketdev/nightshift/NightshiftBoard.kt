@@ -1,6 +1,7 @@
 package de.fgna.pocketdev.nightshift
 
 import java.time.DayOfWeek
+import java.time.Instant
 import java.time.ZoneId
 import java.time.format.TextStyle
 import java.util.Locale
@@ -14,6 +15,23 @@ enum class Column(val key: String, val label: String, val empty: String) {
     QUEUED("queued", "Queued", "Nothing is queued. Queue items from Open."),
     OPEN("open", "Open", "Nothing open for an agent."),
     MERGED("merged", "Merged", "Nothing merged yet."),
+}
+
+/** A local presentation preference; never changes the queue or the server's order. */
+enum class OpenSort(val label: String) {
+    NEWEST("Newest first"),
+    OLDEST("Oldest first"),
+    UPDATED("Recently updated"),
+    REPOSITORY("By repository");
+
+    fun sort(items: List<BoardItem>): List<BoardItem> {
+        // Unknown timestamps come last in every order. Issue numbers only break ties within a repository.
+        val timestamps = compareBy<BoardItem, Instant?>(nullsLast(if (this == OLDEST) naturalOrder() else reverseOrder())) {
+            if (this == UPDATED) it.updatedAt else it.createdAt
+        }
+        val order = if (this == REPOSITORY) compareBy<BoardItem> { it.repository }.then(timestamps) else timestamps
+        return items.sortedWith(order.thenBy { it.repository }.thenBy { it.number })
+    }
 }
 
 data class BoardItem(
@@ -41,6 +59,9 @@ data class BoardItem(
     val queuePosition: Int? = null,
     /** The current step of this issue, independent of other issues in the run. Null if the server does not tell it. */
     val step: String? = null,
+    /** GitHub creation and update times, independently of the server's list order. */
+    val createdAt: Instant? = null,
+    val updatedAt: Instant? = null,
 ) {
     /** For the owner, such as an acceptance issue. The words come from the board. */
     val forOwner: Boolean get() = gap == "for you, not for an agent"
@@ -162,6 +183,9 @@ data class NightshiftBoard(
     /** What the lists show: everything but open issues that are for the owner. */
     val listed: List<BoardItem> = items.filter { it.column != Column.OPEN || !it.forOwner }
 
+    fun openIssues(repository: String? = null, sort: OpenSort = OpenSort.NEWEST): List<BoardItem> =
+        sort.sort(listed.filter { it.column == Column.OPEN && (repository == null || it.repository == repository) })
+
     fun count(column: Column) = items.count { it.column == column }
 
     val running: List<BoardItem> get() = if (active) items.filter { it.column == Column.RUNNING } else emptyList()
@@ -277,6 +301,8 @@ data class NightshiftBoard(
                 gap = if (card.isNull("gap")) null else card.optString("gap"),
                 queuePosition = card.number("queue_position")?.toInt(),
                 step = if (card.has("step")) card.getString("step") else null,
+                createdAt = runCatching { Instant.parse(card.optString("created")) }.getOrNull(),
+                updatedAt = runCatching { Instant.parse(card.optString("updated")) }.getOrNull(),
             )
         }
 

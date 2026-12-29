@@ -203,17 +203,20 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, p
                         Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                             lists.forEach { entry -> FilterChip(entry == selected, { column = entry }, { Text("${entry.label} ${shown.count { it.column == entry }}") }) }
                         }
-                        Choice(
-                            repository?.substringAfter('/') ?: "All repositories",
-                            listOf(null to "All repositories") + board.repositories.map { it to it.substringAfter('/') } + (MANAGE to "Add or remove…"),
-                        ) { if (it == MANAGE) choosing = true else repository = it }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Choice(
+                                repository?.substringAfter('/') ?: "All repositories",
+                                listOf(null to "All repositories") + board.repositories.map { it to it.substringAfter('/') } + (MANAGE to "Add or remove…"),
+                            ) { if (it == MANAGE) choosing = true else repository = it }
+                            if (selected == Column.OPEN) Choice(state.openSort.label, OpenSort.entries.map { it to it.label }, onChoose = vm::setOpenSort)
+                        }
                         if (selected == Column.QUEUED && board.count(Column.QUEUED) > 0) {
                             QuietButton(enabled = !state.acting, onClick = { dismissing = board.items.filter { it.column == Column.QUEUED } }) { Text("Dismiss all") }
                         }
                         if (shown.none { it.column == selected }) Quiet(selected.empty)
                     }
                 }
-                items(shown.filter { it.column == selected }, key = { it.key }) { ItemRow(it, state.acting, vm, board.count(Column.QUEUED)) }
+                items(if (selected == Column.OPEN) board.openIssues(repository, state.openSort) else shown.filter { it.column == selected }, key = { it.key }) { ItemRow(it, state.acting, vm, board.count(Column.QUEUED)) }
             }
             if (waiting.isNotEmpty()) item { Section(Column.STOPPED.label) }
             items(waiting, key = { it.key }) { item ->
