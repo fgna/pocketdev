@@ -91,6 +91,8 @@ A repository can say itself which tests belong to which files. Put `.pocketdev/c
 
 A check without `paths` runs for every change. If only `lowRisk` files change, no test runs. If a `risky` file or the rules change, every check runs. `*` stays in a folder, `**` crosses folders, and a pattern without `/` fits in any folder. These checks replace `test` from the configuration, and `setup` replaces its `setup`. Without the file nothing changes.
 
+Tests can also be split: the fitting ones here, all of them on GitHub. PocketDev does that with `scripts/test-changed.sh`. If a check then fails on GitHub, but not on the default branch, the agent gets its log and corrects it, at most `corrections` times. Nightshift waits up to `merge_wait_minutes` (20) for GitHub. Without GitHub Actions, let the checks run every test.
+
 Only one thing blocks: **a check fails because of the change.** The agent then corrects it, and the remaining checks wait until that is done. Before a merge, every fitting check has run on the exact commit. Everything else is merged and named in the merge comment and in `nightshift report`:
 
 | What happens | Result |

@@ -80,6 +80,7 @@ class FakeGitHub(GitHub):
     def __init__(self, remote):
         self.remote, self.items, self.prs, self.said, self.extra_reviews = remote, {}, {}, [], []
         self.merge_state, self.merged, self.changes = "clean", [], 0
+        self.red = lambda commit: {}  # the failed checks of a commit, with their logs
 
     def add(self, number, title="Task", body="", pull=None, login="owner", association="OWNER"):
         self.items[number] = {"number": number, "title": title, "body": body, "state": "open", "updated_at": f"2026-12-01T00:00:{number:02d}Z",
@@ -133,6 +134,8 @@ class FakeGitHub(GitHub):
 
     def review_comments(self, slug, n): return []
     def reviews(self, slug, n): return self.extra_reviews
+    def failed_checks(self, slug, commit): return self.red(commit)
+    def check_log(self, slug, check): return check
     def pulls(self, slug): return [p for p in self.prs.values() if p["state"] == "open"]
     def ready(self, slug, n): self.prs[n]["draft"] = False
     def comment(self, slug, n, body): self.said.append((n, body))
@@ -163,7 +166,7 @@ class FakeGitHub(GitHub):
     def pull(self, slug, n):
         pr = self.prs[n]
         pr["head"]["sha"] = sh(f"git rev-parse refs/heads/{pr['head']['ref']}", self.remote)
-        return {**pr, "mergeable_state": self.merge_state}
+        return {**pr, "mergeable_state": "unstable" if self.red(pr["head"]["sha"]) else self.merge_state}
 
     def create_pull(self, slug, title, body, branch, base):
         number = 100 + len(self.prs)
