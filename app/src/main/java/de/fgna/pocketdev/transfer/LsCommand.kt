@@ -19,7 +19,10 @@ internal data class LsCommand(
         else -> "$workingDirectory/$folder"
     }
 
-    private class Word(val text: String, val plain: Boolean)
+    /** [unquoted] counts the characters before the first quoted one. */
+    private class Word(val text: String, val unquoted: Int) {
+        val plain get() = unquoted == text.length
+    }
 
     companion object {
         /** Neither listing other folders, nor taking a value, nor leaving out files. */
@@ -28,6 +31,8 @@ internal data class LsCommand(
             "--all", "--almost-all", "--author", "--classify", "--color", "--file-type", "--format", "--full-time", "--group-directories-first",
             "--human-readable", "--inode", "--no-group", "--numeric-uid-gid", "--reverse", "--si", "--size", "--sort", "--time", "--time-style",
         )
+        /** Without a "=", the next word is their value and no folder. */
+        private val LONG_WITH_VALUE = setOf("--format", "--sort", "--time", "--time-style")
         private const val SPECIAL = "\$`*?[]{}()<>|&!^#"
 
         fun parse(command: String): LsCommand? {
@@ -40,7 +45,7 @@ internal data class LsCommand(
                 optionsEnded || !word.text.startsWith("-") || word.text == "-" -> folders += word
                 word.text == "--" -> optionsEnded = true
                 word.text.startsWith("--") -> {
-                    if (word.text.substringBefore("=") !in HARMLESS_LONG) return null
+                    if (word.text.substringBefore("=") !in HARMLESS_LONG || word.text in LONG_WITH_VALUE) return null
                     if (word.text == "--all" || word.text == "--almost-all") hidden = true
                 }
                 else -> {
@@ -51,8 +56,8 @@ internal data class LsCommand(
             val folder = folders.singleOrNull() ?: return if (folders.isEmpty()) LsCommand(null, hidden = hidden) else null
             return when {
                 folder.text.isEmpty() -> null
-                !folder.text.startsWith("~") || !folder.plain -> LsCommand(folder.text, hidden = hidden)
-                folder.text == "~" || folder.text.startsWith("~/") -> LsCommand(folder.text.drop(2), inHome = true, hidden = hidden)
+                !folder.text.startsWith("~") || folder.unquoted == 0 -> LsCommand(folder.text, hidden = hidden)
+                folder.text == "~" || (folder.text.startsWith("~/") && folder.unquoted >= 2) -> LsCommand(folder.text.drop(2), inHome = true, hidden = hidden)
                 else -> null
             }
         }
@@ -65,14 +70,14 @@ internal data class LsCommand(
             var special = false
             val word = StringBuilder()
             var started = false
-            var plain = true
+            var quotedFrom = -1
             fun endWord() {
-                if (started) words += Word(word.toString(), plain)
-                word.clear(); started = false; plain = true
+                if (started) words += Word(word.toString(), if (quotedFrom < 0) word.length else quotedFrom)
+                word.clear(); started = false; quotedFrom = -1
             }
             fun endCommand() {
                 endWord()
-                if (words.isNotEmpty()) last = if (special) listOf(Word("", false)) else words
+                if (words.isNotEmpty()) last = if (special) emptyList() else words
                 words = mutableListOf(); special = false
             }
             var at = 0
@@ -84,14 +89,16 @@ internal data class LsCommand(
                         val text = command.substring(at + 1, end)
                         if ('\\' in text) return null
                         if (c == '"' && text.any { it in "\$`!" }) special = true
-                        word.append(text); started = true; plain = false
+                        if (quotedFrom < 0) quotedFrom = word.length
+                        word.append(text); started = true
                         at = end
                     }
                     '\\' -> {
                         val next = command.getOrNull(at + 1) ?: return null
                         if (next == '\n' || next == '\r') return null
                         if (next.isLetterOrDigit()) special = true
-                        word.append(next); started = true; plain = false
+                        if (quotedFrom < 0) quotedFrom = word.length
+                        word.append(next); started = true
                         at++
                     }
                     '\n', '\r', ';' -> endCommand()
