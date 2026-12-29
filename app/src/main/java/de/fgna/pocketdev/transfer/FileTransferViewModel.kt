@@ -54,6 +54,9 @@ data class FileTransferState(
     val progress: String? = null,
     val message: String? = null,
     val error: String? = null,
+    val workspaceTransfer: Boolean = false,
+    /** A Workspace download waits for the folder picker of Android. */
+    val choosePhoneFolder: Boolean = false,
 )
 
 class FileTransferViewModel(application: Application) : AndroidViewModel(application) {
@@ -410,18 +413,72 @@ class FileTransferViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun downloadSelected() {
-        val selected = _state.value.serverFiles.filter { !it.directory && it.name in _state.value.selectedServerFiles }
+        val selected = _state.value.serverFiles.filter { !it.directory && it.name in _state.value.selectedServerFiles }.map { it.name }
         if (selected.isEmpty() || _state.value.busy) return
         retry = ::downloadSelected
-        startTransfer("Downloading ${selected.size} file(s)…") {
+        download(selected, null)
+    }
+
+    private var pendingWorkspace: Pair<WorkspaceListing, List<String>>? = null
+
+    /** Downloads, or asks for a phone folder first. A cloud folder may answer slowly, so it is checked in the background. */
+    fun requestWorkspaceDownload(listing: WorkspaceListing, names: Set<String>) {
+        if (_state.value.busy) return
+        val selected = listing.selected(names)
+        pendingWorkspace = listing to selected
+        val folder = _state.value.phoneTreeUri
+        _state.update {
+            it.copy(workspaceTransfer = true, busy = true, canCancel = false, progress = "Checking the phone folder…", error = null, message = null, canRetry = false)
+        }
+        viewModelScope.launch {
+            val usable = runCatchingIo { folder?.let { usablePhoneRoot(Uri.parse(it)) } != null }.getOrDefault(false)
+            _state.update { it.copy(busy = false, progress = null, choosePhoneFolder = !usable) }
+            if (usable) resumeWorkspaceDownload()
+        }
+    }
+
+    /** The picker is open. */
+    fun phoneFolderAsked() { _state.update { it.copy(choosePhoneFolder = false) } }
+
+    fun cancelWorkspaceFolderChoice() { pendingWorkspace = null }
+
+    fun chooseWorkspaceFolder(uri: Uri) {
+        setPhoneTree(uri)
+        if (_state.value.phoneTreeUri == uri.toString() && _state.value.error == null) resumeWorkspaceDownload()
+        else cancelWorkspaceFolderChoice()
+    }
+
+    private fun resumeWorkspaceDownload() {
+        val (listing, names) = pendingWorkspace ?: return
+        pendingWorkspace = null
+        downloadWorkspace(listing, names)
+    }
+
+    private fun downloadWorkspace(listing: WorkspaceListing, names: List<String>) {
+        if (_state.value.busy) return
+        retry = { downloadWorkspace(listing, names) }
+        download(names, listing)
+    }
+
+    private fun download(selected: List<String>, workspace: WorkspaceListing?) {
+        val remaining = selected.toMutableList()
+        startTransfer("Downloading ${selected.size} file(s)…", workspace = workspace != null) {
             val app = getApplication<Application>()
-            val (profile, secret) = profileAndSecret()
-            val root = phoneRoot() ?: error("The saved phone transfer folder is no longer accessible. Choose it again.")
+            val (profile, secret) = if (workspace == null) profileAndSecret() else {
+                val saved = profileRepository.find(workspace.profile.id) ?: error("The listing server was removed. Run ls again.")
+                require(workspace.matches(saved)) { "The listing server changed. Run ls again." }
+                val secret = profileRepository.loadSecret(saved.id)?.takeIf { it.isNotBlank() }
+                    ?: error("No SSH authentication secret is stored.")
+                saved to secret
+            }
+            val root = (if (workspace == null) phoneRoot() else _state.value.phoneTreeUri?.let { usablePhoneRoot(Uri.parse(it)) })
+                ?: error("The saved phone transfer folder is no longer accessible. Choose it again.")
             // Fail folder conflicts before any files move.
             selected.forEach { item ->
-                require(root.findFile(item.name)?.isDirectory != true) { "The phone folder already contains a folder named ${item.name}. Choose another destination." }
+                require(root.findFile(item)?.isDirectory != true) { "The phone folder already contains a folder named ${item}. Choose another destination." }
             }
-            val files = client.download(profile, secret, listedServerPath(), selected.map { it.name }, File(app.cacheDir, "transfer/download"),
+            val files = client.download(profile, secret, workspace?.directory?.absolutePath ?: listedServerPath(), selected, File(app.cacheDir, "transfer/download"),
+                workspace = workspace != null,
                 checkCancelled = ::checkCancelled,
             ) { current, total, name -> _state.update { it.copy(progress = "Downloading $current/$total · $name") } }
             files.forEachIndexed { index, file ->
@@ -452,16 +509,18 @@ class FileTransferViewModel(application: Application) : AndroidViewModel(applica
                     }
                     throw error
                 }
-                _state.update { it.copy(selectedServerFiles = it.selectedServerFiles - file.name) }
-                if (index == files.lastIndex) retry = null
+                if (workspace == null) _state.update { it.copy(selectedServerFiles = it.selectedServerFiles - file.name) }
+                remaining.remove(file.name)
+                if (remaining.isEmpty()) retry = null
+                else if (workspace != null) retry = { downloadWorkspace(workspace, remaining.toList()) }
             }
             "Download completed · ${selected.size} file(s). Existing files kept; copies use (n)."
         }
     }
 
-    private fun startTransfer(progress: String, work: suspend () -> String) {
+    private fun startTransfer(progress: String, workspace: Boolean = false, work: suspend () -> String) {
         cancelled.set(false)
-        _state.update { it.copy(busy = true, canCancel = true, canRetry = false, progress = progress, error = null, message = null) }
+        _state.update { it.copy(busy = true, canCancel = true, canRetry = false, progress = progress, error = null, message = null, workspaceTransfer = workspace) }
         viewModelScope.launch {
             val activity = TransferActivityRegistry.begin()
             val result = try { runCatchingIo { work() } } finally {
@@ -470,7 +529,7 @@ class FileTransferViewModel(application: Application) : AndroidViewModel(applica
             }
             result.onSuccess { message ->
                 _state.update { it.copy(busy = false, canCancel = false, progress = null, message = message) }
-                refresh()
+                if (workspace) refreshPhoneFiles() else refresh()
             }.onFailure { error ->
                 finishWithError(error)
                 refreshPhoneFiles()

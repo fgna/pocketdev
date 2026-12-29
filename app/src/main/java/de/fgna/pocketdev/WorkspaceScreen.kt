@@ -97,6 +97,9 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import de.fgna.pocketdev.ui.StaysOpen
+import de.fgna.pocketdev.transfer.FileTransferState
+import de.fgna.pocketdev.transfer.WorkspaceListing
+import de.fgna.pocketdev.transfer.WorkspaceDownloads
 
 /** The output fills the page. What is used often stays at the bottom, the rest is in the menu. */
 @Composable
@@ -139,6 +142,10 @@ internal fun WorkspaceScreen(
     onRefreshGitKey: () -> Unit,
     onIssueDraft: () -> Unit,
     onPrepare: (String, String) -> Unit = { _, _ -> },
+    transferState: FileTransferState = FileTransferState(),
+    onWorkspaceDownload: (WorkspaceListing, Set<String>) -> Unit = { _, _ -> },
+    onCancelTransfer: () -> Unit = {},
+    onRetryTransfer: () -> Unit = {},
     onStartWebPreview: (String) -> Unit = {},
     onPreviewUrl: (String) -> Unit = {},
     onStopWebPreview: () -> Unit = {},
@@ -461,6 +468,9 @@ internal fun WorkspaceScreen(
                     artifact.problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
                 }
             }
+            val session = state.commandSessionId?.let { state.sessions[it] }
+            WorkspaceDownloads(session?.workspaceListing, session?.workspaceListingError, transferState,
+                onWorkspaceDownload, onCancelTransfer, onRetryTransfer)
             WebPreviewControls(state.webPreview, project?.id, canConnect, onStartWebPreview, onStopWebPreview)
             Output(state, visibleOutput, onCopy, onIssueDraft,
                 onPreviewUrl = if (project != null && canConnect && !state.webPreview.busy) ({ url -> selectedPreviewUrl = url }) else null,

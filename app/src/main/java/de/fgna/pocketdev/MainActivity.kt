@@ -4,6 +4,8 @@ import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import de.fgna.pocketdev.transfer.FileTransferViewModel
 import androidx.compose.runtime.rememberCoroutineScope
 import de.fgna.pocketdev.nightshift.Agent
 import de.fgna.pocketdev.nightshift.AgentModels
@@ -94,10 +96,27 @@ fun PocketDevApp(
     onSelectApp: (projectId: String, path: String) -> Unit = { _, _ -> },
     onStop: () -> Unit = {},
     onPrepare: (String, String) -> Unit = { _, _ -> },
+    transfers: FileTransferViewModel = viewModel(),
 ) {
     val state by vm.state.collectAsState()
     val branches by vm.branches.state.collectAsState()
     val context = LocalContext.current
+    val transferState by transfers.state.collectAsState()
+    val chooseWorkspaceFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri == null) transfers.cancelWorkspaceFolderChoice()
+        else runCatching {
+            context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }.onSuccess { transfers.chooseWorkspaceFolder(uri) }.onFailure {
+            transfers.cancelWorkspaceFolderChoice()
+            transfers.reportPhoneFolderError("Could not keep access to this folder: ${it.message}")
+        }
+    }
+    LaunchedEffect(transferState.choosePhoneFolder) {
+        if (transferState.choosePhoneFolder) {
+            transfers.phoneFolderAsked()
+            chooseWorkspaceFolder.launch(null)
+        }
+    }
     var issueDraft by remember(state.project?.id, state.project?.provider, state.project?.githubRepository, state.repositories) { mutableStateOf<DiagnosticIssueDraft?>(null) }
     val scope = rememberCoroutineScope()
     var pendingNetworkAction by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -232,6 +251,12 @@ fun PocketDevApp(
                 onPreviewUrl = { url -> state.project?.id?.let { id -> withLanPermission { vm.startWebPreview(id, url = url) } } },
                 onStopWebPreview = vm::stopWebPreview,
                 onPrepare = onPrepare,
+                transferState = transferState,
+                onWorkspaceDownload = { listing, names ->
+                    withLanPermission { transfers.requestWorkspaceDownload(listing, names) }
+                },
+                onCancelTransfer = transfers::cancelTransfer,
+                onRetryTransfer = transfers::retryTransfer,
                 onBranches = { withLanPermission { vm.openBranches() } },
                 state = state,
                 onTestSsh = { withLanPermission { vm.testSsh() } },
