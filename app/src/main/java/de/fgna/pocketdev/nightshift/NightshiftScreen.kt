@@ -343,7 +343,7 @@ private fun RunCard(board: NightshiftBoard, acting: Boolean, mayStandOut: Boolea
                 Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("The change is merged. This part needs your own account or device:")
                     steps.steps.forEach { SelectionContainer { Text("• $it") } }
-                    QuietButton(onClick = { open(context, steps.url) }) { Text("Open pull request") }
+                    QuietButton(onClick = { open(context, steps.url) }) { Text(if (steps.pull != null) "Open pull request" else "Open on GitHub") }
                 }
             },
             confirmButton = { QuietButton(enabled = !acting, onClick = { left = null; vm.stepsDone(steps) }) { Text("Done") } },
