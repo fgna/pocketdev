@@ -277,6 +277,7 @@ fun PocketDevApp(
                 onProjectAction = runProjectAction,
                 onGetApk = { withLanPermission { vm.getApk() } },
                 onUpdateServer = { withLanPermission { vm.updateServer() } },
+                onRestartServer = { if (vm.prepareServerRestart()) runWithLanPermission() },
                 onTests = { withLanPermission { vm.openTests() } },
                 overview = overview,
                 onRefreshStatus = onRefreshStatus,

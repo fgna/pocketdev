@@ -313,6 +313,15 @@ class ProjectOverviewTest {
         assertEquals(listOf(true, true), found())
     }
 
+    /** #471 */
+    @Test fun aRestartScriptIsFoundInTheCheckoutItself() {
+        prepare()
+        fun found() = listOf("bash", "dash").map { ProjectProbeScript.probe(ProjectProbeScript.reports(run(ProjectProbeScript.build(listOf(ProjectProbeScript.Request("id", app.path, false, "", null))), it)).getValue("id")).restartScript }
+        assertEquals(listOf(false, false), found())
+        git("mkdir .pocketdev; echo true > .pocketdev/server-restart.sh")
+        assertEquals(listOf(true, true), found())
+    }
+
     @Test fun aServerPartAndAnAppAreComparedByWhatChanged() {
         prepare()
         git("mkdir android; echo one > android/app; git add .; git commit -q -m app; git push -q")

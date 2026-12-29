@@ -17,6 +17,9 @@ class ServerUpdateRunner(
         /** A repository can bring its own command. */
         const val SCRIPT = ".pocketdev/server-update.sh"
         const val SCRIPT_COMMAND = "bash $SCRIPT"
+        /** Restarts the server part as it is. It is only run on request. */
+        const val RESTART = ".pocketdev/server-restart.sh"
+        const val RESTART_COMMAND = "bash $RESTART"
     }
 
     suspend fun run() {
