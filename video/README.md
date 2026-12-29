@@ -1,6 +1,6 @@
 # How-to video
 
-Makes the English video about PocketDev: portrait for phones, about 70 seconds. The app in it is the real one with sample data; the sequences are re-enacted. Nothing here belongs to the app or its tests, and the finished video is not in the repository.
+Makes the English video about PocketDev: portrait for phones, about 80 seconds. The app in it is the real one with sample data; the sequences are re-enacted. Nothing here belongs to the app or its tests, and the finished video is not in the repository.
 
 ```bash
 pip install kokoro-onnx==0.7.0 soundfile scipy   # in a virtual environment
