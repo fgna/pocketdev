@@ -46,6 +46,8 @@ data class ProjectProbe(
     val appEdits: String? = null,
     /** Main brings a script that updates the part on the server. */
     val serverScript: Boolean = false,
+    /** The checkout itself brings a script that restarts the part on the server. */
+    val restartScript: Boolean = false,
     /** What changed since the commits of interest. A commit that the repository does not have is missing. */
     val since: Map<String, Since> = emptyMap(),
     /** Merged PRs associated with commits in HEAD..upstream, resolved by the signed-in server tool. */
@@ -216,6 +218,7 @@ internal object ProjectProbeScript {
           pocketdev_incoming "@2" "@upstream" "@main"
           pocketdev_own "@upstream" "@main" "@2"
           if git cat-file -e "@upstream:./${ServerUpdateRunner.SCRIPT}" 2>/dev/null; then echo serverscript:yes; fi
+          if [ -f "${ServerUpdateRunner.RESTART}" ]; then echo restartscript:yes; fi
           edited="@(git status --porcelain 2>/dev/null | head -n 2)"
           if [ -n "@edited" ]; then
             echo dirty:yes
@@ -276,7 +279,7 @@ internal object ProjectProbeScript {
             apks = ApkWorkflowScripts.parseApks(report), androidPlugin = values["android"]?.let { it == "yes" },
             scriptApp = values["script"]?.let { ScriptApp(it, values["scripttest"].orEmpty(), values["scriptapk"].orEmpty()) },
             pullRequests = numbers("counts")?.get(0), issues = numbers("counts")?.get(1),
-            appFolder = values["appfolder"].orEmpty(), appEdits = values["appedits"]?.ifBlank { null }, serverScript = "serverscript" in values,
+            appFolder = values["appfolder"].orEmpty(), appEdits = values["appedits"]?.ifBlank { null }, serverScript = "serverscript" in values, restartScript = "restartscript" in values,
             since = report.lines().filter { it.startsWith("since:") }.mapNotNull { line ->
                 val fields = line.removePrefix("since:").trim().split(' ')
                 val missing = fields.getOrNull(1)?.toIntOrNull() ?: return@mapNotNull null

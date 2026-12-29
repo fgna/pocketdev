@@ -92,6 +92,7 @@ import de.fgna.pocketdev.ui.PocketDevTabs
 import de.fgna.pocketdev.ui.QuietButton
 import de.fgna.pocketdev.ui.SuggestedButton
 import de.fgna.pocketdev.workflow.StageStatus
+import de.fgna.pocketdev.workflow.ServerUpdateRunner
 import java.io.File
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.delay
@@ -119,6 +120,7 @@ internal fun WorkspaceScreen(
     onProjectAction: (String) -> Unit,
     onGetApk: () -> Unit,
     onUpdateServer: () -> Unit,
+    onRestartServer: () -> Unit,
     onTests: () -> Unit,
     overview: List<ProjectOverview>,
     onRefreshStatus: (projectId: String) -> Unit,
@@ -226,6 +228,12 @@ internal fun WorkspaceScreen(
     var pendingAction by remember(project?.id, project?.actionProfileId, project?.customActions, project?.actionOrder, state.actionProfiles) { mutableStateOf<ActionDefinition?>(null) }
     val startGetApk = { if (recovery == null && steps.any { it.requiresConfirmation }) confirmGetApk = true else onGetApk() }
     val startAction = { action: ActionDefinition -> if (action.requiresConfirmation) pendingAction = action else onProjectAction(action.id) }
+    var confirmRestart by remember(project?.id) { mutableStateOf(false) }
+    if (confirmRestart && profile != null && project != null) ConfirmRun(
+        "Restart server",
+        "${profile.username}@${profile.host}\n${state.projects.firstOrNull { it.id == project.id }?.remotePath ?: project.remotePath}\n\n${ServerUpdateRunner.RESTART_COMMAND}\n\nThe service is away until this has finished.",
+        !busy, { confirmRestart = false }, onRestartServer,
+    )
     if (confirmGetApk && profile != null) ConfirmRun("Get APK", "${profile.description}\n\n${steps.joinToString("\n") { it.command }}", !busy, { confirmGetApk = false }, onGetApk)
     pendingAction?.let { action ->
         if (profile != null && project != null) ConfirmRun(
@@ -307,6 +315,7 @@ internal fun WorkspaceScreen(
                                 steps.forEach { action -> entry(action.label, !busy) { startAction(action) } }
                                 if (android && noAppFound) entry("Get APK", canConnect && !busy, startGetApk)
                                 if (android) entry("Download existing APK", canConnect && !busy, onDownloadArtifact)
+                                if (status?.steps?.restart == true) entry("Restart server", canConnect && !busy) { confirmRestart = true }
                                 line()
                                 entry("Checks before merge", true) { onChecks(project.id) }
                                 entry("Owner checks", true) { onAcceptance(project.id) }

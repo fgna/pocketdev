@@ -1395,6 +1395,12 @@ class PocketDevViewModel(
         launchWorkflow(target, ApkWorkflow.serverUpdate(), keepsApk = true) { runner.run() }
     }
 
+    /** Restarts the part on the server from the checkout as it is. Nothing is pulled and no other version is remembered. */
+    fun prepareServerRestart(): Boolean {
+        val target = apkTarget(anyProject = true) ?: return false
+        return free(target) && prepareProjectHome(ServerUpdateRunner.RESTART_COMMAND)
+    }
+
     fun updateServerFor(projectId: String) {
         selectProject(projectId)
         updateServer()
