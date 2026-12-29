@@ -2,7 +2,9 @@ PocketDev is a Git-native, mobile-first workflow tool for AI-assisted software d
 
 It connects directly over SSH, so you can work with external coding agents such as Codex or Claude Code through the terminal when installed on your server. PocketDev does not embed an AI agent or require an AI subscription. You can switch between saved projects, run Git/test/build commands with streaming output, stop long-running commands, retrieve APK artifacts, move files between phone and server, and prepare a reviewable GitHub or Forgejo issue draft after a failed command.
 
-PocketDev does not require a custom server daemon. It is intended for development machines you already control and uses pinned SSH host keys. APK retrieval verifies the server-side SHA-256 digest before installation.
+PocketDev works without any custom server daemon. Its optional, experimental Nightshift feature lets you queue and monitor coding agents on your own server. PocketDev can install the bundled open-source Nightshift component over SSH when requested; coding agents and their accounts are separate.
+
+It is intended for development machines you already control and uses pinned SSH host keys. APK retrieval verifies the server-side SHA-256 digest before installation.
 
 Key features include:
 * overview of all projects: what is new, not built or not installed yet
