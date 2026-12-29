@@ -178,6 +178,9 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
 
     fun dismiss(item: BoardItem) = act("/api/dismiss", item.json(), "#${item.number} is dismissed.")
 
+    /** Nightshift forgets what was left to do after this merge. The merged item stays as it is. */
+    fun stepsDone(steps: OwnerSteps) = act("/api/dismiss", JSONObject().put("repo", steps.repository).put("number", steps.number), "#${steps.pull} is done.")
+
     fun dismissAll(items: List<BoardItem>) {
         val waiting = items.filter { it.column == Column.QUEUED }
         if (waiting.isEmpty()) return

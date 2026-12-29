@@ -25,7 +25,7 @@ The [README](../README.md) gives the overview and shows the way [from an issue t
 | Topic | |
 |---|---|
 | [Checks before merge](checks-before-merge.md) | Merge a pull request only with proof for its commits |
-| [Owner checks](owner-checks.md) | Go through acceptance issues on the phone |
+| [Owner checks](owner-checks.md) | Answer whether finished features are what you wanted |
 | [Emulator tests](emulator-tests.md) | Run Android emulator tests, also those of PocketDev |
 | [Nightshift](nightshift.md) | Follow and control coding agents (optional) |
 | [Progress of Codex jobs](codex-progress.md) | What `codex exec --json` shows |

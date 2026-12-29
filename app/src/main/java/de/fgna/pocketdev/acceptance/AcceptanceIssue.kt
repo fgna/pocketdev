@@ -4,7 +4,7 @@ import com.google.gson.JsonParser
 import de.fgna.pocketdev.diagnostics.DiagnosticDraftBuilder
 import de.fgna.pocketdev.diagnostics.DiagnosticIssueDraft
 
-/** One open check in an acceptance issue. [section] and [line] are exactly as in the issue, to find it again. */
+/** One open question in the record [issue], a closed issue or a merged pull request. [section] and [line] are exactly as in the issue, to find it again. */
 data class AcceptanceItem(
     val issue: Int,
     val section: String,
@@ -20,23 +20,47 @@ data class AcceptanceItem(
     /** The id of the automated check that covers this, if the issue names one. */
     val coveredBy get() = Regex("""(?i)\bcovered by check\s+`?([A-Za-z0-9._-]+)`?""").find(line)?.groupValues?.get(1)?.trimEnd('.')
 
-    /** Pull requests and issues that this check belongs to. */
-    val references get() = Regex("""#(\d+)""").findAll("$section\n$line\n$evidence").map { it.groupValues[1].toInt() }.toSet()
+    /** Pull requests and issues that this check belongs to, its record included. */
+    val references get() = Regex("""#(\d+)""").findAll("$section\n$line\n$evidence").map { it.groupValues[1].toInt() }.toSet() + issue
 }
 
-/** An issue with open checks. Its title starts with "Acceptance:" or with a tag such as "[MVP Acceptance]". */
+/**
+ * A finished delivery with something to ask its owner: a completed issue or a merged pull request with the section
+ * "Owner question". Open issues are work for the board and never ask anything here.
+ */
 data class AcceptanceIssue(val number: Int, val title: String, val items: List<AcceptanceItem>) {
     companion object {
-        private val name = Regex("""(?i)^\s*(acceptance\s*:|\[[^\]]*\bacceptance\b[^\]]*])""")
+        const val SECTION = "Owner question"
+        private val section = Regex("""(?i)^#+ +$SECTION\s*$""")
+
+        /** The last list from before questions stayed with their delivery. Its five questions were never answered. */
+        const val OLD_LIST = 171
+        const val OLD_LIST_REPOSITORY = "fgna/pocketdev"
+
         private val task = Regex("""^[-*] \[ ] (.+)$""")
 
-        fun parse(json: String): List<AcceptanceIssue> = JsonParser.parseString(json).asJsonArray.map { it.asJsonObject }
-            .filter { name.containsMatchIn(it.get("title").asString) }
-            .map { issue ->
-                val number = issue.get("number").asInt
-                AcceptanceIssue(number, issue.get("title").asString, items(number, issue.get("body")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()))
+        /** Anyone can write into a public repository, so the author counts. */
+        private val trusted = setOf("OWNER", "MEMBER", "COLLABORATOR")
+
+        fun parse(json: String, repository: String): List<AcceptanceIssue> = JsonParser.parseString(json).asJsonArray.map { it.asJsonObject }
+            .mapNotNull { record ->
+                fun text(name: String) = record.get(name)?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
+                val number = record.get("number").asInt
+                val old = number == OLD_LIST && repository.equals(OLD_LIST_REPOSITORY, ignoreCase = true) && text("state") == "closed"
+                val delivered = text("state") == "closed" && if (record.get("pr")?.asBoolean == true) text("merged").isNotEmpty() else text("state_reason") != "not_planned"
+                if (!delivered && !old || text("author_association") !in trusted) return@mapNotNull null
+                AcceptanceIssue(number, text("title"), if (old) items(number, text("body")) else listOfNotNull(question(number, text("body"))))
             }
-            .filter { it.items.isNotEmpty() }.sortedByDescending { it.number }
+            .filter { it.items.isNotEmpty() }.distinctBy { it.number }.sortedByDescending { it.number }
+
+        /** One question for each delivery. A ticked one is answered; a second one is not asked. */
+        private fun question(record: Int, body: String): AcceptanceItem? {
+            val lines = body.lines().map { it.removeSuffix("\r") }
+            val start = lines.indexOfFirst(section::matches)
+            if (start < 0) return null
+            val first = lines.drop(start + 1).takeWhile { !it.startsWith("#") }.firstOrNull { Regex("""^[-*] \[[ xX]] .*""").matches(it) } ?: return null
+            return items(record, body).firstOrNull { it.section == lines[start] && it.line == first }
+        }
 
         fun items(issue: Int, body: String): List<AcceptanceItem> {
             val lines = body.lines().map { it.removeSuffix("\r") }
@@ -98,17 +122,21 @@ data class AcceptanceSession(val id: String, val version: TestedVersion, val ans
 
     /** A new issue for a failed check. Only what the register and the owner's note say, never logs or output. */
     fun defect(answer: Answer) = DiagnosticIssueDraft(
-        title = "Owner check failed: ${answer.item.title.ifEmpty { answer.item.text.lineSequence().first() }.take(100)}",
+        title = "Not as intended: ${answer.item.title.ifEmpty { answer.item.text.lineSequence().first() }.take(100)}",
         body = buildString {
-            appendLine("Found while checking #${answer.item.issue} with: ${version.label}")
+            appendLine("Asked in #${answer.item.issue}, tested with: ${version.label}")
             appendLine()
-            appendLine("## Check")
+            appendLine("## What was expected")
             appendLine()
             appendLine(answer.item.line.removeRange(0, 6))
             appendLine()
             appendLine("## What happened")
             appendLine()
             appendLine(DiagnosticDraftBuilder.redact(answer.note.trim()).ifEmpty { "(please describe)" })
+            appendLine()
+            appendLine("## Acceptance criteria")
+            appendLine()
+            appendLine("- [ ] It works as expected above, and a test covers it.")
         }.trim(),
     )
 

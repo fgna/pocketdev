@@ -250,7 +250,7 @@ class NightshiftTest {
                     val state by model.state.collectAsState()
                     de.fgna.pocketdev.ui.PocketDevTheme {
                         androidx.compose.runtime.CompositionLocalProvider(de.fgna.pocketdev.ui.LocalNightshiftShown provides true) {
-                            NightshiftScreen(model, state, emptyList(), {}, {})
+                            NightshiftScreen(model, state, emptyList(), {})
                         }
                     }
                 } }
@@ -330,7 +330,7 @@ class NightshiftTest {
         ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
             scenario.onActivity { it.setContent { de.fgna.pocketdev.ui.PocketDevTheme {
                 androidx.compose.runtime.CompositionLocalProvider(de.fgna.pocketdev.ui.LocalNightshiftShown provides true) {
-                    NightshiftScreen(model, NightshiftState(enabled = true, board = board), emptyList(), {}, {})
+                    NightshiftScreen(model, NightshiftState(enabled = true, board = board), emptyList(), {})
                 }
             } } }
             val list = compose.onNode(hasScrollToIndexAction())
@@ -558,17 +558,17 @@ class NightshiftTest {
     fun idleRunKeepsIssueTabsVisibleAndDetailsOneTapAway() = FakeBoard().use { fake ->
         val model = NightshiftViewModel(app)
         val board = NightshiftBoard.parse(fake.state(), "Last run output").copy(
-            nightly = "23:00", ownerSteps = listOf(OwnerSteps("example/weather-app", 12, 2)),
+            nightly = "23:00", ownerSteps = listOf(OwnerSteps("example/weather-app", 12, 14, listOf("Register the app", "Add the key"))),
             weeks = listOf(de.fgna.pocketdev.nightshift.Results("Week 52", 8, 5, 0.6, 3.2)),
         )
         ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
             scenario.onActivity { it.setContent { de.fgna.pocketdev.ui.PocketDevTheme {
                 androidx.compose.runtime.CompositionLocalProvider(de.fgna.pocketdev.ui.LocalNightshiftShown provides true) {
-                    NightshiftScreen(model, NightshiftState(enabled = true, board = board), listOf("example/weather-app"), {}, {})
+                    NightshiftScreen(model, NightshiftState(enabled = true, board = board), listOf("example/weather-app"), {})
                 }
             } } }
             compose.onNodeWithText("Open 1").assertIsDisplayed()
-            compose.onNodeWithText("Left for you in weather-app: 2 steps").assertIsDisplayed()
+            compose.onNodeWithText("Left for you in weather-app #14: 2 steps").assertIsDisplayed()
             compose.onNodeWithText("Last 24 h: 2 merged, 1 stopped").assertDoesNotExist()
             compose.onNodeWithText("Agents are chosen automatically").assertDoesNotExist()
             compose.onNodeWithText("Limits: enough left").assertHasClickAction()
@@ -597,7 +597,7 @@ class NightshiftTest {
             scenario.onActivity { it.setContent { de.fgna.pocketdev.ui.PocketDevTheme {
                 background = androidx.compose.material3.MaterialTheme.colorScheme.background
                 androidx.compose.runtime.CompositionLocalProvider(de.fgna.pocketdev.ui.LocalNightshiftShown provides true) {
-                    NightshiftScreen(model, NightshiftState(board = board), emptyList(), {}, {})
+                    NightshiftScreen(model, NightshiftState(board = board), emptyList(), {})
                 }
             } } }
             fun contrast(color: Color): Float {
@@ -637,7 +637,7 @@ class NightshiftTest {
         ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
             scenario.onActivity { it.setContent { de.fgna.pocketdev.ui.PocketDevTheme {
                 androidx.compose.runtime.CompositionLocalProvider(de.fgna.pocketdev.ui.LocalNightshiftShown provides true) {
-                    NightshiftScreen(model, state, emptyList(), {}, {})
+                    NightshiftScreen(model, state, emptyList(), {})
                 }
             } } }
             for (active in listOf(true, false)) {
@@ -670,7 +670,7 @@ class NightshiftTest {
         ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
             scenario.onActivity { it.setContent { de.fgna.pocketdev.ui.PocketDevTheme {
                 androidx.compose.runtime.CompositionLocalProvider(de.fgna.pocketdev.ui.LocalNightshiftShown provides true) {
-                    NightshiftScreen(model, state, emptyList(), {}, {})
+                    NightshiftScreen(model, state, emptyList(), {})
                 }
             } } }
             compose.onNodeWithText("Current run log").performScrollTo().assertIsEnabled().performClick()
@@ -697,7 +697,7 @@ class NightshiftTest {
         var state by androidx.compose.runtime.mutableStateOf(NightshiftState(enabled = true, board = NightshiftBoard.parse(fake.state(), "")))
         val model = NightshiftViewModel(app)
         ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
-            scenario.onActivity { it.setContent { de.fgna.pocketdev.ui.PocketDevTheme { androidx.compose.runtime.CompositionLocalProvider(de.fgna.pocketdev.ui.LocalNightshiftShown provides true) { NightshiftScreen(model, state, emptyList(), {}, {}) } } } }
+            scenario.onActivity { it.setContent { de.fgna.pocketdev.ui.PocketDevTheme { androidx.compose.runtime.CompositionLocalProvider(de.fgna.pocketdev.ui.LocalNightshiftShown provides true) { NightshiftScreen(model, state, emptyList(), {}) } } } }
             compose.onNodeWithText("Working on 2 issues").assertIsDisplayed()
             compose.onNodeWithText("example/weather-app #7: Add forecasts").assertIsDisplayed().performClick()
             scenario.onActivity { assertEquals("https://github.com/example/weather-app/pull/17", Shadows.shadowOf(it).nextStartedActivity.dataString) }
@@ -730,7 +730,7 @@ class NightshiftTest {
         var state by androidx.compose.runtime.mutableStateOf(NightshiftState(enabled = true, board = NightshiftBoard.parse(fake.state(), "")))
         val model = NightshiftViewModel(app)
         ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
-            scenario.onActivity { it.setContent { de.fgna.pocketdev.ui.PocketDevTheme { androidx.compose.runtime.CompositionLocalProvider(de.fgna.pocketdev.ui.LocalNightshiftShown provides true) { NightshiftScreen(model, state, emptyList(), {}, {}) } } } }
+            scenario.onActivity { it.setContent { de.fgna.pocketdev.ui.PocketDevTheme { androidx.compose.runtime.CompositionLocalProvider(de.fgna.pocketdev.ui.LocalNightshiftShown provides true) { NightshiftScreen(model, state, emptyList(), {}) } } } }
             compose.onNodeWithText("Limits: Codex, week 14 % left").assertIsDisplayed()
             fake.codexUsed = 100.0
             state = state.copy(board = NightshiftBoard.parse(fake.state(), "Started nightshift.service\ncodex: Login missing or expired"))
@@ -749,7 +749,7 @@ class NightshiftTest {
         fake.active = true
         var state by androidx.compose.runtime.mutableStateOf(NightshiftState(enabled = true, board = NightshiftBoard.parse(fake.state(), "")))
         ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
-            scenario.onActivity { it.setContent { de.fgna.pocketdev.ui.PocketDevTheme { androidx.compose.runtime.CompositionLocalProvider(de.fgna.pocketdev.ui.LocalNightshiftShown provides true) { NightshiftScreen(model, state, emptyList(), {}, {}) } } } }
+            scenario.onActivity { it.setContent { de.fgna.pocketdev.ui.PocketDevTheme { androidx.compose.runtime.CompositionLocalProvider(de.fgna.pocketdev.ui.LocalNightshiftShown provides true) { NightshiftScreen(model, state, emptyList(), {}) } } } }
             fun assertOrder(vararg labels: String) {
                 val bounds = labels.map { compose.onNodeWithText(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot }
                 labels.toList().zipWithNext().forEachIndexed { index, (before, after) ->
@@ -1444,9 +1444,8 @@ class NightshiftTest {
     @Test fun theNextStepOfAnInstallationIsOffered() {
         val model = NightshiftViewModel(app)
         var state by androidx.compose.runtime.mutableStateOf(NightshiftState(enabled = true, setup = NightshiftSetup.MISSING, version = "new"))
-        var opened: OwnerSteps? = null
         ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
-            scenario.onActivity { it.setContent { de.fgna.pocketdev.ui.PocketDevTheme { androidx.compose.runtime.CompositionLocalProvider(de.fgna.pocketdev.ui.LocalNightshiftShown provides true) { NightshiftScreen(model, state, listOf("example/weather-app"), {}) { opened = it } } } } }
+            scenario.onActivity { it.setContent { de.fgna.pocketdev.ui.PocketDevTheme { androidx.compose.runtime.CompositionLocalProvider(de.fgna.pocketdev.ui.LocalNightshiftShown provides true) { NightshiftScreen(model, state, listOf("example/weather-app"), {}) } } } }
             fun button(text: String) = compose.onNode(hasText(text) and hasClickAction())
             button("Install Nightshift").assert(SemanticsMatcher.expectValue(SuggestedKey, true))
             screenshot(scenario, "nightshift-install")
@@ -1454,15 +1453,18 @@ class NightshiftTest {
             button("Choose repositories").performClick()
             compose.onNodeWithContentDescription("Add example/weather-app").assertExists()
         }
-        // With a board, steps that are left for the owner lead to the owner checks.
+        // With a board, steps that are left for the owner are shown until they are done.
         FakeBoard().use { fake ->
-            val steps = JSONArray().put(JSONObject().put("repo", "example/weather-app").put("number", 12).put("count", 2))
+            val steps = JSONArray().put(JSONObject().put("repo", "example/weather-app").put("number", 12).put("pull", 14).put("steps", JSONArray(listOf("Register the app", "Add the key"))))
             state = NightshiftState(enabled = true, board = NightshiftBoard.parse(fake.state().put("steps", steps), ""))
             ActivityScenario.launch(androidx.activity.ComponentActivity::class.java).use { scenario ->
-                scenario.onActivity { it.setContent { de.fgna.pocketdev.ui.PocketDevTheme { androidx.compose.runtime.CompositionLocalProvider(de.fgna.pocketdev.ui.LocalNightshiftShown provides true) { NightshiftScreen(model, state, emptyList(), {}) { found -> opened = found } } } } }
-                compose.onNode(hasText("Left for you in weather-app: 2 steps") and hasClickAction()).performScrollTo().performClick()
+                scenario.onActivity { it.setContent { de.fgna.pocketdev.ui.PocketDevTheme { androidx.compose.runtime.CompositionLocalProvider(de.fgna.pocketdev.ui.LocalNightshiftShown provides true) { NightshiftScreen(model, state, emptyList(), {}) } } } }
+                compose.onNode(hasText("Left for you in weather-app #14: 2 steps") and hasClickAction()).performScrollTo().performClick()
                 screenshot(scenario, "nightshift-steps")
-                assertEquals(OwnerSteps("example/weather-app", 12, 2), opened)
+                compose.onNodeWithText("• Add the key").assertExists()
+                for (action in listOf("Open pull request", "Done")) compose.onNodeWithText(action).assertExists()
+                compose.onNodeWithText("Later").performClick()
+                compose.onNodeWithText("Done").assertDoesNotExist()
             }
         }
     }
@@ -1732,10 +1734,10 @@ class NightshiftTest {
         FakeBoard().use { fake ->
             assertEquals(emptyList<Any>(), NightshiftBoard.parse(fake.state(), "").ownerSteps)
             val state = fake.state().put("steps", JSONArray()
-                .put(JSONObject().put("repo", "example/weather-app").put("number", 12).put("count", 1))
-                .put(JSONObject().put("repo", "example/notes").put("number", 3).put("count", 2)))
+                .put(JSONObject().put("repo", "example/weather-app").put("number", 12).put("pull", 14).put("steps", JSONArray(listOf("Register the app"))))
+                .put(JSONObject().put("repo", "example/notes").put("number", 3).put("pull", 3).put("steps", JSONArray())))
             val found = NightshiftBoard.parse(state, "").ownerSteps
-            assertEquals(listOf("Left for you in weather-app: 1 step", "Left for you in notes: 2 steps"), found.map { it.inWords })
+            assertEquals(listOf("Left for you in weather-app #14: 1 step", "Left for you in notes #3"), found.map { it.inWords })
             assertEquals(listOf(12, 3), found.map { it.number })
         }
     }
@@ -1836,7 +1838,7 @@ class NightshiftTest {
                     val state by model.state.collectAsState()
                     de.fgna.pocketdev.ui.PocketDevTheme {
                         androidx.compose.runtime.CompositionLocalProvider(de.fgna.pocketdev.ui.LocalNightshiftShown provides true) {
-                            NightshiftScreen(model, state, listOf("example/island-game"), {}, {})
+                            NightshiftScreen(model, state, listOf("example/island-game"), {})
                         }
                     }
                 } }
@@ -1874,7 +1876,7 @@ class NightshiftTest {
                     val state by model.state.collectAsState()
                     de.fgna.pocketdev.ui.PocketDevTheme {
                         androidx.compose.runtime.CompositionLocalProvider(de.fgna.pocketdev.ui.LocalNightshiftShown provides true) {
-                            NightshiftScreen(model, state, emptyList(), {}, {})
+                            NightshiftScreen(model, state, emptyList(), {})
                         }
                     }
                 } }

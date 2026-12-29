@@ -74,9 +74,10 @@ class GitHub:
     def open_items(self, slug: str) -> list[dict]:
         return self.pages(f"repos/{slug}/issues?state=open&sort=updated")
 
-    def closed_items(self, slug: str, label: str) -> list[dict]:
-        """The 30 most recent ones are enough for an overview."""
-        return self.api("GET", f"repos/{slug}/issues?state=closed&sort=updated&per_page=30&labels={quote(label)}")
+    def closed_items(self, slug: str, label: str, every: bool = False) -> list[dict]:
+        """The 30 most recent ones are enough for an overview, but not for what still has to be done."""
+        path = f"repos/{slug}/issues?state=closed&sort=updated&labels={quote(label)}"
+        return self.pages(path) if every else self.api("GET", f"{path}&per_page=30")
 
     def contents(self, slug: str, path: str = ""):
         return self.api("GET", f"repos/{slug}/contents/{quote(path)}".rstrip("/"))
@@ -112,11 +113,6 @@ class GitHub:
 
     def comment(self, slug: str, number: int, body: str) -> None:
         self.api("POST", f"repos/{slug}/issues/{number}/comments", {"body": body})
-
-    def write_issue(self, slug: str, number: int | None, title: str, body: str) -> None:
-        """Change the text of an issue, or create it without a number."""
-        self.api("PATCH" if number else "POST", f"repos/{slug}/issues" + f"/{number}" * bool(number),
-                 {"title": title, "body": body})
 
     def add_label(self, slug: str, number: int, label: str) -> None:
         self.api("POST", f"repos/{slug}/issues/{number}/labels", {"labels": [label]})

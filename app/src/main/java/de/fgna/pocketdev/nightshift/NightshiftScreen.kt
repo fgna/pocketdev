@@ -85,7 +85,7 @@ import de.fgna.pocketdev.ui.StaysOpen
 private const val FOLLOW_MS = 15_000L
 
 @Composable
-internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, projects: List<String>, onNavigate: (String) -> Unit, onOwnerSteps: (OwnerSteps) -> Unit) {
+internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, projects: List<String>, onNavigate: (String) -> Unit) {
     val owner = LocalLifecycleOwner.current
     val context = LocalContext.current
     val active = state.board?.active == true
@@ -196,7 +196,7 @@ internal fun NightshiftScreen(vm: NightshiftViewModel, state: NightshiftState, p
                 item(key = "run") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Section("Run")
-                        RunCard(board, state.acting, mayStandOut = next == null && !needsModel && !state.outdated, vm, onNavigate, onOwnerSteps, onQueue = { queueing = true })
+                        RunCard(board, state.acting, mayStandOut = next == null && !needsModel && !state.outdated, vm, onNavigate, onQueue = { queueing = true })
                         RunSettings(board, state.acting, vm) { choosing = true }
                         Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                             lists.forEach { entry -> FilterChip(entry == selected, { column = entry }, { Text("${entry.label} ${shown.count { it.column == entry }}") }) }
@@ -248,7 +248,7 @@ private fun Line(text: String, expanded: Boolean? = null, enabled: Boolean = tru
 }
 
 @Composable
-private fun RunCard(board: NightshiftBoard, acting: Boolean, mayStandOut: Boolean, vm: NightshiftViewModel, onNavigate: (String) -> Unit, onOwnerSteps: (OwnerSteps) -> Unit, onQueue: () -> Unit) = Card {
+private fun RunCard(board: NightshiftBoard, acting: Boolean, mayStandOut: Boolean, vm: NightshiftViewModel, onNavigate: (String) -> Unit, onQueue: () -> Unit) = Card {
     val context = LocalContext.current
     var details by rememberSaveable { mutableStateOf<String?>(null) }
     val queued = board.count(Column.QUEUED)
@@ -334,7 +334,23 @@ private fun RunCard(board: NightshiftBoard, acting: Boolean, mayStandOut: Boolea
         },
         confirmButton = { QuietButton(onClick = { details = null }) { Text("Close") } },
     )
-    board.ownerSteps.forEach { steps -> Line(steps.inWords) { onOwnerSteps(steps) } }
+    var left by remember { mutableStateOf<OwnerSteps?>(null) }
+    left?.let { steps ->
+        AlertDialog(
+            onDismissRequest = { left = null },
+            title = { Text(steps.inWords) },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("The change is merged. This part needs your own account or device:")
+                    steps.steps.forEach { SelectionContainer { Text("• $it") } }
+                    QuietButton(onClick = { open(context, steps.url) }) { Text("Open pull request") }
+                }
+            },
+            confirmButton = { QuietButton(enabled = !acting, onClick = { left = null; vm.stepsDone(steps) }) { Text("Done") } },
+            dismissButton = { QuietButton(onClick = { left = null }) { Text("Later") } },
+        )
+    }
+    board.ownerSteps.forEach { steps -> Line(steps.inWords) { left = steps } }
     if (!board.needsWork) Line(if (board.candidates.isEmpty()) "Queue issues" else "Queue issues: ${board.readyCount} ready", onClick = onQueue)
 }
 

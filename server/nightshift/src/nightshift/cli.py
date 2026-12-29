@@ -26,7 +26,7 @@ from nightshift.config import OPENCODE
 from nightshift.control import watch_clock
 from nightshift.git import Git, GitError
 from nightshift.github import GitHub, GitHubError, has_label
-from nightshift.item import MARKER, WARNING, Item, Stop, clean, close_merged, effort_of, leave_steps
+from nightshift.item import MARKER, WARNING, Item, Stop, clean, close_merged, effort_of, left_for_owner
 from nightshift.quota import SHORT, WEEK, Quota
 from nightshift.repos import add, automerge, remove
 from nightshift.records import record, records, results
@@ -110,10 +110,8 @@ def process(cfg, gh, data: Path, quota: Quota, item: Item, begun: Future | None 
     echo(f"  {outcome}{': ' + reason if reason else ''}")
     try:
         if outcome == "merged":
-            left = "\nLeft for you:" + "".join(f"\n- {step}" for step in steps) + "\n" if steps else ""
-            gh.comment(slug, pull, f"**Nightshift merged this.** {item.checks}\n{left}{notes}\n\n{MARKER}")
-            close_merged(gh, cfg.label, slug, number, item.branch)
-            leave_steps(gh, slug, pull, steps)
+            gh.comment(slug, pull, f"**Nightshift merged this.** {item.checks}\n{left_for_owner(steps)}{notes}\n\n{MARKER}")
+            close_merged(gh, cfg.label, slug, number, item.branch, steps)
         elif outcome == "withdrawn" and pull and pull != number:
             gh.comment(slug, pull, f"**Nightshift stopped:** {reason} This PR stays as it is.\n\n{MARKER}")
         elif outcome == "stopped":

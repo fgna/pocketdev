@@ -136,36 +136,48 @@ def test_ready_item_is_merged_from_the_board_but_only_the_reviewed_commit(world)
 
 
 def steps(world):
-    return next((i for i in world.gh.items.values() if i["title"] == "Acceptance: steps left for you"), None)
+    for number in (7, 8):  # GitHub closes what a merged pull request closes
+        if number in world.gh.items and "nightshift-merged" in world.gh.labels(number):
+            world.gh.items[number].update(state="closed", state_reason="completed", closed_at="2026-01-01T00:00:00Z")
+    return make(world)[1].state(fresh=True)["steps"]
 
 
-def test_steps_for_the_owner_are_collected_and_nothing_waits_for_them(world):
+def test_steps_for_the_owner_stay_with_the_merged_change_until_they_are_done(world):
     for number in (7, 8):
         world.gh.add(number)
+    before = set(world.gh.items)
     first = "Done.\n- **OWNER:** Register the app, see #3 and @someone\nOWNER: Add the key\nOWNER: Third\nOWNER: Fourth"
     world.run(claude=[{**WRITE, "answer": first}, {"shell": "echo b > other", "answer": "OWNER: Sign in"}], codex=[APPROVE] * 2)
-    assert len(world.gh.merged) == 2 and world.gh.labels(7) == ["nightshift-merged"]
-    issue, body = steps(world), steps(world)["body"]
-    assert body.index("### From #100") < body.index("Register") < body.index("### From #101") < body.index("Sign in")
-    assert body.count("- [ ] ") == 4 and "Fourth" not in body and "#3" not in body and "@someone" not in body
+    assert len(world.gh.merged) == 2 and set(world.gh.labels(7)) == {"nightshift-merged", "nightshift-left"}
+    # Neither an acceptance register nor any other open issue is created, and nothing waits.
+    seven, eight = steps(world)
+    assert set(world.gh.items) == before and not world.gh.open_items("o/r")
+    assert (seven["number"], seven["pull"], len(seven["steps"])) == (7, 100, 3)
+    assert "Register the app" in seven["steps"][0] and "#3" not in seven["steps"][0] and "@someone" not in seven["steps"][0]
+    assert eight == {"repo": "o/r", "number": 8, "pull": 101, "steps": ["Sign in"]}
     assert any("Left for you:" in text and "Add the key" in text for n, text in world.gh.said if n == 100)
-    _, found = make(world)
-    assert found.state()["steps"] == [{"repo": "o/r", "number": issue["number"], "count": 4}]
-    issue["body"] = body.replace("[ ]", "[x]")
-    assert found.state(fresh=True)["steps"] == []
+    make(world)[1].dismiss("o/r", 7)
+    assert steps(world) == [eight] and world.gh.labels(7) == ["nightshift-merged"] and world.gh.items[7]["state"] == "closed"
+    with pytest.raises(ValueError, match="no longer stopped"):
+        make(world)[1].dismiss("o/r", 7)
 
 
-def test_without_steps_there_is_no_issue_and_an_issue_of_a_stranger_is_not_used(world):
+def test_no_step_is_lost_among_many_merges(world):
+    for number in range(1, 41):
+        world.gh.add(number)
+        world.gh.items[number].update(state="closed", state_reason="completed", closed_at="2026-01-01T00:00:00Z")
+        for label in ("nightshift-merged", "nightshift-left"):
+            world.gh.add_label("o/r", number, label)
+    assert [s["number"] for s in steps(world)] == list(range(1, 41))
+
+
+def test_an_older_register_and_changes_without_steps_are_left_alone(world):
+    world.gh.add(3, title="Acceptance: steps left for you", body="- [ ] Mine")
+    world.gh.remove_label("o/r", 3, "nightshift")
     world.gh.add(7)
     world.run(claude=[WRITE], codex=[APPROVE])
-    assert not steps(world)
-    world.gh.add(3, title="Acceptance: steps left for you", body="- [ ] Mine", login="stranger", association="NONE")
-    world.gh.remove_label("o/r", 3, "nightshift")
-    world.gh.add(8)
-    world.run(claude=[{"shell": "echo b > other", "answer": "OWNER: Sign in"}], codex=[APPROVE])
-    assert world.gh.items[3]["body"] == "- [ ] Mine"
-    _, found = make(world)
-    assert [s["count"] for s in found.state()["steps"]] == [1]
+    assert steps(world) == [] and world.gh.labels(7) == ["nightshift-merged"]
+    assert world.gh.items[3]["body"] == "- [ ] Mine" and world.gh.items[3]["state"] == "open"
 
 
 def test_steps_are_kept_until_the_owner_or_a_later_run_merges(world):
@@ -176,12 +188,13 @@ def test_steps_are_kept_until_the_owner_or_a_later_run_merges(world):
     assert not steps(world)
     world.gh.prs[100]["title"] = "Task"
     make(world)[1].merge("o/r", 7)
-    assert "### From #100\n- [ ] Step 7" in steps(world)["body"]
+    assert steps(world) == [{"repo": "o/r", "number": 7, "pull": 100, "steps": ["Step 7"]}]
+    assert any("Left for you:\n- Step 7" in text for n, text in world.gh.said if n == 100)
     world.repo = world.repo.replace("merge = false\n", "")
     world.gh.add_label("o/r", 8, "nightshift")
     world.gh.remove_label("o/r", 8, "nightshift-stopped")
     assert world.run(claude=[], codex=[APPROVE] * 2)["outcome"] == "merged"
-    assert "### From #101\n- [ ] Step 8" in steps(world)["body"]
+    assert [s["steps"] for s in steps(world)] == [["Step 7"], ["Step 8"]]
 
 
 def test_stopped_item_that_was_not_approved_cannot_be_merged(world):

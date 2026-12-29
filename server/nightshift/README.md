@@ -101,7 +101,7 @@ Only one thing blocks: **a check fails because of the change.** The agent then c
 | The reviewer finds something small, such as a rare edge case or a missing test for a detail | merged with a note |
 | The rules cannot be read | the configured `test` runs, with a note |
 
-If something is left that only you can do, such as registering the app with a service, Nightshift merges anyway and adds the step to the issue `Acceptance: steps left for you`. PocketDev shows it on the Nightshift page and under **Owner checks**.
+If something is left that only you can do, such as registering the app with a service, Nightshift merges anyway. The step is in a comment of the pull request, and the merged item gets the label `nightshift-left`, so that PocketDev shows it on the Nightshift page until you tap **Done**. No issue is created for it. An older issue `Acceptance: steps left for you` stays as it is; close it once its steps are done.
 
 If no check can pass on the default branch either, the item stops as before, because nothing would have been tested. `nightshift test` runs every check on the default branch and shows this beforehand.
 

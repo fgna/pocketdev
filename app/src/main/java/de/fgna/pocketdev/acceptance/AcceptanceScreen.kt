@@ -98,7 +98,7 @@ private fun IssueList(state: ProjectAcceptance, onOpen: (AcceptanceItem) -> Unit
         }
         QuietButton(onClick = onDiscard) { Text("Discard") }
     }
-    if (state.issues.isEmpty()) Text("No open checks. They come from open issues whose title starts with “Acceptance:”.")
+    if (state.issues.isEmpty()) Text("No open questions. A finished issue or merged pull request can ask one in its section “${AcceptanceIssue.SECTION}”.")
     state.issues.forEach { issue -> IssueCard(state, issue, onOpen, onReview) }
 }
 
