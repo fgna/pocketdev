@@ -261,6 +261,7 @@ internal fun WorkspaceScreen(
         }
     }
     LaunchedEffect(outputScroll, visibleOutput, execution.running, commandFailed, execution.startedAtMs) {
+        if (visibleOutput.isBlank() && !commandFailed) return@LaunchedEffect
         // Let this output be measured before using the end of the scroll range.
         withFrameNanos { }
         if (commandFailed || followingOutput && outputSelection.selectedTexts.isEmpty()) outputScroll.scrollTo(outputScroll.maxValue)

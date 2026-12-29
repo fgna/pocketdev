@@ -11,6 +11,10 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import de.fgna.pocketdev.overview.ProjectOverview
+import de.fgna.pocketdev.overview.ProjectSteps
+import de.fgna.pocketdev.overview.Step
+import de.fgna.pocketdev.overview.StepState
 import de.fgna.pocketdev.project.ProjectConfig
 import de.fgna.pocketdev.project.WorkspaceTab
 import de.fgna.pocketdev.project.WorkspaceTabSelection
@@ -36,25 +40,27 @@ class WorkspaceOutputFollowingTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private var command by mutableStateOf(CommandUiState(executedCommand = "check", running = true, startedAtMs = 1))
     private var copied: String? = null
+    private var workspaceOpen by mutableStateOf(true)
     private val scroll get() = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
     private fun range() = scroll.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
     private fun position() = range().value()
     private fun atEnd() = assertEquals(range().maxValue(), position(), 1f)
     private fun lines(end: Int) = (1..end).joinToString("\n") { "line $it" }
 
-    private fun show() = compose.setContent {
+    private fun show(overview: List<ProjectOverview> = emptyList(), branch: String? = null) = compose.setContent {
+        if (!workspaceOpen) return@setContent
         val project = ProjectConfig("example", "/srv/example", "true", "true", id = "project", actionProfileId = "android-gradle")
         val state = PocketDevState(
             project = project, projects = listOf(project), servers = listOf(SshProfile("192.0.2.10", username = "dev", hostKeySha256 = "SHA256:pinned")),
             connections = mapOf("default" to ServerConnection(hasSecret = true, sshStatus = ServiceStatus(CheckState.OK))),
             tabSelection = WorkspaceTabSelection(listOf(WorkspaceTab("tab", project.id)), "tab"),
-            sessions = mapOf("tab" to ProjectSessionState(command)),
+            sessions = mapOf("tab" to ProjectSessionState(command, gitBranch = branch)),
         )
         PocketDevTheme {
             WorkspaceScreen(
                 state = state, onTestSsh = {}, onTestForgejo = {}, onConfigure = {}, onNavigate = {}, tabsWithNews = emptyList(),
                 onChecks = {}, onAcceptance = {}, onSelectProject = {}, onOpenTab = {}, onCloseTab = {}, onRenameTab = { _, _ -> },
-                onProjectAction = {}, onGetApk = {}, onUpdateServer = {}, onTests = {}, overview = emptyList(), onRefreshStatus = {},
+                onProjectAction = {}, onGetApk = {}, onUpdateServer = {}, onTests = {}, overview = overview, onRefreshStatus = {},
                 onSelectApp = { _, _ -> }, onUseWithoutAndroid = {}, onSetUpGodot = {}, onFixWrapper = {}, onDownloadArtifact = {}, onOpenArtifact = {}, onCommandChange = {},
                 onCommandFavoriteChange = { _, _, _ -> }, onLoadCommandFavorite = { _, _ -> }, onRun = {}, onStop = {}, onProjectHome = {},
                 onPullMain = {}, onBranch = { _, _ -> }, onCopy = { copied = it }, onUnlockGitKey = {}, onBranches = {}, onRefreshGitKey = {}, onIssueDraft = {},
@@ -75,6 +81,34 @@ class WorkspaceOutputFollowingTest {
         val tail = layouts.single().getBoundingBox(command.stdout.lastIndex).translate(node.positionInRoot)
         val viewport = scroll.fetchSemanticsNode().boundsInRoot
         assertTrue("tail $tail outside viewport $viewport", tail.top >= viewport.top && tail.bottom <= viewport.bottom)
+    }
+
+    @Test fun openingAnIdleWorkspaceKeepsProjectControlsAtTheTopUntilOutputArrives() {
+        command = CommandUiState()
+        val unknown = Step(StepState.UNKNOWN, "Not compared")
+        val project = ProjectOverview(
+            "project", "example", "Server", android = true,
+            steps = ProjectSteps(Step(StepState.UNKNOWN, lines(45)), unknown, unknown),
+        )
+        show(listOf(project), branch = "main")
+        fun assertAtTop() {
+            assertTrue("Project details must exceed the viewport", range().maxValue() > 0f)
+            assertEquals(0f, position(), 0f)
+            compose.onNodeWithContentDescription("Branch main, show branches").assertIsDisplayed()
+        }
+        assertAtTop()
+        compose.runOnIdle { workspaceOpen = false }
+        compose.waitForIdle()
+        compose.runOnIdle { workspaceOpen = true }
+        compose.waitForIdle()
+        assertAtTop()
+        // Starting a command without output must leave the controls in place too.
+        compose.runOnIdle { command = CommandUiState(executedCommand = "check", running = true, startedAtMs = 1) }
+        compose.waitForIdle()
+        assertAtTop()
+        update(lines(50))
+        atEnd()
+        assertTailVisible()
     }
 
     @Test fun longFailureShowsItsTailAndKeepsTheWholeOutputCopyable() {
