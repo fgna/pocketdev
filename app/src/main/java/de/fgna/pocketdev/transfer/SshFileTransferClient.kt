@@ -51,7 +51,7 @@ class SshFileTransferClient {
     }
 
     /**
-     * What [ls] listed after ending in [directory]. Null if that was a single file and no folder.
+     * What [ls] listed after ending in [directory]. Null if that was a single file, or perhaps only a link.
      * Workspace never creates a directory and never interprets shell-formatted names.
      */
     internal suspend fun listWorkspace(profile: SshProfile, secret: String, directory: String, ls: LsCommand = LsCommand(null)): RemoteDirectoryListing? =
@@ -59,7 +59,11 @@ class SshFileTransferClient {
             SshConnectionFactory.withClient(profile, secret) { ssh ->
                 ssh.newSFTPClient().use { sftp ->
                     val listed = ls.path(directory, if (ls.inHome) sftp.canonicalize(".") else "")
-                    if (ls.folder != null && sftp.stat(listed).type == FileMode.Type.REGULAR) return@withClient null
+                    if (ls.folder != null) {
+                        // Whether ls follows a link depends on its options, unless the name ends with a slash.
+                        if (!listed.endsWith("/") && sftp.lstat(listed).type == FileMode.Type.SYMLINK) return@withClient null
+                        if (sftp.stat(listed).type == FileMode.Type.REGULAR) return@withClient null
+                    }
                     val path = existingDirectory(sftp, listed)
                     RemoteDirectoryListing(path, sftp.ls(path)
                         .filter { ls.hidden || !it.name.startsWith(".") }

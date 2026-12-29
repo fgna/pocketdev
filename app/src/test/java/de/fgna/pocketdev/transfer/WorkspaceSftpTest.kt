@@ -26,6 +26,9 @@ class WorkspaceSftpTest {
             assertEquals(listing.directory, after("ls -l 'listing dir'"))
             assertEquals(setOf(name, "second", ".hidden"), WorkspaceListing(server.profile, after("ls -la listing\\ dir/dir/..")!!).selectableNames)
             assertNull(after("ls -l 'listing dir/second'"))
+            Files.createSymbolicLink(File(server.home, "short").toPath(), folder.toPath())
+            assertNull(after("ls -l short"))
+            assertEquals(listing.directory, after("ls -l short/"))
             val stage = File(server.home, "stage")
             val progress = mutableListOf<Pair<Int, Int>>()
             suspend fun download(names: List<String>) = client.download(server.profile, server.clientKey,
