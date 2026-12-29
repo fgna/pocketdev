@@ -42,6 +42,7 @@ data class NightshiftState(
     val notify: Boolean = true,
     /** A task for a chat outside Nightshift, until the owner has read it. */
     val task: String? = null,
+    val openSort: OpenSort = OpenSort.NEWEST,
 ) {
     val outdated: Boolean get() = board != null && version.isNotEmpty() && board.version != version
 }
@@ -63,10 +64,18 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
     private var requests = 0
     private var answered = 0
 
-    private val _state = MutableStateFlow(NightshiftState(prefs.getBoolean(KEY_ENABLED, false), prefs.getString(KEY_SERVER, null), notify = prefs.getBoolean(KEY_NOTIFY, true)))
+    private val _state = MutableStateFlow(NightshiftState(
+        prefs.getBoolean(KEY_ENABLED, false), prefs.getString(KEY_SERVER, null), notify = prefs.getBoolean(KEY_NOTIFY, true),
+        openSort = OpenSort.entries.firstOrNull { it.name == prefs.getString("open-sort", null) } ?: OpenSort.NEWEST,
+    ))
     val state = _state.asStateFlow()
 
     fun requestQueue(open: Boolean) = _state.update { it.copy(openQueue = open) }
+
+    fun setOpenSort(sort: OpenSort) {
+        prefs.edit().putString("open-sort", sort.name).apply()
+        _state.update { it.copy(openSort = sort) }
+    }
 
     fun setEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_ENABLED, enabled).apply()
@@ -86,7 +95,7 @@ class NightshiftViewModel(application: Application) : AndroidViewModel(applicati
         prefs.edit().putString(KEY_SERVER, serverId).apply()
         NightshiftWatch.forget(getApplication())
         generation++
-        _state.update { NightshiftState(it.enabled, serverId, notify = it.notify, version = it.version) }
+        _state.update { NightshiftState(it.enabled, serverId, notify = it.notify, version = it.version, openSort = it.openSort) }
     }
 
     fun refresh(fresh: Boolean = false) {

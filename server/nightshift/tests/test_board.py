@@ -39,6 +39,22 @@ def test_untagged_items_are_shown_and_queued_with_one_call(world):
     assert columns(found) == {7: "open"}
 
 
+def test_cards_keep_creation_time_from_the_list_without_per_issue_calls(world, monkeypatch):
+    untagged(world, 7)
+    untagged(world, 8)  # A list response without creation time remains readable.
+    created = "2026-12-01T00:00:00Z"
+    world.gh.items[7]["created_at"] = created
+    monkeypatch.setattr(world.gh, "issue", lambda *args: pytest.fail("board read made a per-issue call"))
+    _, found = make(world)
+    before = {c["number"]: c for c in found.state()["cards"]}
+    assert before[7]["created"] == created and before[8]["created"] is None
+    world.gh.add_label("o/r", 7, "bug")
+    after = {c["number"]: c for c in found.state(fresh=True)["cards"]}
+    assert after[7]["created"] == created
+    assert after[7]["updated"] != before[7]["updated"]
+    assert world.gh.labels(7) == ["bug"]
+
+
 def test_stopped_item_shows_reason_and_pull_request_and_can_be_retried(world):
     world.gh.add(7)
     world.run(claude=[{"shell": f"echo {i} > new"} for i in range(3)], codex=[reject("no")] * 3)
@@ -129,9 +145,11 @@ def test_refresh_discovers_open_issues_during_a_run_without_changing_its_queue(w
 
         # A new eligible issue on GitHub, after the board has cached the active run.
         untagged(world, 10, body="- [ ] The new behavior works.")
+        world.gh.items[10]["created_at"] = "2026-12-03T00:00:00Z"
         after = found.state(fresh=fresh)
         cards = {c["number"]: c for c in after["cards"]}
         assert cards[10]["column"] == "open" and cards[10]["can_queue"] and cards[10]["gap"] == ""
+        assert cards[10]["created"] == "2026-12-03T00:00:00Z"
         assert cards[10]["queue_position"] is None and world.gh.labels(10) == []
         assert [c["number"] for c in after["cards"] if c["column"] == "queued"] == [9, 8]
         assert cards[7] == next(c for c in before["cards"] if c["number"] == 7)
