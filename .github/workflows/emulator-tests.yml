@@ -56,7 +56,7 @@ jobs:
       - name: Verify the local delivery fixture
         run: python3 emulator-tests/test_delivery_fixture.py
       - name: Use PocketDev on the emulator
-        run: bash scripts/emulator-test.sh
+        run: POCKETDEV_DELIVERY_GRADLE_HOME="${GRADLE_USER_HOME:-$HOME/.gradle}" bash scripts/emulator-test.sh
       - name: Keep delivery evidence and failure diagnostics
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

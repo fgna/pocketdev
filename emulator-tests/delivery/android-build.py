@@ -1,4 +1,4 @@
-"""Build the exact manifest under test with real Android SDK tools and an ephemeral test key."""
+"""Run the real Gradle wrapper, recording only successful checks of the exact source tree."""
 import json
 import os
 import pathlib
@@ -7,33 +7,30 @@ import sys
 import xml.etree.ElementTree as ET
 
 root = pathlib.Path.cwd()
-manifest = root / "app" / "AndroidManifest.xml"
-ns = "{http://schemas.android.com/apk/res/android}"
-parsed = ET.parse(manifest).getroot()
-assert parsed.attrib["package"] == "de.fgna.pocketdev.delivery"
-assert int(parsed.attrib[ns + "versionCode"]) > 0
+home = pathlib.Path(os.environ["HOME"])
+tasks = {arg.rsplit(":", 1)[-1] for arg in sys.argv[1:]}
+assert tasks & {"testDebugUnitTest", "test", "assembleDebug"}, f"Unsupported fixture task: {tasks}"
+tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip()
+env = {**os.environ, "GRADLE_USER_HOME": os.environ.get("POCKETDEV_DELIVERY_GRADLE_HOME", str(home / ".gradle"))}
+subprocess.run(["sh", "./gradlew-real", "--no-daemon", "--console=plain", *sys.argv[1:]], env=env, check=True)
+
+
 def record(check):
-    home = pathlib.Path(os.environ["HOME"])
     if (home / "android-delivery.pr.json").is_file():
-        tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip()
         with (home / "android-delivery.checks.jsonl").open("a") as out:
             out.write(json.dumps({"check": check, "tree": tree}) + "\n")
 
 
-tasks = {arg.rsplit(":", 1)[-1] for arg in sys.argv[1:]}
-assert tasks & {"testDebugUnitTest", "test", "assembleDebug"}, f"Unsupported fixture task: {tasks}"
 if tasks & {"testDebugUnitTest", "test"}:
-    assert parsed.find("application").attrib[ns + "label"] == "Delivery ready"
-    print("Manifest contract passed")
+    result = root / "app/build/test-results/testDebugUnitTest/TEST-de.fgna.pocketdev.delivery.DeliveryStatusTest.xml"
+    suite = ET.parse(result).getroot()
+    assert int(suite.attrib["tests"]) > 0 and int(suite.attrib["failures"]) == 0
+    assert int(suite.attrib["errors"]) == 0 and int(suite.attrib["skipped"]) == 0
     record("unit")
 if "assembleDebug" in tasks:
-    sdk = pathlib.Path(os.environ["ANDROID_HOME"])
-    tools = sorted((sdk / "build-tools").glob("*/aapt2"))[-1].parent
-    platform = sorted((sdk / "platforms").glob("*/android.jar"))[-1]
     apk = root / "app/build/outputs/apk/debug/app-debug.apk"
-    apk.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run([tools / "aapt2", "link", "-o", apk, "-I", platform, "--manifest", manifest], check=True)
-    subprocess.run([tools / "apksigner", "sign", "--ks", pathlib.Path(os.environ["HOME"]) / "delivery-test.jks",
-                    "--ks-pass", "pass:android", apk], check=True)
-    subprocess.run([tools / "apksigner", "verify", apk], check=True)
+    assert apk.is_file(), "Gradle did not produce the debug APK"
+    sdk = pathlib.Path(os.environ["ANDROID_HOME"])
+    signer = sorted((sdk / "build-tools").glob("*/apksigner"))[-1]
+    subprocess.run([signer, "verify", apk], check=True)
     record("build")

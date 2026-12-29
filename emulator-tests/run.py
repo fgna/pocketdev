@@ -75,6 +75,8 @@ class Server:
         if os.environ.get("POCKETDEV_CHROMIUM"):
             browser_env["POCKETDEV_CHROMIUM"] = os.environ["POCKETDEV_CHROMIUM"]
         ssh_env = {"HOME": str(self.home), "ANDROID_HOME": str(sdk), "PATH": path, **browser_env}
+        if os.environ.get("POCKETDEV_DELIVERY_GRADLE_HOME"):
+            ssh_env["POCKETDEV_DELIVERY_GRADLE_HOME"] = os.environ["POCKETDEV_DELIVERY_GRADLE_HOME"]
         # OpenSSH's SetEnv accepts quoted NAME=value arguments, including paths with spaces.
         set_env = " ".join('"' + f"{key}={value}".replace("\\", "\\\\").replace('"', '\\"') + '"' for key, value in ssh_env.items())
         for profile in (".profile", ".bash_profile"):
@@ -539,25 +541,26 @@ class Scenarios:
         return actual
 
     def android_delivery(self) -> None:
-        """Check and merge a changed Android manifest, build its APK, install and compare the bytes."""
+        """Check and merge an Android source change, build with Gradle, install and exercise the UI."""
         project = self.add_delivery_project("android")
         phone = self.phone
         previous = delivery_ref(project, "main")
         self.project_option("Checks before merge")
         phone.tap("#7 Delivery change")
         phone.tap("Run checks", 90)
-        phone.see("Nothing stands in the way of a merge", 180)
+        phone.see("Nothing stands in the way of a merge", 600)
         merged = self.verify_merge(project, previous)
         evidence = delivery_evidence(project, merged, {"unit", "build"})
         phone.tap("Get APK", 90)
-        phone.see("Open APK", 180)
-        # Get APK must have updated the actual checkout and produced the changed manifest.
+        phone.see("Open APK", 600)
+        # Get APK must have updated the actual checkout and produced the changed application.
         if run("git", "-C", project, "rev-parse", "HEAD").strip() != merged:
             raise Failed("APK build did not use the merged checkout.")
         apk = project / "app/build/outputs/apk/debug/app-debug.apk"
         if not apk.is_file():
             raise Failed("No real SDK-built APK was produced.")
         phone.shell(f"appops set {APP} REQUEST_INSTALL_PACKAGES allow")
+        wait("PocketDev may install apps", lambda: "allow" in phone.shell(f"appops get {APP} REQUEST_INSTALL_PACKAGES"), 10)
         phone.tap("Open APK")
         phone.tap("Install", 60)
         wait("delivery APK installed", lambda: phone.installed(DELIVERY_APP), 60)
@@ -567,10 +570,15 @@ class Scenarios:
             raise Failed("Installed bytes differ from the merged checkout's APK.")
         if "versionCode=2" not in phone.shell(f"dumpsys package {DELIVERY_APP}"):
             raise Failed("The installed APK is not the changed version.")
+        phone.shell(f"am start -n {DELIVERY_APP}/.MainActivity")
+        phone.see("Delivery ready", 30, exact=True)
+        phone.shell(f"am force-stop {DELIVERY_APP}")
+        phone.start()
         (RESULTS / "android-delivery.json").write_text(json.dumps({
             "merge": merged, "tree": run("git", "-C", project, "rev-parse", "HEAD^{tree}").strip(),
             "checked_tree": evidence, "installed_sha256": sha256(apk), "manual_interventions": 0, "manual_minutes": 0,
-            "github_service": "local CLI double", "android_build": "aapt2/apksigner fixture",
+            "github_service": "local CLI double", "android_build": "real Gradle Android project",
+            "installed_ui": "Delivery ready",
         }, indent=2))
 
     def web_delivery(self) -> None:
@@ -591,8 +599,13 @@ class Scenarios:
         for _ in range(10):
             button = phone.find("Merge into main", enabled=False)
             if button:
-                if button["enabled"]:
-                    raise Failed("Merge was enabled after a required failure.")
+                # UIAutomator may mark the Text child of a disabled Compose button
+                # as enabled. Exercise the visible control instead of trusting it.
+                phone.tap_node(button)
+                time.sleep(1)
+                if phone.find("Merge #7 into main?", enabled=False):
+                    raise Failed("A required failure still opened the merge confirmation.")
+                phone.see("Failed: Unit", 20)
                 break
             phone.scroll(1)
         else:
@@ -803,22 +816,32 @@ def prepare_delivery(home: Path, kind: str) -> Path:
     (project / ".gitignore").write_text("build/\n")
     python = shlex.quote(sys.executable)
     if kind == "android":
-        (project / "app").mkdir()
-        (project / "settings.gradle").write_text("include ':app'\n")
-        (project / "app/build.gradle").write_text("plugins { id 'com.android.application' }\n")
-        manifest = """<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="de.fgna.pocketdev.delivery"
- android:versionCode="1" android:versionName="1"><uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
- <application android:hasCode="false" android:label="Delivery ready"><activity android:name="android.app.Activity" android:exported="true">
- <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
- </activity></application></manifest>"""
-        (project / "app/AndroidManifest.xml").write_text(manifest)
+        # Reuse the app's pinned wrapper and plugin versions; no dependency on a
+        # preinstalled Gradle, or on an unrelated project from the user's account.
+        fixture = DELIVERY_FIXTURES / "android"
+        shutil.copytree(fixture, project / "app")
+        shutil.copytree(ROOT / "gradle/wrapper", project / "gradle/wrapper")
+        shutil.copy(ROOT / "gradlew", project / "gradlew-real")
+        (project / "settings.gradle.kts").write_text((ROOT / "settings.gradle.kts").read_text().replace('"PocketDev"', '"PocketDevDelivery"'))
+        plugin = next(line for line in (ROOT / "build.gradle.kts").read_text().splitlines() if 'id("com.android.application")' in line)
+        (project / "build.gradle.kts").write_text("plugins {\n" + plugin + "\n}\n")
+        compile_sdk = re.search(r"compileSdk = (\d+)", (ROOT / "app/build.gradle.kts").read_text())[1]
+        gradle_file = project / "app/build.gradle.kts"
+        gradle_file.write_text(gradle_file.read_text().replace("COMPILE_SDK", compile_sdk))
+        (project / ".gitignore").write_text("build/\n.gradle/\nlocal.properties\n")
         shutil.copy(DELIVERY_FIXTURES / "android-build.py", project / "android-build.py")
         (project / "gradlew").write_text(f'#!/bin/sh\nexec {python} android-build.py "$@"\n')
         (project / "gradlew").chmod(0o755)
         run("keytool", "-genkeypair", "-keystore", home / "delivery-test.jks", "-storepass", "android",
             "-alias", "delivery", "-keyalg", "RSA", "-validity", "10000", "-dname", "CN=Delivery Test")
         commands = [("unit", "Unit", "./gradlew testDebugUnitTest"), ("build", "Build", "./gradlew assembleDebug")]
-        changed = {"app/AndroidManifest.xml": manifest.replace('versionCode="1"', 'versionCode="2"').replace('versionName="1"', 'versionName="2"')}
+        status = "app/src/main/java/de/fgna/pocketdev/delivery/DeliveryStatus.java"
+        test = "app/src/test/java/de/fgna/pocketdev/delivery/DeliveryStatusTest.java"
+        changed = {
+            "app/build.gradle.kts": gradle_file.read_text().replace("versionCode = 1", "versionCode = 2").replace('versionName = "1"', 'versionName = "2"'),
+            status: (project / status).read_text().replace("Previous delivery", "Delivery ready"),
+            test: (project / test).read_text().replace("Previous delivery", "Delivery ready"),
+        }
     else:
         (project / "index.html").write_text("""<!doctype html><button>Show status</button><div role="status"></div>
 <script>document.querySelector('button').onclick=async()=>{document.querySelector('[role=status]').textContent=(await (await fetch('message.json')).json()).message;}</script>""")

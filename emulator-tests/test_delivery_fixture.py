@@ -43,6 +43,27 @@ class DeliveryFixtureTest(unittest.TestCase):
                 finally:
                     server.close()
 
+    def test_android_candidate_is_real_gradle_project(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            project = delivery["prepare_delivery"](home, "android")
+            work = home / "candidate"
+            self.command("git", "clone", "-q", home / "android-delivery.git", work)
+            self.command("git", "checkout", "delivery", cwd=work)
+            self.assertEqual((HERE.parent / "gradle/wrapper/gradle-wrapper.jar").read_bytes(),
+                             (work / "gradle/wrapper/gradle-wrapper.jar").read_bytes())
+            self.assertIn("versionCode = 2", (work / "app/build.gradle.kts").read_text())
+            self.assertNotIn("COMPILE_SDK", (work / "app/build.gradle.kts").read_text())
+            status = work / "app/src/main/java/de/fgna/pocketdev/delivery/DeliveryStatus.java"
+            compiled = home / "classes"
+            compiled.mkdir()
+            smoke = home / "Smoke.java"
+            smoke.write_text('public class Smoke { public static void main(String[] args) { '
+                             'if (!"Delivery ready".equals(de.fgna.pocketdev.delivery.DeliveryStatus.message())) '
+                             'throw new AssertionError("Wrong candidate"); } }')
+            self.command("java", "-m", "jdk.compiler/com.sun.tools.javac.Main", "-d", compiled, status, smoke)
+            self.command("java", "-cp", compiled, "Smoke")
+
     def test_isolated_git_and_owner_question(self):
         with tempfile.TemporaryDirectory() as folder:
             home = Path(folder)

@@ -9,7 +9,7 @@ These tests use PocketDev on an Android emulator like a person would: they read 
 | `apk` | **Get APK** tests, builds and downloads, and Android's installer installs exactly the file from the server. |
 | `background` | A build goes on with the screen off and while the connection is silent for 20 seconds. The notification ends with the work. |
 | `stop` | **Stop** ends the command on the server and nothing is built afterwards. |
-| `android_delivery` | Required checks run on the candidate tree before merging. The merged APK is built with SDK tools, transferred, installed and checked by hash and version. |
+| `android_delivery` | Required checks run on the candidate tree before merging. The candidate runs a real Gradle unit test and Android build; the merged APK is transferred, installed, checked by hash and version, and its changed UI is verified. |
 | `web_delivery` | Missing, failed and stale checks block merging. Actual unit, HTTP and Chromium checks verify the candidate tree, owner results persist, and documentation-only checks may be skipped. |
 | `files` | Files go from a folder chosen in Android's own dialog to the server and back, and arrive complete. |
 
@@ -34,7 +34,7 @@ Android 15 is used unless `POCKETDEV_TEST_API` names another version, for exampl
 
 On GitHub, the workflow **Emulator tests** does the same on both. It can be started by hand, runs when a release is published, and for pull requests that change these tests.
 
-Delivery uses synthetic local Git origins and a local, fail-closed GitHub CLI double; no GitHub credentials or deployment are involved. Android uses a tiny SDK-built APK fixture rather than a full production Gradle project. The JSON reports record merged revisions, checked trees, APK hash, elapsed run time and manual interventions. See [fixture details](../emulator-tests/delivery/README.md). Live GitHub and real production-project verification remain separate.
+Delivery uses synthetic local Git origins and a local, fail-closed GitHub CLI double; no GitHub credentials or deployment are involved. Android uses a minimal Java Android app with the same pinned Gradle wrapper and Android plugin as PocketDev, an actual JUnit check, and an isolated debug signing key. Locally its Gradle home is isolated; public CI explicitly reuses its own Gradle cache. The JSON reports record merged revisions, checked trees, APK hash, elapsed run time and manual interventions. See [fixture details](../emulator-tests/delivery/README.md). Live GitHub and real production-project verification remain outside the synthetic test scope.
 
 After a failure, `build/emulator-tests` contains the screen, its texts and Android's log. The workflow keeps them for 7 days.
 
