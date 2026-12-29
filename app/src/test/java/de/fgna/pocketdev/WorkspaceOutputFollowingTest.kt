@@ -61,7 +61,7 @@ class WorkspaceOutputFollowingTest {
                 state = state, onTestSsh = {}, onTestForgejo = {}, onConfigure = {}, onNavigate = {}, tabsWithNews = emptyList(),
                 onChecks = {}, onAcceptance = {}, onSelectProject = {}, onOpenTab = {}, onCloseTab = {}, onRenameTab = { _, _ -> },
                 onProjectAction = {}, onGetApk = {}, onUpdateServer = {}, onTests = {}, overview = overview, onRefreshStatus = {},
-                onSelectApp = { _, _ -> }, onUseWithoutAndroid = {}, onSetUpGodot = {}, onFixWrapper = {}, onDownloadArtifact = {}, onOpenArtifact = {}, onCommandChange = {},
+                onSelectApp = { _, _ -> }, onUseWithoutAndroid = {}, onSetUpScriptApp = {}, onFixWrapper = {}, onDownloadArtifact = {}, onOpenArtifact = {}, onCommandChange = {},
                 onCommandFavoriteChange = { _, _, _ -> }, onLoadCommandFavorite = { _, _ -> }, onRun = {}, onStop = {}, onProjectHome = {},
                 onPullMain = {}, onBranch = { _, _ -> }, onCopy = { copied = it }, onUnlockGitKey = {}, onBranches = {}, onRefreshGitKey = {}, onIssueDraft = {},
             )

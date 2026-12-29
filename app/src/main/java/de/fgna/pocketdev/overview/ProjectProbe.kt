@@ -1,7 +1,7 @@
 package de.fgna.pocketdev.overview
 
 import com.google.gson.JsonParser
-import de.fgna.pocketdev.project.GodotApp
+import de.fgna.pocketdev.project.ScriptApp
 import de.fgna.pocketdev.project.ProjectCommandBuilder
 import de.fgna.pocketdev.workflow.ApkWorkflowScripts
 import de.fgna.pocketdev.workflow.ServerUpdateRunner
@@ -37,7 +37,7 @@ data class ProjectProbe(
     val apks: Map<String, String> = emptyMap(),
     /** Whether the Gradle files use the Android plugin, or null if that was not checked. */
     val androidPlugin: Boolean? = null,
-    val godot: GodotApp? = null,
+    val scriptApp: ScriptApp? = null,
     /** Null if the GitHub command line tool is missing or not signed in on the server. */
     val pullRequests: Int? = null,
     val issues: Int? = null,
@@ -83,7 +83,7 @@ internal object ProjectProbeScript {
         val names = requests.indices.map { "pocketdev_project_$it" }
         val projects = requests.zip(names) { request, name ->
             val arguments = (listOf(request.path, request.gitHubRepository.orEmpty(), request.appFolder) + request.commits).joinToString(" ", transform = ProjectCommandBuilder::shellQuote)
-            "$name() {\necho ${ProjectCommandBuilder.shellQuote(PROJECT + request.id)}\npocketdev_overview $arguments\npocketdev_godot ${ProjectCommandBuilder.shellQuote(request.path)}\n" +
+            "$name() {\necho ${ProjectCommandBuilder.shellQuote(PROJECT + request.id)}\npocketdev_overview $arguments\npocketdev_script ${ProjectCommandBuilder.shellQuote(request.path)}\n" +
                 (if (request.android) "pocketdev_android ${ProjectCommandBuilder.shellQuote(request.path)}\n(\n${ApkWorkflowScripts.listApks(request.path, request.apkPath)}\n) 2>/dev/null\n" else "") + "echo $END\n}"
         }
         // Each report goes through a file of its own, so that reports never mix.
@@ -108,19 +108,32 @@ internal object ProjectProbeScript {
             echo android:no
           fi
         ); }
-        # A script counts only if Git knows it and it exports an APK, not just a browser version.
-        pocketdev_godot() { (
+        pocketdev_script_found() {
+          printf 'script:%s\n' "@1"
+          test=test.sh
+          case "@1" in */*) test="@{1%/*}/test.sh" ;; esac
+          if [ -f "@test" ]; then printf 'scripttest:%s\n' "@test"; fi
+        }
+        # A script counts only if Git knows it and it builds an APK, not just a browser version.
+        pocketdev_script() { (
           cd "@1" 2>/dev/null || exit
-          if [ ! -f project.godot ] || ! grep -q '^platform="Android"' export_presets.cfg 2>/dev/null; then exit; fi
+          if [ ! -f project.godot ] || ! grep -q '^platform="Android"' export_presets.cfg 2>/dev/null; then
+            # Without a wrapper of its own, a script may call Gradle in an embedded project. With several it is not clear which one.
+            [ -z "@(find . -maxdepth 4 -name gradlew -not -path '*/.*/*' -not -path '*/node_modules/*' 2>/dev/null | head -n 1)" ] || exit
+            build="@(git ls-files -- '*.sh' 2>/dev/null | while IFS= read -r script; do
+              code="@(grep -v '^[[:space:]]*#' "@script" 2>/dev/null)"
+              case "@code" in *gradlew*) ;; *) continue ;; esac
+              if printf '%s\n' "@code" | grep -qE '(^|[^A-Za-z0-9_-])assemble([A-Z]|[^A-Za-z0-9]|@)' && printf '%s\n' "@code" | grep -q '[.]apk'; then printf '%s\n' "@script"; fi
+            done)"
+            if [ "@(printf '%s\n' "@build" | grep -c .)" = 1 ]; then pocketdev_script_found "@build"; fi
+            exit
+          fi
           build="@(git ls-files -- '*.sh' 2>/dev/null | while IFS= read -r script; do
             if grep -qE -e '--export-(release|debug)' "@script" 2>/dev/null && grep -q '[.]apk' "@script"; then printf '%s\n' "@script"; fi
           done | head -n 1)"
           [ -n "@build" ] || exit
-          printf 'godot:%s\n' "@build"
-          test=test.sh
-          case "@build" in */*) test="@{build%/*}/test.sh" ;; esac
-          if [ -f "@test" ]; then printf 'godottest:%s\n' "@test"; fi
-          printf 'godotapk:%s\n' "@(sed -n '/^platform="Android"/,/^\[/s/^export_path="\(.*[.]apk\)"/\1/p' export_presets.cfg | head -n 1)"
+          pocketdev_script_found "@build"
+          printf 'scriptapk:%s\n' "@(sed -n '/^platform="Android"/,/^\[/s/^export_path="\(.*[.]apk\)"/\1/p' export_presets.cfg | head -n 1)"
         ); }
         # The merge is only tried out in the object store. Git before 2.38 cannot do that and says nothing.
         pocketdev_own() { (
@@ -261,7 +274,7 @@ internal object ProjectProbeScript {
                 ProjectProbe.Pushed.entries.firstOrNull { it.name == values["pushed"] } ?: ProjectProbe.Pushed.UNKNOWN, values["pull"]?.toIntOrNull(),
             ),
             apks = ApkWorkflowScripts.parseApks(report), androidPlugin = values["android"]?.let { it == "yes" },
-            godot = values["godot"]?.let { GodotApp(it, values["godottest"].orEmpty(), values["godotapk"].orEmpty()) },
+            scriptApp = values["script"]?.let { ScriptApp(it, values["scripttest"].orEmpty(), values["scriptapk"].orEmpty()) },
             pullRequests = numbers("counts")?.get(0), issues = numbers("counts")?.get(1),
             appFolder = values["appfolder"].orEmpty(), appEdits = values["appedits"]?.ifBlank { null }, serverScript = "serverscript" in values,
             since = report.lines().filter { it.startsWith("since:") }.mapNotNull { line ->

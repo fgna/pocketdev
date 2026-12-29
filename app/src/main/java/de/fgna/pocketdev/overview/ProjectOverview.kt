@@ -3,7 +3,7 @@ package de.fgna.pocketdev.overview
 import de.fgna.pocketdev.project.ApkApp
 import de.fgna.pocketdev.project.ApkApps
 import de.fgna.pocketdev.project.ApkArtifactPath
-import de.fgna.pocketdev.project.GodotApp
+import de.fgna.pocketdev.project.ScriptApp
 import de.fgna.pocketdev.workflow.ApkEvidence
 import de.fgna.pocketdev.workflow.Revision
 
@@ -248,8 +248,8 @@ data class ProjectOverview(
     val apps: List<AppSteps> = emptyList(),
     /** A local download whose verified bytes match the APK in the latest probe. */
     val localApk: String? = null,
-    /** A Godot game whose app Get APK could build. Whether it already does is up to its settings. */
-    val godot: GodotApp? = null,
+    /** An app that a script builds, which Get APK could call. Whether it already does is up to its settings. */
+    val scriptApp: ScriptApp? = null,
     val incomingPullRequests: List<IncomingPullRequest> = emptyList(),
     /** The configured repository, as owner/name. Null if PocketDev could not clone it. */
     val repository: String? = null,
