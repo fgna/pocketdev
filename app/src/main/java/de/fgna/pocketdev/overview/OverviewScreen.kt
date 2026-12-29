@@ -61,6 +61,7 @@ import de.fgna.pocketdev.ui.HEADER_HEIGHT
 import de.fgna.pocketdev.ui.PocketDevTabs
 import de.fgna.pocketdev.ui.QuietButton
 import de.fgna.pocketdev.ui.SuggestedButton
+import de.fgna.pocketdev.data.ApkRecovery
 import kotlinx.coroutines.delay
 
 @Composable
@@ -79,6 +80,8 @@ fun OverviewScreen(
     nightshift: NightshiftState = NightshiftState(),
     onNightshift: (queue: Boolean) -> Unit = {},
     onNightshiftRefresh: () -> Unit = {},
+    recoveries: Map<String, ApkRecovery> = emptyMap(),
+    recovered: Set<String> = emptySet(),
 ) {
     val state by vm.state.collectAsState()
     LaunchedEffect(Unit) { vm.refresh() }
@@ -92,7 +95,7 @@ fun OverviewScreen(
         }
     }
     OverviewContent(state, onNavigate, onOpen, onGetApk, onUpdateServer, onChecks, onBranch, vm::sortBy,
-        { vm.refresh(); if (nightshift.enabled) onNightshiftRefresh() }, work, onPrepare, failures, onOpenApk, nightshift, onNightshift)
+        { vm.refresh(); if (nightshift.enabled) onNightshiftRefresh() }, work, onPrepare, failures, onOpenApk, nightshift, onNightshift, recoveries, recovered)
 }
 
 @Composable
@@ -114,9 +117,11 @@ internal fun OverviewContent(
     onOpenApk: (projectId: String, path: String) -> Unit = { _, _ -> },
     nightshift: NightshiftState = NightshiftState(),
     onNightshift: (queue: Boolean) -> Unit = {},
+    recoveries: Map<String, ApkRecovery> = emptyMap(),
+    recovered: Set<String> = emptySet(),
 ) {
     val summary = OverviewSummary.of(state.projects)
-    val (working, current) = summary.current.partition { it.projectId in work }
+    val (working, current) = summary.current.partition { it.projectId in work || it.projectId in recoveries }
     // With nothing else to show, the projects themselves are more useful than their number.
     var showCurrent by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val expanded = showCurrent ?: (summary.current.size == state.projects.size)
@@ -168,7 +173,7 @@ internal fun OverviewContent(
                     }
                 }
                 fun rows(projects: List<ProjectOverview>) = items(projects, key = { it.projectId }) {
-                    ProjectRow(it, work[it.projectId], failures[it.projectId], state.sort, onOpen, onGetApk, onUpdateServer, onChecks, onBranch, onPrepare, onOpenApk)
+                    ProjectRow(it, work[it.projectId], failures[it.projectId], state.sort, onOpen, onGetApk, onUpdateServer, onChecks, onBranch, onPrepare, onOpenApk, recoveries[it.projectId], it.projectId in recovered)
                 }
                 rows(summary.new)
                 rows(summary.unclear)
@@ -225,6 +230,8 @@ private fun ProjectRow(
     onBranch: (String, OwnBranch) -> Unit,
     onPrepare: (String, String) -> Unit,
     onOpenApk: (projectId: String, path: String) -> Unit,
+    recovery: ApkRecovery?,
+    recovered: Boolean,
 ) {
     var details by rememberSaveable { mutableStateOf(false) }
     val line = project.line
@@ -236,11 +243,13 @@ private fun ProjectRow(
             Column(modifier = Modifier.weight(1f).clickable(onClickLabel = "Open project") { onOpen(project.projectId) }.heightIn(min = 64.dp).padding(vertical = 8.dp), verticalArrangement = Arrangement.Center) {
                 Text(project.name, style = MaterialTheme.typography.titleMedium)
                 val text = when {
+                    recovery != null -> recovery.message
+                    recovered -> "Get APK recovered"
                     current -> project.mainAtMs?.let { "main changed ${age(it)}" }
                     else -> line.reason
                 }
                 val problem = !project.checking && (project.error != null || project.overall == OverviewStatus.BLOCKED)
-                val going = work ?: "Checking…".takeIf { project.checking }
+                val going = work ?: "Checking…".takeIf { project.checking && recovery == null }
                 if (going != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     CircularProgressIndicator(modifier = Modifier.size(14.dp), color = quiet, strokeWidth = 2.dp)
                     Text(going, style = MaterialTheme.typography.bodyMedium, color = if (work != null) MaterialTheme.colorScheme.onSurface else quiet)
@@ -258,7 +267,9 @@ private fun ProjectRow(
             // A button only appears if this project needs it, so it always stands out.
             when {
                 // What just ran may have changed the state, so nothing is offered before it is known.
-                work != null || project.checking -> Unit
+                work != null -> Unit
+                recovery != null -> SuggestedButton(true, onClick = { onGetApk(project.projectId, null) }) { Text(recovery.action) }
+                project.checking -> Unit
                 project.status == OverviewStatus.BLOCKED -> ResolveBranch(project, onPrepare)
                 branch != null -> SuggestedButton(true, onClick = { onBranch(project.projectId, branch) }) { Text(branch.next.branchLabel) }
                 line.action == Suggestion.UPDATE_SERVER -> SuggestedButton(true, onClick = { onUpdateServer(project.projectId) }) { Text("Update server") }
@@ -271,7 +282,7 @@ private fun ProjectRow(
                 Text(if (details) "▴" else "▾", style = MaterialTheme.typography.titleLarge, color = quiet, modifier = Modifier.clearAndSetSemantics { })
             }
         }
-        if (details) ProjectDetails(project, work != null || project.checking, onGetApk, onChecks)
+        if (details) ProjectDetails(project, work != null || project.checking || recovery != null, onGetApk, onChecks)
     }
 }
 

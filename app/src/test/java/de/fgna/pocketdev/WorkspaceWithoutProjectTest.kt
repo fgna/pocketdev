@@ -54,7 +54,7 @@ class WorkspaceWithoutProjectTest {
             WorkspaceScreen(
                 state = state, onTestSsh = {}, onTestForgejo = {}, onConfigure = {}, onNavigate = { visited += it }, tabsWithNews = emptyList(),
                 onChecks = {}, onAcceptance = {}, onSelectProject = {}, onOpenTab = { visited += it }, onCloseTab = {}, onRenameTab = { _, _ -> },
-                onProjectAction = {}, onGetApk = {}, onUpdateServer = {}, onTests = {}, overview = emptyList(), onRefreshStatus = {},
+                onProjectAction = {}, onGetApk = { visited += "recover" }, onUpdateServer = {}, onTests = {}, overview = emptyList(), onRefreshStatus = {},
                 onSelectApp = { _, _ -> }, onUseWithoutAndroid = {}, onSetUpGodot = {}, onFixWrapper = { visited += "fix" }, onDownloadArtifact = {}, onOpenArtifact = {}, onCommandChange = {},
                 onCommandFavoriteChange = { _, _, _ -> }, onLoadCommandFavorite = { _, _ -> }, onRun = {}, onStop = {}, onProjectHome = {},
                 onPullMain = {}, onBranch = { _, _ -> }, onCopy = {}, onUnlockGitKey = {}, onBranches = {}, onRefreshGitKey = {}, onIssueDraft = {},
@@ -70,6 +70,35 @@ class WorkspaceWithoutProjectTest {
     }
 
     private fun suggested() = compose.onAllNodes(SemanticsMatcher.expectValue(SuggestedKey, true)).fetchSemanticsNodes().size
+
+    @Test fun interruptedGetApkHasOneNextActionInTheWorkspace() {
+        val project = projects.first()
+        val job = de.fgna.pocketdev.workflow.ApkCheckpoint(java.util.UUID.randomUUID().toString(), de.fgna.pocketdev.workflow.ApkStage.BUILD, "", "hash", "source", "tools", true)
+        val recovery = de.fgna.pocketdev.data.ApkRecovery(checkpoint = job)
+        show(state().copy(project = project,
+            tabSelection = WorkspaceTabSelection(listOf(WorkspaceTab("tab", project.id)), "tab"),
+            sessions = mapOf("tab" to ProjectSessionState(command = CommandUiState(command = "sh build.sh"), workingDirectory = project.remotePath)),
+            apkRecoveries = mapOf(project.id to recovery)))
+        compose.onNodeWithText(recovery.message).assertExists()
+        compose.onNodeWithText("Reconnect Get APK").performClick()
+        compose.onNodeWithText("Run").assertIsNotEnabled()
+        compose.onNodeWithText("Get APK").assertDoesNotExist()
+        assertEquals(1, suggested())
+        assertEquals(listOf("recover"), visited)
+    }
+
+    @Test fun recoveredGetApkIsVisibleInTheWorkspace() {
+        val project = projects.first()
+        val workflow = de.fgna.pocketdev.workflow.ApkWorkflow(
+            (de.fgna.pocketdev.workflow.ApkStage.entries - de.fgna.pocketdev.workflow.ApkStage.UPDATE).map {
+                de.fgna.pocketdev.workflow.StageState(it, de.fgna.pocketdev.workflow.StageStatus.PASSED)
+            }, recovered = true)
+        show(state().copy(project = project,
+            tabSelection = WorkspaceTabSelection(listOf(WorkspaceTab("tab", project.id)), "tab"),
+            sessions = mapOf("tab" to ProjectSessionState(workflow = workflow, workingDirectory = project.remotePath))))
+        compose.onNodeWithText("Get APK recovered").assertExists()
+        compose.onNodeWithText("Reconnect Get APK").assertDoesNotExist()
+    }
 
     /** #339 */
     @Test fun recentProjectsAreOneTapAway() {

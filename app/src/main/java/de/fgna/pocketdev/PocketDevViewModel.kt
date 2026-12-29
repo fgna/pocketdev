@@ -19,6 +19,10 @@ import de.fgna.pocketdev.artifact.ArtifactDownloadState
 import de.fgna.pocketdev.artifact.SshArtifactRetriever
 import de.fgna.pocketdev.branches.GitBranch
 import de.fgna.pocketdev.branches.ProjectBranches
+import de.fgna.pocketdev.data.ApkRecovery
+import de.fgna.pocketdev.data.ApkRecoveryStore
+import de.fgna.pocketdev.workflow.ApkCheckpoint
+import de.fgna.pocketdev.workflow.apkIdentity
 import de.fgna.pocketdev.data.ApkEvidenceStore
 import de.fgna.pocketdev.data.ServerUpdateStore
 import de.fgna.pocketdev.data.TestSelectionStore
@@ -119,6 +123,7 @@ internal fun workInWords(command: CommandUiState, artifact: ArtifactDownloadStat
     return when {
         artifact.downloading -> "Downloading APK"
         stage != null && workflow.stages.any { it.stage == ApkStage.UPDATE } -> "Updating server: ${stage.label}"
+        stage != null && workflow.recovered -> "Recovering APK: ${stage.label}"
         stage != null -> if (workflow.testsOnly) "Running tests" else "Getting APK: ${stage.label}"
         command.running -> "Running command"
         else -> null
@@ -226,6 +231,7 @@ data class PocketDevState(
     /** The chosen tests of each project, by id and name. */
     val testSelections: Map<String, Map<String, String>> = emptyMap(),
     val testChoice: TestChoice? = null,
+    val apkRecoveries: Map<String, ApkRecovery> = emptyMap(),
 ) {
     /** Until the owner chooses, only the Test command of the project runs. */
     fun selectedTests(project: ProjectConfig): Map<String, String> = testSelections[project.id]
@@ -317,6 +323,7 @@ class PocketDevViewModel(
     private val executor = SshjCommandExecutor()
     private val artifactRetriever = SshArtifactRetriever()
     private val apkEvidence = ApkEvidenceStore(application)
+    private val apkRecovery = ApkRecoveryStore(application)
     private val testSelectionStore = TestSelectionStore(application)
     private val serverUpdateStore = ServerUpdateStore(application)
 
@@ -1196,6 +1203,7 @@ class PocketDevViewModel(
     /** Downloads what is on the server without checking or building anything. */
     fun downloadLatestApk() {
         val target = apkTarget() ?: return
+        if (!free(target)) return
         viewModelScope.launch {
             runCatching { retrieveApk(target, target.project) }.onFailure { error ->
                 if (error is MultipleApkCandidatesException) offerApks(target, error, resumesWorkflow = false)
@@ -1240,7 +1248,41 @@ class PocketDevViewModel(
     }
 
     /** Checks for changes, tests, builds and downloads. Stages with a valid earlier result are not repeated. */
-    fun getApk() = runWorkflow(buildApk = true)
+    fun getApk() {
+        val projectId = _state.value.project?.id ?: return
+        if (projectId in _state.value.apkRecoveries) recoverApk() else runWorkflow(buildApk = true)
+    }
+
+    /** The same button reconnects, or explicitly dismisses an unavailable identity. It never starts a replacement. */
+    private fun recoverApk() {
+        val state = _state.value
+        val project = state.projects.firstOrNull { it.id == state.project?.id } ?: return
+        val saved = state.apkRecoveries[project.id] ?: return
+        if (state.tabSelection.tabs.any { it.projectId == project.id && state.sessions[it.id]?.command?.running == true }) return
+        val valid = recoveryMatches(state, project, saved)
+        if (saved.problem != null) {
+            apkRecovery.save(project.id, null)
+            updateState { it.copy(apkRecoveries = it.apkRecoveries - project.id) }
+            return
+        }
+        if (!valid || saved.checkpoint == null) {
+            updateState { it.copy(apkRecoveries = it.apkRecoveries + (project.id to saved.copy(problem = RECOVERY_CHANGED))) }
+            return
+        }
+        runWorkflow(buildApk = true, recovery = saved.checkpoint)
+    }
+
+    private fun recoveryMatches(state: PocketDevState, project: ProjectConfig, saved: ApkRecovery): Boolean {
+        val profile = state.servers.firstOrNull { it.id == project.serverId } ?: return false
+        return saved.place == ApkRecoveryStore.place(profile, project) && saved.configuration == recoveryConfiguration(state, profile, project)
+    }
+
+    private fun recoveryConfiguration(state: PocketDevState, profile: SshProfile, project: ProjectConfig): String {
+        val actions = runCatching { ProjectCommandBuilder.availableActions(project, state.actionProfiles) }.getOrDefault(emptyList())
+        return apkIdentity(project.apkPath, project.appFolder, profile.loginShell.toString(), profile.fish.toString(),
+            *actions.filter { it.id in setOf("test", "build") }.flatMap { listOf(it.id, it.command.trim()) }.toTypedArray(),
+            *state.selectedTests(project).flatMap { listOf(it.key, it.value) }.toTypedArray())
+    }
 
     /** Shows the tests of the active project. They are read from its files on the server each time. */
     fun openTests() {
@@ -1281,18 +1323,20 @@ class PocketDevViewModel(
         runWorkflow(buildApk = false)
     }
 
-    private fun runWorkflow(buildApk: Boolean) {
+    private fun runWorkflow(buildApk: Boolean, recovery: ApkCheckpoint? = null) {
         val target = apkTarget(anyProject = !buildApk) ?: return
         val state = _state.value
         fun fail(message: String) = updateSession(target.tabId) { it.copy(artifact = it.artifact.copy(error = message)) }
-        if (!free(target)) return
+        if (recovery == null && !free(target)) return
+        if (recovery != null && state.sessions[target.tabId]?.command?.running == true) return
         val actions = runCatching { ProjectCommandBuilder.availableActions(target.project, state.actionProfiles) }
             .getOrElse { return fail(it.message ?: "Project action is not configured.") }
         fun action(id: String) = actions.firstOrNull { it.id == id }?.command?.trim()
             ?.let { WorkflowAction(it, GradleWrapper.isDefaultAction(id, it)) }
 
         val tests = state.selectedTests(target.project)
-        val runner = ApkWorkflowRunner(target.project.remotePath, target.project.apkPath, action("test"), action("build"), workflowHost(target), tests, buildApk, target.project.appFolder)
+        val runner = ApkWorkflowRunner(target.project.remotePath, target.project.apkPath, action("test"), action("build"), workflowHost(target, recoverable = buildApk), tests, buildApk, target.project.appFolder, recovery)
+        updateState { it.copy(apkRecoveries = it.apkRecoveries - target.project.id) }
         launchWorkflow(target, ApkWorkflow.of(tests, buildApk), keepsApk = !buildApk, gradle = { it.copy(gradleMissing = runner.gradleMissing, blockedWrapper = runner.blockedWrapper) }) { runner.run() }
     }
 
@@ -1300,6 +1344,10 @@ class PocketDevViewModel(
     private fun free(target: ApkTarget): Boolean {
         val state = _state.value
         if (state.sessions[target.tabId]?.command?.running == true) return false
+        if (target.project.id in state.apkRecoveries) {
+            updateSession(target.tabId) { it.copy(artifact = it.artifact.copy(error = "Reconnect the interrupted Get APK first.")) }
+            return false
+        }
         val busyElsewhere = state.tabSelection.tabs.any { tab ->
             tab.id != target.tabId && tab.projectId == target.project.id && state.sessions[tab.id]?.let { it.workflow?.running == true && (it.command.running || it.artifact.downloading) } == true
         }
@@ -1326,6 +1374,8 @@ class PocketDevViewModel(
                     gradle(it.copy(command = it.command.copy(running = false), artifact = it.artifact.copy(downloading = false)))
                 }
             }
+            val pending = apkRecovery.load()[target.project.id]
+            if (pending != null) updateState { it.copy(apkRecoveries = it.apkRecoveries + (target.project.id to pending)) }
             refreshGitKeyStatus(target.profile.id)
             refreshGitBranch(tabId)
         }
@@ -1419,6 +1469,7 @@ class PocketDevViewModel(
     /** Opens the project and starts Get APK, unless its commands ask for a confirmation in the workspace first. */
     fun getApkFor(projectId: String, app: ApkApp? = null) {
         selectProject(projectId)
+        if (projectId in _state.value.apkRecoveries) { getApk(); return }
         if (app != null && !selectApp(projectId, app.path.orEmpty())) return
         val state = _state.value
         val project = state.projects.firstOrNull { it.id == projectId } ?: return
@@ -1426,17 +1477,30 @@ class PocketDevViewModel(
         if (steps.none { it.id in setOf("test", "build") && it.requiresConfirmation }) getApk()
     }
 
-    private fun workflowHost(target: ApkTarget) = object : ApkWorkflowHost {
+    private fun workflowHost(target: ApkTarget, recoverable: Boolean = false) = object : ApkWorkflowHost {
         private val tabId = target.tabId
+        private val configuration = recoveryConfiguration(_state.value, target.profile, target.project)
 
         private val steps = RemoteSteps(executor, target.profile, target.secret, tabId) { it.trackConnection(target.profile) }
 
         override suspend fun probe(script: String) = steps.probe(script)
 
-        override suspend fun execute(command: String, preparation: String, shown: String): RemoteResult {
+        override suspend fun execute(command: String, preparation: String, shown: String): RemoteResult = run(command, preparation, shown)
+
+        override fun checkpoint(checkpoint: ApkCheckpoint?) {
+            if (recoverable) apkRecovery.save(target.project.id, checkpoint?.let {
+                ApkRecovery(ApkRecoveryStore.place(target.profile, target.project), configuration, it)
+            })
+        }
+
+        override suspend fun executeOwned(command: String, preparation: String, shown: String, job: ApkCheckpoint, resume: Boolean) =
+            run(command, preparation, shown, job, resume)
+
+        private suspend fun run(command: String, preparation: String, shown: String, job: ApkCheckpoint? = null, resume: Boolean = false): RemoteResult {
             updateSession(tabId) { it.copy(command = it.command.copy(command = shown).started()) }
-            val script = ProjectCommandBuilder.trackedInDirectory(target.project.remotePath, "$preparation\n$command", tabId)
-            return steps.execute(script, _state.value.sessions[tabId]?.command ?: CommandUiState()) { update ->
+            val script = if (resume) "" else ProjectCommandBuilder.trackedInDirectory(target.project.remotePath, "$preparation\n$command", job?.jobId ?: tabId)
+            return steps.execute(script, _state.value.sessions[tabId]?.command ?: CommandUiState(), job, resume,
+                onAnswered = { answered -> if (job != null) checkpoint(job.copy(answeredPrompts = answered)) }) { update ->
                 // The workflow goes on after this command, and Stop has to reach whatever runs then.
                 updateSession(tabId) { it.copy(command = update.command.copy(running = true)) }
             }
@@ -1481,7 +1545,7 @@ class PocketDevViewModel(
 
     /** Other tabs of the project use the same checkout. */
     fun checkoutBusy(projectId: String): Boolean = _state.value.let { state ->
-        state.tabSelection.tabs.any { tab -> tab.projectId == projectId && state.sessions[tab.id]?.let { it.command.running || it.artifact.downloading } == true }
+        projectId in state.apkRecoveries || state.tabSelection.tabs.any { tab -> tab.projectId == projectId && state.sessions[tab.id]?.let { it.command.running || it.artifact.downloading } == true }
     }
 
     fun switchBranch(branch: GitBranch) {
@@ -1798,6 +1862,10 @@ class PocketDevViewModel(
             updateSession(tabId) { it.copy(command = it.command.copy(command = commandText)) }
         }
 
+        if (project != null && project.id in state.apkRecoveries) {
+            updateSession(tabId) { it.copy(command = it.command.copy(connectionError = "Reconnect the interrupted Get APK first.")) }
+            return
+        }
         if (project != null && !skipProjectCheck) {
             // Typed commands are never pointed at Gradle, even if they match a button.
             val findsGradle = session.findsGradle && session.workingDirectory == project.remotePath
@@ -2118,13 +2186,16 @@ class PocketDevViewModel(
         val stored = repository.load()
         val projectCollection = projectRepository.load()
         val tabs = restoreTabs(projectCollection.projects)
+        val recoveries = apkRecovery.load()
         val sessions = tabs.tabs.associate { tab ->
             val project = projectCollection.projects.first { it.id == tab.projectId }
-            tab.id to restoreSession(tab.id, project.remotePath)
+            tab.id to restoreSession(tab.id, project.remotePath).let { session ->
+                if (project.id in recoveries) session.copy(command = session.command.copy(connectionError = null)) else session
+            }
         } + stored.servers.associate { serverSessionId(it.id).let { id -> id to restoreSession(id, null) } }
         val repositories = providerStore.load()
         val hasToken = repositories.forgejo?.let { runCatching { providerStore.token(it) }.getOrNull() } != null
-        return PocketDevState(
+        val state = PocketDevState(
             repositories = repositories,
             hasForgejoToken = hasToken,
             forgejoStatus = initialForgejoStatus(repositories.forgejo, hasToken),
@@ -2139,7 +2210,12 @@ class PocketDevViewModel(
             sessions = sessions,
             tabSelection = tabs,
             testSelections = testSelectionStore.load(),
+            apkRecoveries = recoveries,
         )
+        return state.copy(apkRecoveries = recoveries.mapValues { (id, saved) ->
+            val project = state.projects.firstOrNull { it.id == id }
+            if (saved.problem == null && (project == null || !recoveryMatches(state, project, saved))) saved.copy(problem = RECOVERY_CHANGED) else saved
+        })
     }
 
     private fun initialForgejoStatus(config: ForgejoConfig?, hasToken: Boolean) = when {
@@ -2149,6 +2225,7 @@ class PocketDevViewModel(
     }
 
     private companion object {
+        const val RECOVERY_CHANGED = "Get APK recovery is unavailable: server, account, project or commands changed. The original command may still be running."
         const val KEY_SETUP_DONE = "done"
         const val FORGEJO_TLS_ERROR = "Cannot verify Forgejo. Check the URL, network, host name and certificate expiry. " +
             "Verify any replacement certificate independently before entering it."

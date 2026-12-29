@@ -55,11 +55,12 @@ internal class RemoteSteps(
     }
 
     /** Runs a long command that survives a lost connection. */
-    suspend fun execute(script: String, initial: CommandUiState, onUpdate: (CommandOutputUpdate) -> Unit): RemoteResult {
+    suspend fun execute(script: String, initial: CommandUiState, job: ApkCheckpoint? = null, resume: Boolean = false, onAnswered: (Int) -> Unit = {}, onUpdate: (CommandOutputUpdate) -> Unit): RemoteResult {
         var last = initial
-        DetachedCommand(commandId) { remoteScript, id ->
+        DetachedCommand(commandId, jobId = job?.jobId ?: java.util.UUID.randomUUID().toString(), resumeOnly = resume,
+            answered = job?.answeredPrompts ?: 0, onAnswered = onAnswered) { remoteScript, id ->
             observe(executor.execute(profile.copy(loginShell = false), secret, remoteScript, commandId = id, interactiveSudo = id != null))
-        }.execute(GitSshAgent.wrap(script), profile.loginShell, profile.fish).commandOutputUpdates(initial, commandId).collect { update ->
+        }.execute(GitSshAgent.wrap(script), profile.loginShell, profile.fish).commandOutputUpdates(initial, job?.jobId ?: commandId).collect { update ->
             last = update.command
             onUpdate(update)
         }

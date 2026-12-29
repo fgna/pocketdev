@@ -24,7 +24,7 @@ data class StageState(
     val label: String = stage.label,
 )
 
-data class ApkWorkflow(val stages: List<StageState> = (ApkStage.entries - ApkStage.UPDATE).map(::StageState)) {
+data class ApkWorkflow(val stages: List<StageState> = (ApkStage.entries - ApkStage.UPDATE).map(::StageState), val recovered: Boolean = false) {
     /** Only a verified download completes the last stage. */
     val ready: Boolean get() = stages.last().let { it.stage == ApkStage.RETRIEVE && it.status == StageStatus.PASSED }
     /** A run of only the tests, or of a server update, ends without an APK. */

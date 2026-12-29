@@ -58,10 +58,17 @@ The output is kept in `~/.cache/pocketdev/jobs` on the server, readable only for
 
 This needs `setsid` from util-linux, which Linux servers normally have. Without it, commands run as before and end or fail with the connection. A server that ends all processes of a user at logout (`KillUserProcesses=yes` in systemd) also ends these commands.
 
+## After Android reclaims PocketDev
+
+If Android ends PocketDev during a detached Test or Build stage, the project overview and workspace offer **Reconnect Get APK**. This attaches to the same job, replays its latest output and uses its completion once. It does not start a replacement command or update the checkout while the old job is running. The remaining stages continue only if the commands, selected tests, project, account and exact source/tool inputs still match. APK download still requires SHA-256 verification.
+
+The phone saves only the stage/job identity, hashes of the configuration and inputs, APK hashes needed by the build, and the number of answered prompts. It does not save interactive passwords or stage output in the recovery record. Enter any still-needed password again after reconnecting.
+
+Missing or expired server jobs are reported as unavailable. If local metadata is unreadable or settings changed, **Dismiss recovery** removes the recovery offer; it does not stop the original server command, which may still be running. Reconnecting is an explicit action. Recovery across force-stop or phone/server reboot is not guaranteed.
+
 ## Limits
 
-- PocketDev only attaches again while it is running. If Android ends the app, the command goes on, but its result is not used.
 - Services, databases or files outside the project that tests use are not compared. Use **⋮ → Test** or **⋮ → Build** to run a step in any case.
 - All apps are compared with the same main branch. An app that lives on a branch of its own needs its own project folder.
 - An APK path in the project settings must name a file that the Build command creates.
-- The stage list is kept while the app runs. After a restart the list is empty, but earlier results still count.
+- Only detached Test and Build stages of Get APK are recoverable after process restart. Short checks, downloads and standalone commands are not resumed; earlier verified results still count.

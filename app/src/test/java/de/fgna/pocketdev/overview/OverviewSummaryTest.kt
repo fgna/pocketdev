@@ -72,6 +72,26 @@ class OverviewSummaryTest {
             .put("run", JSONObject().put("active", active).put("status", status)).put("capacity", capacity), ""),
     )
 
+    @Test fun anInterruptedCurrentProjectShowsOneReconnectActionBeforeOtherSuggestions() {
+        val row = current.first()
+        val job = de.fgna.pocketdev.workflow.ApkCheckpoint(java.util.UUID.randomUUID().toString(), ApkStage.BUILD, "", "hash", "source", "tools", true)
+        var recovery by mutableStateOf(de.fgna.pocketdev.data.ApkRecovery(checkpoint = job))
+        val clicked = mutableListOf<String>()
+        compose.setContent {
+            PocketDevTheme {
+                OverviewContent(OverviewState(listOf(row, build)), {}, {}, { id, _ -> clicked += id }, {}, {}, { _, _ -> }, {}, {},
+                    recoveries = mapOf(row.projectId to recovery))
+            }
+        }
+        compose.onNodeWithText("Interrupted Get APK · Build").assertExists()
+        compose.onNodeWithText("Reconnect Get APK").performClick()
+        assertEquals(listOf(row.projectId), clicked)
+        recovery = recovery.copy(problem = "Get APK recovery metadata is unavailable. The server command may still be running.")
+        compose.onNodeWithText("Reconnect Get APK").assertDoesNotExist()
+        compose.onNodeWithText("Dismiss recovery").assertExists()
+        compose.onNodeWithText(recovery.message).assertExists()
+    }
+
     @Test fun activeNightshiftShowsStatusAndOpensTheRunQuietly() {
         var state by mutableStateOf(nightshift(active = true, status = "example/weather-app issue #12: testing (2/3)"))
         val opened = mutableListOf<Boolean>()

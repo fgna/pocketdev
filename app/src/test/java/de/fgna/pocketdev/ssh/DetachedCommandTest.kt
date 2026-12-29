@@ -1,11 +1,7 @@
 package de.fgna.pocketdev.ssh
 
 import java.io.File
-import java.net.InetAddress
-import java.net.ServerSocket
-import java.net.Socket
 import java.util.concurrent.CopyOnWriteArrayList
-import kotlin.concurrent.thread
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -17,38 +13,7 @@ import org.junit.Test
 
 /** Runs against a real OpenSSH server through a relay that can cut every connection. */
 class DetachedCommandTest {
-    private class Relay(private val target: Int) : AutoCloseable {
-        private val server = ServerSocket(0, 20, InetAddress.getByName("127.0.0.1"))
-        private val sockets = CopyOnWriteArrayList<Socket>()
-        @Volatile var open = true
-        val port get() = server.localPort
-
-        init {
-            thread(isDaemon = true) {
-                while (true) {
-                    val client = runCatching { server.accept() }.getOrNull() ?: break
-                    if (!open) { client.close(); continue }
-                    val remote = Socket("127.0.0.1", target)
-                    sockets += listOf(client, remote)
-                    for ((from, to) in listOf(client to remote, remote to client)) thread(isDaemon = true) {
-                        runCatching { from.getInputStream().copyTo(to.getOutputStream()) }
-                        runCatching { from.close() }
-                        runCatching { to.close() }
-                    }
-                }
-            }
-        }
-
-        fun cut(stayDown: Boolean = false) {
-            open = !stayDown
-            sockets.forEach { runCatching { it.close() } }
-            sockets.clear()
-        }
-
-        override fun close() { server.close(); cut(stayDown = true) }
-    }
-
-    private inner class Run(val sshd: LocalSshd, val relay: Relay, val id: String) {
+    private inner class Run(val sshd: LocalSshd, val relay: SshRelay, val id: String) {
         val events = CopyOnWriteArrayList<CommandEvent>()
         @Volatile var state = CommandUiState(command = "x")
         val executor = SshjCommandExecutor()
@@ -78,13 +43,96 @@ class DetachedCommandTest {
     }
 
     private fun test(id: String, block: suspend kotlinx.coroutines.CoroutineScope.(Run) -> Unit): Unit = LocalSshd().use { sshd ->
-        Relay(sshd.profile.port).use { relay ->
+        SshRelay(sshd.profile.port).use { relay ->
             runBlocking { withTimeout(120_000) { block(Run(sshd, relay, id)) } }
             assertEquals("still registered", false, SshjCommandExecutor.cancelMatching(id))
         }
     }
 
     private fun alive(pid: String) = runCatching { File("/proc/$pid/stat").readText().substringAfterLast(") ")[0] != 'Z' }.getOrDefault(false)
+
+    @Test fun aNewProcessAttachesToRunningAndCompletedJobsWithoutStartingAnything() = test("process-resume") { run ->
+        val jobId = java.util.UUID.randomUUID().toString()
+        fun command(resume: Boolean) = DetachedCommand(run.id, jobId = jobId, resumeOnly = resume) { script, id ->
+            run.executor.execute(run.sshd.profile.copy(port = run.relay.port), run.sshd.clientKey, script, commandId = id)
+        }
+        val first = launch(Dispatchers.IO) {
+            command(false).execute("echo run >> \$HOME/runs; echo first; until [ -e \$HOME/go ]; do sleep 0.1; done; echo last; exit 7", false)
+                .collect { run.events += it }
+        }
+        run.until("first output") { run.events.any { it is CommandEvent.Output && "first" in it.text } }
+        first.cancel()
+        // Process death closes every socket; cancellation alone cannot interrupt SSHJ's blocking join.
+        run.relay.cut()
+        first.join()
+        val second = launch(Dispatchers.IO) {
+            command(true).execute("echo DUPLICATE >> \$HOME/runs", false).collect { run.state = CommandStateReducer.reduce(run.state, it) }
+        }
+        run.until("replayed output") { "first" in run.state.stdout }
+        run.file("go").writeText("")
+        second.join()
+        assertEquals("first\nlast\n", run.state.stdout)
+        assertEquals(7, run.state.exitCode)
+        run.state = CommandUiState()
+        command(true).execute("echo DUPLICATE >> \$HOME/runs", false).collect { run.state = CommandStateReducer.reduce(run.state, it) }
+        assertEquals("first\nlast\n", run.state.stdout)
+        assertEquals(7, run.state.exitCode)
+        assertEquals("run\n", run.file("runs").readText())
+    }
+
+    @Test fun answeredPasswordsAreNotReplayedAsPromptsAfterRecreation() = test("process-input") { run ->
+        val jobId = java.util.UUID.randomUUID().toString()
+        val answered = java.util.concurrent.atomic.AtomicInteger()
+        fun command(resume: Boolean) = DetachedCommand(run.id, jobId = jobId, resumeOnly = resume,
+            answered = answered.get(), onAnswered = { answered.set(it) }) { script, id ->
+            run.executor.execute(run.sshd.profile.copy(port = run.relay.port), run.sshd.clientKey, script, commandId = id)
+        }
+        val marker = SudoPromptParser.MARKER
+        val first = launch(Dispatchers.IO) {
+            command(false).execute("printf %s $marker >&2; read -r a; echo answered; until [ -e \$HOME/go ]; do sleep 0.1; done; printf %s $marker >&2; read -r b; echo done", false)
+                .collect { run.state = CommandStateReducer.reduce(run.state, it) }
+        }
+        run.until("first prompt") { run.state.awaitingSudoPassword }
+        assertTrue(run.executor.sendInput(run.id, "fixture password"))
+        run.until("answered") { answered.get() == 1 && "answered" in run.state.stdout }
+        first.cancel()
+        // Process death closes every socket; cancellation alone cannot interrupt SSHJ's blocking join.
+        run.relay.cut()
+        first.join()
+        run.state = CommandUiState()
+        val second = launch(Dispatchers.IO) {
+            command(true).execute("", false).collect { run.state = CommandStateReducer.reduce(run.state, it) }
+        }
+        run.until("replay") { "answered" in run.state.stdout }
+        delay(300)
+        assertFalse(run.state.awaitingSudoPassword)
+        run.file("go").writeText("")
+        run.until("next prompt") { run.state.awaitingSudoPassword }
+        assertTrue(run.executor.sendInput(run.id, "second fixture password"))
+        second.join()
+        assertEquals(0, run.state.exitCode)
+        assertEquals(2, answered.get())
+    }
+
+    @Test fun missingOrExpiredJobsAreUnavailableAndNeverRecreated() = test("process-missing") { run ->
+        val jobId = java.util.UUID.randomUUID().toString()
+        repeat(3) { attempt ->
+            if (attempt == 1) run.file(".cache/pocketdev/jobs/$jobId").mkdirs()
+            if (attempt == 2) {
+                // A stale PID belonging to some other process is not our running job.
+                run.file(".cache/pocketdev/jobs/$jobId/pid").writeText("1")
+                run.file(".cache/pocketdev/jobs/$jobId/out").writeText("partial\n")
+                run.file(".cache/pocketdev/jobs/$jobId/err").writeText("")
+            }
+            DetachedCommand(run.id, jobId = jobId, resumeOnly = true) { script, id ->
+                run.executor.execute(run.sshd.profile.copy(port = run.relay.port), run.sshd.clientKey, script, commandId = id)
+            }.execute("touch \$HOME/duplicate", false).collect { run.state = CommandStateReducer.reduce(run.state, it) }
+            assertTrue(run.state.stderr, "unavailable or expired" in run.state.stderr)
+            assertFalse(run.file("duplicate").exists())
+        }
+        assertEquals("1", run.file(".cache/pocketdev/jobs/$jobId/pid").readText())
+        assertFalse(run.file(".cache/pocketdev/jobs/$jobId/exit").exists())
+    }
 
     @Test fun outputAndExitCodeArriveLikeWithoutDetaching() = test("detached-plain") { run ->
         val expected = SshjCommandExecutor().let { plain ->

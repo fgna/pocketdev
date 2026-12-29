@@ -198,22 +198,23 @@ internal fun WorkspaceScreen(
     // Imported projects may have the Android buttons without being an app. An own Build command counts at once.
     val noAppFound = status?.android == false &&
         steps.none { it.id == "build" && !GradleWrapper.isDefaultAction("build", it.command.trim()) }
+    val recovery = project?.id?.let { state.apkRecoveries[it] }
     val offersApk = android && !noAppFound
     var downloadInstalled by remember(state.activeTabId, artifact.localPath, artifact.sha256) { mutableStateOf<Boolean?>(null) }
     val suggestion = when {
-        status == null -> Suggestion.NONE
+        recovery != null || status == null -> Suggestion.NONE
         offersApk && artifact.localPath != null && workflow?.ready == true -> status.suggestionAfterGetApk(downloadInstalled)
         else -> status.suggestion(getApk = offersApk)
     }
     // Once everything is current, how it got there is only shown on request.
-    val settled = android && status?.status == OverviewStatus.CURRENT && workflow?.running != true &&
+    val settled = recovery == null && android && status?.status == OverviewStatus.CURRENT && workflow?.running != true &&
         workflow?.testsOnly != true && workflow?.stages?.none { it.status == StageStatus.FAILED || it.status == StageStatus.CANCELLED } != false
     var details by rememberSaveable(state.activeTabId) { mutableStateOf(false) }
     val canConnect = profile != null && profile.hostKeySha256.isNotBlank() && state.hasStoredSecret
 
     var confirmGetApk by remember(project?.id) { mutableStateOf(false) }
     var pendingAction by remember(project?.id, project?.actionProfileId, project?.customActions, project?.actionOrder, state.actionProfiles) { mutableStateOf<ActionDefinition?>(null) }
-    val startGetApk = { if (steps.any { it.requiresConfirmation }) confirmGetApk = true else onGetApk() }
+    val startGetApk = { if (recovery == null && steps.any { it.requiresConfirmation }) confirmGetApk = true else onGetApk() }
     val startAction = { action: ActionDefinition -> if (action.requiresConfirmation) pendingAction = action else onProjectAction(action.id) }
     if (confirmGetApk && profile != null) ConfirmRun("Get APK", "${profile.description}\n\n${steps.joinToString("\n") { it.command }}", !busy, { confirmGetApk = false }, onGetApk)
     pendingAction?.let { action ->
@@ -328,22 +329,25 @@ internal fun WorkspaceScreen(
                                     modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    if (status != null) ResolveBranch(status, onPrepare, canConnect && !busy)
-                                    if (project.serverUpdate.isNotBlank() || status?.steps?.server != null) SuggestedButton(suggestion == Suggestion.UPDATE_SERVER, onClick = onUpdateServer, enabled = canConnect && !busy) { Text("Update server") }
-                                    if (android && (!settled || details)) artifact.localPath?.let { path ->
-                                        SuggestedButton(suggestion == Suggestion.INSTALL, onClick = { onOpenArtifact(path) }, enabled = !artifact.downloading) { Text("Open APK") }
+                                    if (recovery != null) SuggestedButton(true, onClick = onGetApk, enabled = !busy && (recovery.problem != null || canConnect)) { Text(recovery.action) }
+                                    if (recovery == null) {
+                                        if (status != null) ResolveBranch(status, onPrepare, canConnect && !busy)
+                                        if (project.serverUpdate.isNotBlank() || status?.steps?.server != null) SuggestedButton(suggestion == Suggestion.UPDATE_SERVER, onClick = onUpdateServer, enabled = canConnect && !busy) { Text("Update server") }
+                                        if (android && (!settled || details)) artifact.localPath?.let { path ->
+                                            SuggestedButton(suggestion == Suggestion.INSTALL, onClick = { onOpenArtifact(path) }, enabled = !artifact.downloading) { Text("Open APK") }
+                                        }
+                                        if (offersApk) SuggestedButton(
+                                            suggestion == Suggestion.GET_APK || suggestion == Suggestion.INSTALL && artifact.localPath == null,
+                                            onClick = startGetApk, enabled = canConnect && !busy,
+                                        ) { Text("Get APK") }
+                                        status?.steps?.branch?.takeIf { it.next == suggestion && it.next != Suggestion.PULL }?.let { branch ->
+                                            SuggestedButton(true, onClick = { onBranch(project.id, branch) }, enabled = canConnect && !busy) { Text(branch.next.branchLabel) }
+                                        }
+                                        SuggestedButton(suggestion == Suggestion.PULL, onClick = onPullMain, enabled = !busy && state.hasStoredSecret) { Text("Pull main") }
+                                        direct.forEach { action -> SuggestedButton(false, onClick = { startAction(action) }, enabled = !busy) { Text(action.label) } }
+                                        if (profile != null) WebPageButton(project.webPage, profile.host)
+                                        CommandFavorites(project, canLoad = !busy, onFavoriteChange = onCommandFavoriteChange, onLoad = onLoadCommandFavorite)
                                     }
-                                    if (offersApk) SuggestedButton(
-                                        suggestion == Suggestion.GET_APK || suggestion == Suggestion.INSTALL && artifact.localPath == null,
-                                        onClick = startGetApk, enabled = canConnect && !busy,
-                                    ) { Text("Get APK") }
-                                    status?.steps?.branch?.takeIf { it.next == suggestion && it.next != Suggestion.PULL }?.let { branch ->
-                                        SuggestedButton(true, onClick = { onBranch(project.id, branch) }, enabled = canConnect && !busy) { Text(branch.next.branchLabel) }
-                                    }
-                                    SuggestedButton(suggestion == Suggestion.PULL, onClick = onPullMain, enabled = !busy && state.hasStoredSecret) { Text("Pull main") }
-                                    direct.forEach { action -> SuggestedButton(false, onClick = { startAction(action) }, enabled = !busy) { Text(action.label) } }
-                                    if (profile != null) WebPageButton(project.webPage, profile.host)
-                                    CommandFavorites(project, canLoad = !busy, onFavoriteChange = onCommandFavoriteChange, onLoad = onLoadCommandFavorite)
                                 }
                                 if (execution.command.isNotBlank()) FavoriteStar(project, execution.command, onCommandFavoriteChange)
                             }
@@ -377,8 +381,8 @@ internal fun WorkspaceScreen(
                                 if (execution.running) Button(onClick = onStop) { Text("Stop · Ctrl-C") }
                                 // A command that just ran is there to be repeated, not to be the next step.
                                 else SuggestedButton(
-                                    execution.command.isNotBlank() && execution.command.trim() != execution.executedCommand,
-                                    onClick = onRun, enabled = profile != null && state.hasStoredSecret && execution.command.isNotBlank() && !busy,
+                                    recovery == null && execution.command.isNotBlank() && execution.command.trim() != execution.executedCommand,
+                                    onClick = onRun, enabled = recovery == null && profile != null && state.hasStoredSecret && execution.command.isNotBlank() && !busy,
                                 ) { Text("Run") }
                             }
                         }
@@ -426,7 +430,9 @@ internal fun WorkspaceScreen(
                             FilterChip(chosen, { if (!chosen) onSelectApp(project.id, app.path.orEmpty()) }, { Text(app.name) }, enabled = !busy)
                         }
                     }
+                    if (workflow?.recovered == true && workflow.ready) Text("Get APK recovered", style = MaterialTheme.typography.bodyMedium)
                     if (!settled || details) {
+                        recovery?.let { Text(it.message, style = MaterialTheme.typography.bodyMedium) }
                         workflow?.let { ApkWorkflowView(it) }
                         if (android) artifact.localPath?.let { path -> InstallStatusView(path, artifact.sha256) { downloadInstalled = it } }
                     }
