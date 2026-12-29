@@ -109,6 +109,12 @@ fun PocketDevApp(
             transfers.reportPhoneFolderError("Could not keep access to this folder: ${it.message}")
         }
     }
+    LaunchedEffect(transferState.choosePhoneFolder) {
+        if (transferState.choosePhoneFolder) {
+            transfers.phoneFolderAsked()
+            chooseWorkspaceFolder.launch(null)
+        }
+    }
     var issueDraft by remember(state.project?.id, state.project?.provider, state.project?.githubRepository, state.repositories) { mutableStateOf<DiagnosticIssueDraft?>(null) }
     val scope = rememberCoroutineScope()
     var pendingNetworkAction by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -245,9 +251,7 @@ fun PocketDevApp(
                 onPrepare = onPrepare,
                 transferState = transferState,
                 onWorkspaceDownload = { listing, names ->
-                    withLanPermission {
-                        if (transfers.requestWorkspaceDownload(listing, names)) chooseWorkspaceFolder.launch(null)
-                    }
+                    withLanPermission { transfers.requestWorkspaceDownload(listing, names) }
                 },
                 onCancelTransfer = transfers::cancelTransfer,
                 onRetryTransfer = transfers::retryTransfer,

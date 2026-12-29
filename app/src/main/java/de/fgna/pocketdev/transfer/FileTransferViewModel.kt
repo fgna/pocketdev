@@ -55,6 +55,8 @@ data class FileTransferState(
     val message: String? = null,
     val error: String? = null,
     val workspaceTransfer: Boolean = false,
+    /** A Workspace download waits for the folder picker of Android. */
+    val choosePhoneFolder: Boolean = false,
 )
 
 class FileTransferViewModel(application: Application) : AndroidViewModel(application) {
@@ -419,16 +421,24 @@ class FileTransferViewModel(application: Application) : AndroidViewModel(applica
 
     private var pendingWorkspace: Pair<WorkspaceListing, List<String>>? = null
 
-    /** Returns true when the caller must launch the SAF folder picker. */
-    fun requestWorkspaceDownload(listing: WorkspaceListing, names: Set<String>): Boolean {
-        if (_state.value.busy) return false
+    /** Downloads, or asks for a phone folder first. A cloud folder may answer slowly, so it is checked in the background. */
+    fun requestWorkspaceDownload(listing: WorkspaceListing, names: Set<String>) {
+        if (_state.value.busy) return
         val selected = listing.selected(names)
         pendingWorkspace = listing to selected
-        _state.update { it.copy(workspaceTransfer = true, error = null, message = null, canRetry = false) }
-        if (_state.value.phoneTreeUri?.let { usablePhoneRoot(Uri.parse(it)) } == null) return true
-        resumeWorkspaceDownload()
-        return false
+        val folder = _state.value.phoneTreeUri
+        _state.update {
+            it.copy(workspaceTransfer = true, busy = true, canCancel = false, progress = "Checking the phone folder…", error = null, message = null, canRetry = false)
+        }
+        viewModelScope.launch {
+            val usable = runCatchingIo { folder?.let { usablePhoneRoot(Uri.parse(it)) } != null }.getOrDefault(false)
+            _state.update { it.copy(busy = false, progress = null, choosePhoneFolder = !usable) }
+            if (usable) resumeWorkspaceDownload()
+        }
     }
+
+    /** The picker is open. */
+    fun phoneFolderAsked() { _state.update { it.copy(choosePhoneFolder = false) } }
 
     fun cancelWorkspaceFolderChoice() { pendingWorkspace = null }
 

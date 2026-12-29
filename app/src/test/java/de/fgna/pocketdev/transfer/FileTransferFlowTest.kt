@@ -188,12 +188,16 @@ class FileTransferFlowTest {
             assertNull(vm.finish().error)
             val before = vm.state.value
             // No phone folder configured: opening the picker keeps the exact source selection.
-            assertTrue(vm.requestWorkspaceDownload(listing, setOf(special)))
+            vm.requestWorkspaceDownload(listing, setOf(special))
+            assertTrue("the folder is checked in the background", vm.state.value.busy)
+            assertTrue(vm.finish().choosePhoneFolder)
+            vm.phoneFolderAsked()
             vm.chooseWorkspaceFolder(DocumentsContract.buildTreeDocumentUri(FolderProvider.AUTHORITY, "root"))
             assertNull(vm.finish().error)
             assertEquals("from first", File(phone, special).readText())
-            assertFalse(vm.requestWorkspaceDownload(listing, listing.selectableNames))
+            vm.requestWorkspaceDownload(listing, listing.selectableNames)
             assertNull(vm.finish().error)
+            assertFalse(vm.state.value.choosePhoneFolder)
             assertEquals("second file", File(phone, "second.txt").readText())
             assertEquals("from first", File(phone, special.removeSuffix(".txt") + " (1).txt").readText())
             assertEquals(before.serverId, vm.state.value.serverId)
