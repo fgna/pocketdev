@@ -15,6 +15,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -140,7 +141,14 @@ class TerminalController(private val application: Application, private val scope
                 } ?: error("No SSH credentials stored")
                 if (token != generation) return@launch
                 current.run(profile, secret, size = { viewport }) { chunk ->
-                    synchronized(currentScreen) { currentScreen.consume(chunk) { if (!current.initializing) show() } }
+                    synchronized(currentScreen) {
+                        currentScreen.consume(chunk) {
+                            // The next drawing gets its own time.
+                            overdue?.cancel()
+                            overdue = null
+                            if (!current.initializing) show()
+                        }
+                    }
                     currentScreen.takeReplies().takeIf(String::isNotEmpty)?.let { current.reply(it) }
                     synchronized(currentScreen) {
                         if (!currentScreen.updating) {
@@ -149,7 +157,8 @@ class TerminalController(private val application: Application, private val scope
                             if (!current.initializing) show()
                         } else if (overdue?.isActive != true) overdue = scope.launch(Dispatchers.Default) {
                             delay(UPDATE_LIMIT_MS)
-                            showUnfinished()
+                            // It may have been cancelled while it waited for the lock.
+                            synchronized(currentScreen) { if (isActive) showUnfinished() }
                         }
                     }
                 }
