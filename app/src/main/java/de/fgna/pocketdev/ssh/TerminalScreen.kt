@@ -209,6 +209,17 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
 
     fun needsMarking(text: String): Boolean = text.any { it == '\t' || it == '\n' || it == '\r' }
 
+    /**
+     * The program is still drawing (synchronized update, mode 2026). It often empties the screen first, so that
+     * nothing should be shown before it is done.
+     */
+    @Volatile var updating = false
+        private set
+    private var updateCompleted = false
+
+    /** The program did not say in time that it is done, or it is gone. */
+    @Synchronized fun endUpdate() { updating = false }
+
     /** Answers to terminal queries, to be written back to the program. Cleared by reading. */
     @Synchronized fun takeReplies(): String = replies.toString().also { replies.clear() }
 
@@ -217,8 +228,16 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
         return render()
     }
 
-    @Synchronized fun consume(chunk: String) {
-        for (ch in chunk) step(ch)
+    /** [onComplete] is called if the program begins to draw again within [chunk], while the screen is still complete. */
+    @Synchronized fun consume(chunk: String, onComplete: () -> Unit = {}) {
+        updateCompleted = false
+        for (ch in chunk) {
+            val before = updating
+            // The next drawing only starts after this character, which itself changes nothing on the screen.
+            step(ch)
+            if (before && !updating) updateCompleted = true
+            if (!before && updating && updateCompleted) onComplete()
+        }
     }
 
     private fun step(ch: Char) {
@@ -427,6 +446,7 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
         regionBottom = rows - 1
         applicationCursorKeys = false
         bracketedPaste = false
+        updating = false
         cursorVisible = true
         style = TerminalStyle()
         clear()
@@ -540,6 +560,7 @@ class TerminalScreen(columns: Int = 80, rows: Int = 24) {
         when (code) {
             1 -> applicationCursorKeys = enabled
             2004 -> bracketedPaste = enabled
+            2026 -> updating = enabled
             25 -> cursorVisible = enabled
             47, 1047, 1049 -> if (enabled && savedMain == null) {
                 savedMain = cells

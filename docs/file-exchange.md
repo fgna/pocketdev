@@ -8,6 +8,10 @@ For outgoing transfers to another app, download server files into the phone fold
 
 Existing files are kept; another copy gets a name such as `notes (1).txt`. A download cannot replace a phone folder. Files use temporary `.part` names until complete where the destination supports renaming; other Android providers save directly and remove failed writes. If an operation fails or is cancelled, completed files stay and **Retry remaining files** retries the rest. Cancellation waits for the current I/O to return. Errors identify inaccessible folders or incomplete files that could not be removed. After a lost connection, refresh the server folder and remove any abandoned `.pocketdev-….part` file before retrying. Transfers do not promise survival across force-stop or process death.
 
+## Downloads from the Workspace
+
+After a successful `ls` in the Workspace, its files can be chosen and downloaded. This also works with options and one folder, such as `ls -la build/outputs` or `ls ~/exports`, and if the `ls` is the last of several commands. Hidden files are offered if the options show them. PocketDev reads the folder itself over SFTP and never takes names from the output. Pipes, patterns, variables, several folders and recursive listings offer no download.
+
 ## Android acceptance walkthrough
 
 This short author walkthrough complements the automated provider, SSH, Compose and native drag-boundary tests; it covers Android/app compatibility those tests cannot reproduce.

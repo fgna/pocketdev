@@ -13,6 +13,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -171,6 +172,16 @@ class TerminalPageTest {
         compose.onNodeWithContentDescription("k").performClick()
         compose.onNodeWithText("Enter ↵").performClick()
         waitFor { terminal.state.value.output.lines().any { it.trim() == "k" } }
+
+        // #477: what a program is still drawing stays out of sight, unless it never says that it is done.
+        val seen = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val watching = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined).launch { terminal.state.collect { seen += it.output } }
+        terminal.sendLive("printf '\\033[?2026hha'; sleep 0.3; printf 'lf\\033[?2026l\\n\\033[?2026hun'; sleep 3; echo done\r")
+        waitFor { seen.any { it.endsWith("\nun") } }
+        assertTrue(seen.any { it.endsWith("\nhalf") })
+        assertFalse(seen.any { it.endsWith("\nha") })
+        waitFor { "undone" in terminal.state.value.output }
+        watching.cancel()
 
         // A question for a secret gets its own hidden field, without what waits in the text field.
         compose.onNodeWithText("Use text field").performClick()

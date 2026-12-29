@@ -157,6 +157,26 @@ class TerminalInputTest {
         assertEquals(1, taps)
     }
 
+    /** #477: a new line must not be shown once with the page still at its old place. */
+    @Test fun thePageFollowsNewLinesWhileItIsMeasured() {
+        var lines by mutableIntStateOf(60)
+        val scroll = androidx.compose.foundation.ScrollState(0)
+        compose.setContent {
+            TerminalOutput(AnnotatedString((1..lines).joinToString("\n") { "Line $it" }), null, Modifier.height(200.dp), scroll)
+        }
+        compose.waitForIdle()
+        // Called right after the measuring, before anything else can move the page.
+        val measured = java.util.Collections.synchronizedSet(mutableSetOf<Pair<Int, Int>>())
+        val watching = androidx.compose.runtime.snapshots.Snapshot.registerApplyObserver { _, _ -> measured += scroll.value to scroll.maxValue }
+        for (count in listOf(63, 61)) {
+            compose.runOnIdle { lines = count }
+            compose.waitForIdle()
+        }
+        watching.dispose()
+        assertEquals("Not every change was seen: $measured", 3, measured.map { it.second }.toSet().size)
+        assertEquals(emptyList<Pair<Int, Int>>(), measured.filter { (at, bottom) -> at != bottom })
+    }
+
     @Test fun resizingForKeyboardKeepsThePromptInTheViewportWithoutNewOutput() {
         val history = (1..45).joinToString("\n") { "History line $it" } + "\n"
         val transcript = history + "fish> git sw" + (1..22).joinToString("") { "\nSuggestion $it" }

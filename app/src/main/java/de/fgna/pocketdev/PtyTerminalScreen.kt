@@ -9,9 +9,11 @@ import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -52,6 +54,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -378,28 +381,42 @@ internal fun TerminalCopyMenu(state: PtyTerminalState, onCopy: (String) -> Unit)
 
 /** A long press selects text to copy, as everywhere on Android. */
 @Composable
-internal fun TerminalOutput(text: AnnotatedString, cursorOffset: Int?, modifier: Modifier = Modifier) {
-    val scroll = rememberScrollState()
+internal fun TerminalOutput(
+    text: AnnotatedString, cursorOffset: Int?, modifier: Modifier = Modifier, scroll: ScrollState = rememberScrollState(),
+) {
     val horizontalScroll = rememberScrollState()
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val currentText by rememberUpdatedState(text.text)
     val currentCursor by rememberUpdatedState(cursorOffset)
+    fun cursorTop() = layout?.takeIf { it.layoutInput.text.text == currentText }?.let { measured ->
+        currentCursor?.takeIf { it in currentText.indices }?.let { offset ->
+            measured.getLineTop(measured.getLineForOffset(offset)).toInt()
+        }
+    }
     LaunchedEffect(Unit) {
         snapshotFlow {
-            val cursorTop = layout?.takeIf { it.layoutInput.text.text == currentText }?.let { measured ->
-                currentCursor?.takeIf { it in currentText.indices }?.let { offset ->
-                    measured.getLineTop(measured.getLineForOffset(offset)).toInt()
-                }
-            }
             // Keyboard toggles change the available height even when the shell prints nothing.
-            Triple(scroll.maxValue, cursorTop, currentText)
+            Triple(scroll.maxValue, cursorTop(), currentText)
         }.collect { (bottom, cursorTop) ->
             if (bottom != Int.MAX_VALUE) scroll.scrollTo(minOf(bottom, cursorTop ?: bottom))
         }
     }
+    // The effect above comes one frame late. Without this, the whole page would jump with every new line.
+    val measuredBottom = remember { intArrayOf(-1) }
+    val followsAtOnce = Modifier.layout { measurable, constraints ->
+        val placeable = measurable.measure(constraints)
+        Snapshot.withoutReadObservation {
+            val bottom = scroll.maxValue
+            if (bottom != Int.MAX_VALUE && bottom != measuredBottom[0]) {
+                measuredBottom[0] = bottom
+                scroll.dispatchRawDelta((minOf(bottom, cursorTop() ?: bottom) - scroll.value).toFloat())
+            }
+        }
+        layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+    }
     Box(modifier) {
         SelectionContainer(
-            modifier = Modifier.fillMaxSize().verticalScroll(scroll).horizontalScroll(horizontalScroll).padding(TERMINAL_PADDING),
+            modifier = Modifier.fillMaxSize().then(followsAtOnce).verticalScroll(scroll).horizontalScroll(horizontalScroll).padding(TERMINAL_PADDING),
         ) {
             Text(
                 text = text, modifier = Modifier.fillMaxSize(), color = TERMINAL_FOREGROUND,
