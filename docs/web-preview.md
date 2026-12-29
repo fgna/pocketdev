@@ -2,6 +2,8 @@
 
 Open a project in Workspace and tap **Web Preview**. Enter the absolute path of the website's document root on that project's server, for example `/srv/weather-app/dist`, then tap **Start preview**. Choose a directory containing only publishable website files; PocketDev never chooses the repository root for you. Python 3 must be available on the server.
 
+For an Android app, the button only appears if a web page or a server update is set under **More → Projects**: an app alone has no website to show.
+
 When the server and SSH forward are ready, Workspace shows a clickable `http://127.0.0.1:…` address. Tap it to open the external Android browser. File changes appear on reload. Return to Workspace and tap **Stop preview**, or use the preview notification's Stop action.
 
 For an already running development server, select its **Web Preview · http://localhost:…** entry below Workspace command output and confirm **Start preview**. Only HTTP URLs for `localhost`, `127.0.0.1`, or `[::1]`, with ports 1–65535 (default 80), are accepted. Paths, encoded queries and fragments are preserved. Output never starts a forward automatically. Stop closes only the forward and leaves that independent server running. Redirects or absolute links to other origins are not rewritten.

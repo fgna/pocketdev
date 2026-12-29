@@ -12,6 +12,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import de.fgna.pocketdev.Output
 import de.fgna.pocketdev.PocketDevState
+import de.fgna.pocketdev.project.ProjectConfig
 import de.fgna.pocketdev.ui.PocketDevTheme
 import org.junit.Assert.*
 import org.junit.Rule
@@ -82,6 +83,20 @@ class Issue452WebPreviewUiTest {
         compose.onNodeWithText("Web Preview · Weather · ready").assertExists()
         compose.onNodeWithText(url).performClick()
         assertEquals(url, opened)
+        compose.onNodeWithText("Stop preview").performClick()
+        assertEquals(1, stopped)
+    }
+
+    @Test fun anAppAloneOffersNoPreviewButARunningOneCanBeStopped() {
+        val app = ProjectConfig("weather-app", "/srv/weather-app", "", "")
+        assertEquals(listOf(false, true, true, true), listOf(
+            app.offersWebPreview(true), app.offersWebPreview(false), app.copy(webPage = "/").offersWebPreview(true), app.copy(serverUpdate = "make up").offersWebPreview(true),
+        ))
+        var stopped = 0
+        compose.setContent {
+            PocketDevTheme { Column { WebPreviewControls(WebPreviewState(phase = PreviewPhase.READY, projectId = "one", projectName = "Weather"), "other", true, {}, { stopped++ }, offered = false) } }
+        }
+        compose.onNodeWithText("Web Preview").assertDoesNotExist()
         compose.onNodeWithText("Stop preview").performClick()
         assertEquals(1, stopped)
     }
