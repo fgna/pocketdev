@@ -279,6 +279,7 @@ class ApkWorkflowRunner(
         val outdated = when {
             known == null -> "No earlier result"
             else -> known.outdated(command, inputs) ?: "The APK is missing or changed".takeUnless { unchanged(before) }
+                ?: "The APK belongs to an earlier commit".takeUnless { belongsToThisCommit(before) }
         }
         if (outdated == null && recoveredResult == null) {
             set(StageStatus.REUSED, "Nothing changed since this build")
@@ -312,6 +313,13 @@ class ApkWorkflowRunner(
         // Without a choice every APK counts, because the user may pick any of them.
         val chosen = apkPath.ifBlank { null } ?: return now == evidence.apks
         return now[chosen] != null && now[chosen] == evidence.apks[chosen]
+    }
+
+    /** Otherwise the overview would ask for a build that is never made. Without a commit to compare, there is nothing to renew. */
+    private fun belongsToThisCommit(now: Map<String, String>): Boolean {
+        val revision = inputs.revision ?: return true
+        val chosen = apkPath.ifBlank { null }?.let { listOfNotNull(now[it]) } ?: now.values
+        return chosen.any { evidence.revisions[it] == revision }
     }
 
     private suspend fun retrieve(apks: Map<String, String>) {

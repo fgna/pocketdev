@@ -491,6 +491,11 @@ class ApkWorkflowRunnerTest {
         val copied = change("cat src.txt > ${apk.relativeTo(project)}")
         getApk()
         assertEquals(copied, revision())
+        // Earlier versions kept the old commit although this build is known. It runs once more then, and is reused afterwards.
+        evidence = evidence.copy(revisions = evidence.revisions.mapValues { first!! })
+        assertStages(getApk(), passed, reused, passed, passed)
+        assertEquals(copied, revision())
+        assertStages(getApk(), passed, reused, reused, passed)
         val recovered = change("cat src.txt > ${apk.relativeTo(project)} # again")
         interrupt(ApkStage.BUILD)
         getApk(recovery = checkpoint)
