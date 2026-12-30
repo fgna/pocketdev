@@ -89,6 +89,8 @@ class ApkWorkflowRunner(
     private var basis = ""
     private var recoveredResult: RemoteResult? = null
     private var confirmedEnd = false
+    /** When the APKs of the latest [apks] were written. */
+    private var apksWritten = emptyMap<String, String>()
 
     /** The project has no Gradle wrapper, although its commands need one. */
     var gradleMissing = false
@@ -203,13 +205,13 @@ class ApkWorkflowRunner(
     }
 
     /** Runs the command and returns the evidence, or null if the result cannot be reused later. */
-    private suspend fun execute(command: String, note: String, shown: String = command, beforeApks: Map<String, String> = emptyMap()): Pair<StageEvidence?, RemoteResult> {
+    private suspend fun execute(command: String, note: String, shown: String = command, beforeApks: Map<String, String> = emptyMap(), beforeWritten: Map<String, String> = emptyMap()): Pair<StageEvidence?, RemoteResult> {
         begin(stage, note)
         val before = inputs
         val recovered = recoveredResult
         val result = if (recovered != null) recovered.also { recoveredResult = null } else {
             confirmedEnd = false
-            val job = ApkCheckpoint(UUID.randomUUID().toString(), stage, test, apkIdentity(command), inputs.sources, inputs.surroundings, inputs.unknown == null, beforeApks)
+            val job = ApkCheckpoint(UUID.randomUUID().toString(), stage, test, apkIdentity(command), inputs.sources, inputs.surroundings, inputs.unknown == null, beforeApks, beforeWritten = beforeWritten)
             host.checkpoint(job)
             host.executeOwned(command, AndroidSdk.prepare(command), shown, job, resume = false)
         }
@@ -272,6 +274,7 @@ class ApkWorkflowRunner(
     private suspend fun build(command: String): Map<String, String> {
         begin(ApkStage.BUILD)
         val before = if (recoveredResult != null) recovery!!.beforeApks else apks()
+        val beforeWritten = if (recoveredResult != null) recovery!!.beforeWritten else apksWritten
         val known = evidence.build
         val outdated = when {
             known == null -> "No earlier result"
@@ -282,11 +285,15 @@ class ApkWorkflowRunner(
             return before
         }
         save(evidence.copy(build = null, apks = emptyMap()))
-        val (proof, result) = execute(command, outdated.orEmpty(), beforeApks = before)
+        val (proof, result) = execute(command, outdated.orEmpty(), beforeApks = before, beforeWritten = beforeWritten)
         val after = apks()
         save(evidence.copy(build = proof, apks = if (proof == null) emptyMap() else after))
-        // Gradle leaves an APK alone that already matches. Any other untouched APK may come from an earlier commit.
-        val written = after.filter { (path, sha256) -> before[path] != sha256 || GradleWrapper.builds(command, path) }.values
+        // Gradle leaves an APK alone that already matches, also inside a script. A script may also write the same contents again.
+        // Any other untouched APK may come from an earlier commit.
+        val written = after.filter { (path, sha256) ->
+            before[path] != sha256 || GradleWrapper.builds(command, path) || GradleWrapper.confirms(result.output, path) ||
+                beforeWritten[path].let { it != null && apksWritten[path] != null && it != apksWritten[path] }
+        }.values
         inputs.revision?.let { save(evidence.withRevision(written, it)) }
         val untouched = after.isNotEmpty() && after == before
         host.checkpoint(null)
@@ -294,7 +301,11 @@ class ApkWorkflowRunner(
         return after
     }
 
-    private suspend fun apks() = ApkWorkflowScripts.parseApks(probe(ApkWorkflowScripts.listApks(projectPath, apkPath)).output)
+    private suspend fun apks(): Map<String, String> {
+        val output = probe(ApkWorkflowScripts.listApks(projectPath, apkPath)).output
+        apksWritten = ApkWorkflowScripts.parseWritten(output)
+        return ApkWorkflowScripts.parseApks(output)
+    }
 
     private fun unchanged(now: Map<String, String>): Boolean {
         if (now.isEmpty()) return false

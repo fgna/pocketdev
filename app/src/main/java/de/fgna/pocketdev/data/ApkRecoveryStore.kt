@@ -27,10 +27,12 @@ class ApkRecoveryStore(context: Context) {
             val json = JSONObject(prefs.getString(id, null)!!)
             require(json.getInt("version") == 1)
             val apks = json.getJSONObject("apks")
+            val written = json.optJSONObject("written") ?: JSONObject()
             ApkRecovery(json.getString("place"), json.getString("configuration"), ApkCheckpoint(
                 json.getString("job"), ApkStage.valueOf(json.getString("stage")), json.getString("test"), json.getString("command"),
                 json.optString("sources").ifEmpty { null }, json.optString("surroundings").ifEmpty { null }, json.getBoolean("known"),
                 apks.keys().asSequence().associateWith(apks::getString), json.getInt("answered"),
+                written.keys().asSequence().associateWith(written::getString),
             ))
         }.getOrElse { ApkRecovery(problem = "Get APK recovery metadata is unavailable. The server command may still be running.") }
     }
@@ -43,7 +45,7 @@ class ApkRecoveryStore(context: Context) {
             val json = JSONObject().put("version", 1).put("place", recovery.place).put("configuration", recovery.configuration)
                 .put("job", job.jobId).put("stage", job.stage.name).put("test", job.test).put("command", job.commandHash)
                 .putOpt("sources", job.sources).putOpt("surroundings", job.surroundings).put("known", job.inputsKnown)
-                .put("apks", JSONObject(job.beforeApks)).put("answered", job.answeredPrompts)
+                .put("apks", JSONObject(job.beforeApks)).put("written", JSONObject(job.beforeWritten)).put("answered", job.answeredPrompts)
             editor.putString(projectId, json.toString())
         }
         check(editor.commit()) { "Could not save Get APK recovery metadata" }

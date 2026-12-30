@@ -14,6 +14,7 @@ data class ApkCheckpoint(
     val inputsKnown: Boolean,
     val beforeApks: Map<String, String> = emptyMap(),
     val answeredPrompts: Int = 0,
+    val beforeWritten: Map<String, String> = emptyMap(),
 ) {
     init {
         require(UUID.fromString(jobId).toString() == jobId)

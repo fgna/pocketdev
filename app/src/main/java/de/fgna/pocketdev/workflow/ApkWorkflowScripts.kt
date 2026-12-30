@@ -14,6 +14,7 @@ internal object ApkWorkflowScripts {
     private const val APP_EDITS = "POCKETDEV_APP_EDITS:"
     private const val HIDDEN = "Git is told to ignore changes in a file"
     private const val UNKNOWN = "POCKETDEV_UNKNOWN:"
+    private const val WRITTEN = "POCKETDEV_WRITTEN:"
 
     private fun shell(template: String) = template.trimIndent().replace("@", "$").replace("__UPSTREAM__", "@{upstream}")
 
@@ -204,11 +205,11 @@ internal object ApkWorkflowScripts {
             value(COMMIT)?.takeIf { value(UNKNOWN)?.startsWith(HIDDEN) != true }?.let { Revision(it, EDITED !in lines, value(EDITS).takeIf { EDITED in lines }, appFolder, value(APP_EDITS)) })
     }
 
-    /** SHA-256 and project-relative path of every APK that can be chosen. */
+    /** SHA-256, project-relative path and time of the last change of every APK that can be chosen. */
     fun listApks(projectPath: String, configured: String): String = enter(projectPath) + findApks +
-        "\npocketdev_apks | while IFS= read -r apk; do if [ -n \"\$apk\" ]; then sha256sum \"\$apk\"; fi; done\n" +
+        "\npocketdev_apks | while IFS= read -r apk; do if [ -n \"\$apk\" ]; then pocketdev_apk \"\$apk\"; fi; done\n" +
         (if (configured.isBlank()) "" else ProjectCommandBuilder.shellQuote(configured).let {
-            "if [ -f $it ] && { pocketdev_has_module $it || [ -z \"\$(pocketdev_apks)\" ]; }; then sha256sum -- $it; fi\n"
+            "if [ -f $it ] && { pocketdev_has_module $it || [ -z \"\$(pocketdev_apks)\" ]; }; then pocketdev_apk $it; fi\n"
         }) +
         "exit 0"
 
@@ -218,6 +219,7 @@ internal object ApkWorkflowScripts {
      */
     val findApks = shell(
         """
+        pocketdev_apk() { sha256sum -- "@1"; printf '$WRITTEN%s %s\n' "@(date -r "@1" +%s.%N 2>/dev/null)" "@1"; }
         pocketdev_has_module() {
           case "@1" in */build/outputs/apk/*) ls -A "./@{1%%/build/outputs/apk/*}" | grep -qvxE 'build|[.]gradle|[.]kotlin|[.]cxx' ;; *) true ;; esac
         }
@@ -236,4 +238,9 @@ internal object ApkWorkflowScripts {
     fun parseApks(output: String): Map<String, String> = output.lineSequence()
         .mapNotNull { Regex("^([0-9a-f]{64}) [ *](?:\\./)?(.+)$").matchEntire(it.trimEnd('\r')) }
         .associate { it.groupValues[2] to it.groupValues[1] }.toSortedMap()
+
+    /** When each APK of [listApks] was written, without those for which the server could not tell. */
+    fun parseWritten(output: String): Map<String, String> = output.lineSequence()
+        .mapNotNull { Regex("^$WRITTEN([0-9.]+) (?:\\./)?(.+)$").matchEntire(it.trimEnd('\r')) }
+        .associate { it.groupValues[2] to it.groupValues[1] }
 }

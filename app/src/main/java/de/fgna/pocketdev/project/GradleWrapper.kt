@@ -17,6 +17,17 @@ internal object GradleWrapper {
         }
     }
 
+    /** Whether the [output] of a script shows that Gradle checked this APK and left it alone because it already matches. */
+    fun confirms(output: String, apkPath: String): Boolean {
+        val variant = apkPath.substringAfter("/outputs/apk/", "").substringBeforeLast('/', "").replace("/", "")
+        val module = ApkApps.module(apkPath)
+        return variant.isNotEmpty() && upToDate.findAll(output).any {
+            val only = it.groupValues[1].replace(':', '/')
+            it.groupValues[2].equals(variant, ignoreCase = true) && (module == only || module.endsWith("/$only"))
+        }
+    }
+
+    private val upToDate = Regex("""(?m)^> Task :([^\s:]+(?::[^\s:]+)*):package([A-Za-z0-9]+) UP-TO-DATE\s*$""")
     private const val MARKER = "POCKETDEV_GRADLEW:"
     private const val BLOCKED = "POCKETDEV_GRADLEW_BLOCKED:"
     private const val ARGUMENTS = """(?: [^;&|()<>\r\n]*)?"""
