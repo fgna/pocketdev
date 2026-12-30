@@ -472,6 +472,36 @@ class ApkWorkflowRunnerTest {
         assertEquals(Revision(head(), true), revision())
     }
 
+    @Test fun aScriptThatRenewsAnIdenticalApkBuiltItFromTheNewCommit() {
+        fun revision() = evidence.revisions[run(project, "sha256sum '${apk.path}'").output.take(64)]
+        fun change(script: String) = run { write("make.sh", script); commit(); Revision(run(project, "git rev-parse HEAD").output.trim(), true) }
+        getApk()
+        val first = revision()
+        // Gradle may run inside the script. Only the task that writes this APK counts, and only if it was up to date.
+        for (line in listOf("> Task :other:packageDebug UP-TO-DATE", "> Task :app:packageDebugResources UP-TO-DATE", "> Task :app:packageRelease UP-TO-DATE", "> Task :app:packageDebug SKIPPED")) {
+            change("echo '$line'")
+            getApk()
+            assertEquals(line, first, revision())
+        }
+        val checked = change("echo '> Task :app:packageDebug UP-TO-DATE'")
+        getApk()
+        assertEquals("The APK is the same as before", note(ApkStage.BUILD))
+        assertEquals(checked, revision())
+        // A copy with the same contents is written again. That also holds after an interruption.
+        val copied = change("cat src.txt > ${apk.relativeTo(project)}")
+        getApk()
+        assertEquals(copied, revision())
+        // Earlier versions kept the old commit although this build is known. It runs once more then, and is reused afterwards.
+        evidence = evidence.copy(revisions = evidence.revisions.mapValues { first!! })
+        assertStages(getApk(), passed, reused, passed, passed)
+        assertEquals(copied, revision())
+        assertStages(getApk(), passed, reused, reused, passed)
+        val recovered = change("cat src.txt > ${apk.relativeTo(project)} # again")
+        interrupt(ApkStage.BUILD)
+        getApk(recovery = checkpoint)
+        assertEquals(recovered, revision())
+    }
+
     @Test fun theServerPartRemembersItsCommitOnlyAfterASuccess() {
         val running = mutableListOf<String>()
         fun update(command: String): List<StageState> {

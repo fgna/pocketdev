@@ -24,7 +24,7 @@ class ApkRecoveryStoreTest {
     @Test fun recreationRetainsOnlyIdentityAndNeverCommandsOutputOrInteractiveSecrets() {
         val store = ApkRecoveryStore(app)
         val job = ApkCheckpoint(UUID.randomUUID().toString(), ApkStage.BUILD, "", apkIdentity("build with a private argument"),
-            "source hash", "tools hash", true, mapOf("app.apk" to "sha256"), answeredPrompts = 2)
+            "source hash", "tools hash", true, mapOf("app.apk" to "sha256"), answeredPrompts = 2, beforeWritten = mapOf("app.apk" to "1700000000.5"))
         val saved = ApkRecovery(ApkRecoveryStore.place(profile, project), apkIdentity("configuration"), job)
         store.save(project.id, saved)
         assertEquals(saved, ApkRecoveryStore(app).load()[project.id])
