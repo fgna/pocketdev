@@ -14,6 +14,8 @@ The temporary static server serves regular files and `index.html` without direct
 
 A foreground notification protects the preview during ordinary browser/app switching. Stop, removal of PocketDev's task, service termination and detected connection failure close owned resources. The Python process is controlled through its own SSH channel, without killing by port or PID. If immediate remote cleanup cannot complete after a lost connection or process death, it exits after at most one hour. Force-stop, reboot and Android process termination do not preserve a preview. Restart it from Workspace after an interruption.
 
+<!-- not on the website -->
+
 ## Engineering verification
 
 The issue-scoped JVM tests exercise real HTTP through a disposable OpenSSH server, IPv4/IPv6 localhost URLs, occupied ports, confinement, pinned-host/profile isolation, cancellation, failure cleanup and actual Python expiry. Robolectric covers explicit directory/URL selection, external-browser dispatch, foreground ownership, Activity switching, task removal, service destruction and Android's service timeout.

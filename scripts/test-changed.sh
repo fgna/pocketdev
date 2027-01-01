@@ -35,7 +35,7 @@ app=
 while IFS= read -r file; do
     found=
     case $file in
-        *.md|docs/*|fastlane/*|LICENSE|.github/*|emulator-tests/*|scripts/emulator-test.sh) continue ;;
+        *.md|docs/*|fastlane/*|LICENSE|.github/*|emulator-tests/*|scripts/emulator-test.sh|scripts/documentation.py|scripts/tests/*) continue ;;
         server/nightshift/*) found=$(grep -rlE 'nightshift' "$tests" --include='*Test.kt' -i || true) ;;
         "$main"/ssh/*) everything "$file is part of the SSH connection." ;;
         "$main"/*.kt)

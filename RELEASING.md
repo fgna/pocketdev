@@ -38,7 +38,7 @@ Published tags are immutable. Never move or replace an existing release tag. Fix
 
 1. Confirm all intended issues/PRs are merged and the tree is clean.
 2. Choose the next version and increment `versionCode`.
-3. Update the Fastlane changelog for the new `versionCode`.
+3. Update the Fastlane changelog for the new `versionCode`. Read the guides in `docs/` against what has changed since the last release, and renew the store pictures if the screens look different: the website shows both.
 4. Run the release validation build:
 
 ```bash
@@ -59,6 +59,7 @@ git push origin v1.1.0
 8. Publishing the GitHub Release triggers `.github/workflows/publish-signed-release.yml`, which builds, signs and attaches `PocketDev-<version>.apk`. Confirm that workflow succeeds before treating the release as complete. A release created by a workflow with `GITHUB_TOKEN` does not emit a `release` event; such workflows must dispatch it explicitly (`gh workflow run publish-signed-release.yml -f tag=v<version>`), which can also be done manually from the Actions tab.
 9. Verify that the release APK certificate fingerprint matches the expected long-lived PocketDev release key.
 10. For F-Droid, ensure the corresponding metadata points to that immutable tag and version code. For reproducible-build publishing, the versioned `Binaries` URL and `AllowedAPKSigningKeys` fingerprint must match the published developer-signed APK.
+11. Bring the website up to date with [its steps](docs/site/README.md#for-every-release). `python3 scripts/documentation.py --release` must pass. Publishing the website needs the owner's approval.
 
 The one-time key setup and GitHub secret names are documented in [docs/release-signing.md](docs/release-signing.md). Never rotate the release key as routine maintenance; key loss or unintended replacement breaks the Android signing lineage.
 

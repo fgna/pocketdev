@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -224,6 +225,7 @@ internal fun ServerEditorPage(
 @Composable
 internal fun AboutPage(servers: List<SshProfile>, onNavigate: (String) -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
     @Suppress("DEPRECATION")
     val installed = remember(context) { context.packageManager.getPackageInfo(context.packageName, 0) }
     @Suppress("DEPRECATION")
@@ -234,6 +236,7 @@ internal fun AboutPage(servers: List<SshProfile>, onNavigate: (String) -> Unit, 
         if (BuildConfig.COMMIT.isNotEmpty()) {
             Text("Built from ${BuildConfig.COMMIT}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        QuietButton(onClick = { uriHandler.openUri("https://github.com/fgna/pocketdev/blob/main/docs/README.md") }) { Text("Help and workflows") }
         val components = listOf(
             "SSH client" to SshVersions.client,
             "Cryptography" to SshVersions.cryptography,

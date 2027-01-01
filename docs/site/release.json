@@ -1,0 +1,30 @@
+{
+  "published_version": "1.2.0",
+  "apk_available": false,
+  "reviewed_sha256": "",
+  "pages": [
+    "README.md",
+    "getting-started.md",
+    "workflows.md",
+    "troubleshooting.md",
+    "overview.md",
+    "get-apk.md",
+    "web-preview.md",
+    "command-input.md",
+    "command-favorites.md",
+    "action-profiles.md",
+    "file-exchange.md",
+    "servers.md",
+    "shell-and-output.md",
+    "remote-access.md",
+    "git-hosting.md",
+    "git-key-agent.md",
+    "agent-sign-in.md",
+    "checks-before-merge.md",
+    "owner-checks.md",
+    "emulator-tests.md",
+    "nightshift.md",
+    "codex-progress.md",
+    "codex-remote-tmux.md"
+  ]
+}

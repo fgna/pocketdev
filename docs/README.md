@@ -1,11 +1,14 @@
 # PocketDev documentation
 
-The [README](../README.md) gives the overview and shows the way [from an issue to verified delivery](../README.md#from-issue-to-verified-delivery). The guides below explain the single steps.
+The [README](../README.md) gives the overview and shows the way [from an issue to verified delivery](../README.md#from-issue-to-verified-delivery). The guides below explain the single steps. The app opens this page under **More → About PocketDev → Help and workflows**.
 
 ## Using PocketDev
 
 | Topic | |
 |---|---|
+| [Getting started](getting-started.md) | Install, verify the server, add the first project |
+| [Common workflows](workflows.md) | From an issue to the installed app, step by step |
+| [Troubleshooting and FAQ](troubleshooting.md) | When something does not work |
 | [Overview](overview.md) | Which projects need something, and what their status means |
 | [Get APK](get-apk.md) | Check, test, build, download and install in one tap |
 | [Web Preview](web-preview.md) | Open a static website or localhost development server through SSH |
@@ -39,5 +42,6 @@ The [README](../README.md) gives the overview and shows the way [from an issue t
 | [Release signing](release-signing.md) | The release key and reproducible builds |
 | [Debug signing](apk-signing.md) | One debug key for all build machines |
 | [F-Droid](fdroid.md) | Submission to F-Droid |
+| [Website](site/README.md) | How the product and help pages are made from these guides |
 
 Planned work is tracked in [GitHub issues](https://github.com/fgna/pocketdev/issues).
