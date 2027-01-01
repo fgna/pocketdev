@@ -502,6 +502,8 @@ class WorkspaceFlowTest {
             click("About PocketDev")
             waitFor("Build ID")
             if (BuildConfig.COMMIT.isNotEmpty()) waitFor("Built from ${BuildConfig.COMMIT}")
+            click("Help and workflows")
+            assertEquals("https://github.com/fgna/pocketdev/blob/main/docs/README.md", generateSequence { Shadows.shadowOf(app).nextStartedActivity }.last().dataString)
             back()
             waitFor("Setup wizard")
             back()

@@ -12,6 +12,8 @@ Existing files are kept; another copy gets a name such as `notes (1).txt`. A dow
 
 After a successful `ls` in the Workspace, its files can be chosen and downloaded. This also works with options and one folder, such as `ls -la build/outputs` or `ls ~/exports`, and if the `ls` is the last of several commands. Hidden files are offered if the options show them. PocketDev reads the folder itself over SFTP and never takes names from the output. Pipes, patterns, variables, several folders and recursive listings offer no download.
 
+<!-- not on the website -->
+
 ## Android acceptance walkthrough
 
 This short author walkthrough complements the automated provider, SSH, Compose and native drag-boundary tests; it covers Android/app compatibility those tests cannot reproduce.
