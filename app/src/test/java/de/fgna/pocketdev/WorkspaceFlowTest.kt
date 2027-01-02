@@ -526,15 +526,15 @@ class WorkspaceFlowTest {
             compose.onNodeWithContentDescription("New terminal").performClick()
             // There are two servers, so it asks. Another terminal on this server starts at home.
             compose.onNode(hasText(sshd.profile.label) and hasText("~") and hasClickAction()).performClick()
-            waitFor("app 2")
+            waitFor("Terminal 2")
             // A draft stays with its terminal.
             assertTrue(compose.onAllNodesWithText("draft").fetchSemanticsNodes().isEmpty())
-            terminal("app").performClick()
+            terminal("Terminal").performClick()
             waitFor("draft")
             // A hidden reply does not wait.
             compose.onNodeWithContentDescription("Hide reply").performClick()
-            terminal("app 2").performClick()
-            terminal("app").performClick()
+            terminal("Terminal 2").performClick()
+            terminal("Terminal").performClick()
             waitFor("Command or reply")
             assertTrue(compose.onAllNodes(hasText("draft") or hasText("•••••")).fetchSemanticsNodes().isEmpty())
             // Leaving asks nothing and ends nothing.
@@ -543,12 +543,12 @@ class WorkspaceFlowTest {
             click("More")
             waitFor("2 open")
             click("Terminal")
-            waitFor("app 2")
+            waitFor("Terminal 2")
             click("Close")
             waitFor("End terminal session?")
             click("End session")
-            compose.waitUntil(90_000) { compose.onAllNodes((hasText("app") or hasText("● app")) and hasClickAction()).fetchSemanticsNodes().isEmpty() }
-            terminal("app 2").assertExists()
+            compose.waitUntil(90_000) { compose.onAllNodes((hasText("Terminal") or hasText("● Terminal")) and hasClickAction()).fetchSemanticsNodes().isEmpty() }
+            terminal("Terminal 2").assertExists()
             click("Close")
             waitFor("End terminal session?")
             click("End session")
