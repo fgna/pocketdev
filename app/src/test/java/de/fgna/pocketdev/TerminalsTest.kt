@@ -65,6 +65,7 @@ class TerminalsTest {
         try {
             vm.add(place, "touch sent")
             val prepared = vm.state.value.selected!!
+            assertEquals("The command is for this project", "app", prepared.title)
             assertTrue(prepared.preview.value)
             assertEquals("touch sent", prepared.controller.draft.value)
             assertEquals("unsent", original.controller.draft.value)
@@ -92,7 +93,7 @@ class TerminalsTest {
         assertEquals(listOf(first), vm.state.value.open)
         vm.show(TerminalPlace("tab2", "app", sshd.profile, folder(sshd, "two")))
         val second = vm.state.value.selected!!
-        assertEquals(listOf("app", "app 2"), vm.state.value.open.map { it.title })
+        assertEquals(listOf("Terminal", "Terminal 2"), vm.state.value.open.map { it.title })
         vm.onScreen(second.id)
         second.type("echo \"[@x]\"; pwd".replace("@", "$"))
         second.shows("[]")
