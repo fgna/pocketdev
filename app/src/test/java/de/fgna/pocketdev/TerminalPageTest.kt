@@ -240,12 +240,12 @@ class TerminalPageTest {
         // The path itself would be wrapped on this narrow screen.
         other.controller.sendLine("[ \"\$PWD\" = '${sshd.home.path}' ] && echo at\"\"home")
         waitFor { "athome" in other.controller.state.value.output }
-        compose.onNodeWithText("app · build-box", substring = true).assertExists()
+        compose.onNodeWithText("Terminal · build-box", substring = true).assertExists()
         compose.onNodeWithText("web-box", substring = true).assertExists()
         picture("terminal-servers")
         compose.onNodeWithContentDescription("New terminal").assertIsDisplayed()
         // Another terminal on the current server also starts at home.
-        compose.onNodeWithText("app · build-box", substring = true).performScrollTo().performClick()
+        compose.onNodeWithText("Terminal · build-box", substring = true).performScrollTo().performClick()
         new()
         compose.onNode(hasText("build-box") and hasText("~")).performClick()
         org.junit.Assert.assertEquals("~", vm.state.value.selected!!.place.directory)

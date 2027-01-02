@@ -94,7 +94,9 @@ class TerminalsViewModel(application: Application) : AndroidViewModel(applicatio
     fun add(place: TerminalPlace? = _state.value.selected?.place, draft: String = "") {
         if (place == null || _state.value.full) return
         val names = _state.value.open.map { it.title }
-        val title = generateSequence(1) { it + 1 }.map { if (it == 1) place.name else "${place.name} $it" }.first { it !in names }
+        // It starts at home, so only a command prepared for a project ties it to one.
+        val name = if (draft.isEmpty()) "Terminal" else place.name
+        val title = generateSequence(1) { it + 1 }.map { if (it == 1) name else "$name $it" }.first { it !in names }
         val terminal = OpenTerminal(++lastId, title, place.copy(directory = PtyTerminalSession.HOME), TerminalController(getApplication(), viewModelScope))
         terminal.controller.draft.value = draft
         terminal.preview.value = draft.isNotEmpty()

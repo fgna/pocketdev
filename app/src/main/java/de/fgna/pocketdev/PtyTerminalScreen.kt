@@ -204,7 +204,7 @@ private fun NewTerminal(current: TerminalPlace, servers: List<TerminalServer>, e
 @Composable
 private fun TerminalTab(terminal: OpenTerminal, selected: Boolean, news: Boolean, severalServers: Boolean, onSelect: () -> Unit) {
     val state by terminal.controller.state.collectAsState()
-    val server = terminal.place.profile.label.takeIf { severalServers && it != terminal.place.name }
+    val server = terminal.place.profile.label.takeIf { severalServers }
     val view = remember { BringIntoViewRequester() }
     LaunchedEffect(selected) { if (selected) view.bringIntoView() }
     FilterChip(selected, onSelect, modifier = Modifier.bringIntoViewRequester(view), label = {
