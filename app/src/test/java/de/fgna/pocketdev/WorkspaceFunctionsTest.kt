@@ -312,6 +312,17 @@ class WorkspaceFunctionsTest {
         assertEquals(listOf("git-status", "build"), ProjectCommandBuilder.availableActions(project).map { it.id })
     }
 
+    @Test fun anAppThatCameLaterGetsTheUsualActions() {
+        val photos = ActionDefinition("photos", "Photos", "ls")
+        val project = ProjectConfig("stock", "/stock", "", "", actionProfileId = ActionProfileTemplates.generic.id, customActions = listOf(photos))
+        assertTrue(ScriptApp.GRADLE.fits(project))
+        val changed = ScriptApp.GRADLE.configure(project)
+        assertEquals(listOf("git-status", "test", "build", "photos"), ProjectCommandBuilder.availableActions(changed).map { it.id })
+        assertFalse("already set up", ScriptApp.GRADLE.fits(changed))
+        assertFalse(ScriptApp.GRADLE.fits(project.copy(actionProfileId = ActionProfileTemplates.dockerCompose.id)))
+        assertFalse("its own Build", ScriptApp.GRADLE.fits(project.copy(customActions = listOf(ActionDefinition("build", "Build", "make")))))
+    }
+
     @Test fun testAndBuildReceiveTheAndroidSdk() = LocalSshd().use { sshd ->
         val project = folder(sshd, "app/android/app").parentFile!!
         File(project, "app/build.gradle").writeText("plugins { id 'com.android.application' }")
