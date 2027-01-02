@@ -459,13 +459,13 @@ internal fun WorkspaceScreen(
                         workflow?.let { ApkWorkflowView(it) }
                         if (android) artifact.localPath?.let { path -> InstallStatusView(path, artifact.sha256) { downloadInstalled = it } }
                     }
-                    val scriptApp = status?.scriptApp?.takeIf { actionsResult.isSuccess && ScriptApp.fits(project) }
+                    val scriptApp = status?.scriptApp?.takeIf { actionsResult.isSuccess && it.fits(project) }
                     if (state.gradleMissing && scriptApp == null && project.actionProfileId == ActionProfileTemplates.android.id) {
                         OutlinedButton(onClick = onUseWithoutAndroid, enabled = !busy) { Text("Not an Android app? Remove Get APK") }
                     }
                     scriptApp?.let { app ->
                         Text(
-                            "This project has an Android app. ${app.buildScript} builds it" + (if (app.testScript.isEmpty()) "." else ", ${app.testScript} tests it."),
+                            app.description,
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         OutlinedButton(onClick = { onSetUpScriptApp(app) }, enabled = !busy) { Text("Set up Get APK") }

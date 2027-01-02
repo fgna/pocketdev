@@ -86,7 +86,7 @@ internal object ProjectProbeScript {
         val projects = requests.zip(names) { request, name ->
             val arguments = (listOf(request.path, request.gitHubRepository.orEmpty(), request.appFolder) + request.commits).joinToString(" ", transform = ProjectCommandBuilder::shellQuote)
             "$name() {\necho ${ProjectCommandBuilder.shellQuote(PROJECT + request.id)}\npocketdev_overview $arguments\npocketdev_script ${ProjectCommandBuilder.shellQuote(request.path)}\n" +
-                (if (request.android) "pocketdev_android ${ProjectCommandBuilder.shellQuote(request.path)}\n(\n${ApkWorkflowScripts.listApks(request.path, request.apkPath)}\n) 2>/dev/null\n" else "") + "echo $END\n}"
+                (if (request.android) "pocketdev_android ${ProjectCommandBuilder.shellQuote(request.path)}\n(\n${ApkWorkflowScripts.listApks(request.path, request.apkPath)}\n) 2>/dev/null\n" else "pocketdev_gradle ${ProjectCommandBuilder.shellQuote(request.path)}\n") + "echo $END\n}"
         }
         // Each report goes through a file of its own, so that reports never mix.
         val batches = names.chunked(PARALLEL).joinToString("\n") { batch ->
@@ -109,6 +109,12 @@ internal object ProjectProbeScript {
           else
             echo android:no
           fi
+        ); }
+        # An ordinary Android app in a project that is not set up for one.
+        pocketdev_gradle() { (
+          cd "@1" 2>/dev/null || exit
+          [ -n "@(find . -maxdepth 4 -name gradlew -type f -not -path '*/.*/*' -not -path '*/node_modules/*' 2>/dev/null | head -n 1)" ] || exit
+          if [ "@(pocketdev_android "@1")" = android:yes ]; then echo gradleapp:yes; fi
         ); }
         pocketdev_script_found() {
           printf 'script:%s\n' "@1"
@@ -277,7 +283,7 @@ internal object ProjectProbeScript {
                 ProjectProbe.Pushed.entries.firstOrNull { it.name == values["pushed"] } ?: ProjectProbe.Pushed.UNKNOWN, values["pull"]?.toIntOrNull(),
             ),
             apks = ApkWorkflowScripts.parseApks(report), androidPlugin = values["android"]?.let { it == "yes" },
-            scriptApp = values["script"]?.let { ScriptApp(it, values["scripttest"].orEmpty(), values["scriptapk"].orEmpty()) },
+            scriptApp = values["script"]?.let { ScriptApp(it, values["scripttest"].orEmpty(), values["scriptapk"].orEmpty()) } ?: ScriptApp.GRADLE.takeIf { "gradleapp" in values },
             pullRequests = numbers("counts")?.get(0), issues = numbers("counts")?.get(1),
             appFolder = values["appfolder"].orEmpty(), appEdits = values["appedits"]?.ifBlank { null }, serverScript = "serverscript" in values, restartScript = "restartscript" in values,
             since = report.lines().filter { it.startsWith("since:") }.mapNotNull { line ->

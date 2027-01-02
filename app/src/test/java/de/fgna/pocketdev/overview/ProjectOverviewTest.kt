@@ -393,6 +393,15 @@ class ProjectOverviewTest {
         assertEquals(true, probe(android = true).androidPlugin)
     }
 
+    @Test fun anAppThatCameLaterIsRecognized() {
+        prepare()
+        git("mkdir -p server; echo 'plugins { id(\"java\") }' > server/build.gradle.kts; touch server/gradlew")
+        assertNull("no Android app", probe().scriptApp)
+        git("mkdir -p android/app; echo 'plugins { id(\"com.android.application\") }' > android/app/build.gradle.kts; touch android/gradlew")
+        assertEquals(ScriptApp.GRADLE, probe().scriptApp)
+        assertNull("already set up", probe(android = true).scriptApp)
+    }
+
     @Test fun aGodotGameWithAScriptForItsAppIsRecognized() {
         prepare()
         fun preset(platform: String, path: String) = "[preset.0]\n\nname=\"$platform\"\nplatform=\"$platform\"\nexport_path=\"$path\"\n\n[preset.0.options]\n\nversion/code=4\n"

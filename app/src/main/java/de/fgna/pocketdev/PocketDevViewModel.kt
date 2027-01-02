@@ -1444,8 +1444,8 @@ class PocketDevViewModel(
         }
     }
 
-    /** Sets the scripts that build the app as Test and Build. Nothing runs yet. Returns the project if it was changed. */
-    fun setUpScriptApp(app: ScriptApp): String? = if (_state.value.project?.let(ScriptApp::fits) == true) changeActions(app::configure) else null
+    /** Sets what builds the app as Test and Build. Nothing runs yet. Returns the project if it was changed. */
+    fun setUpScriptApp(app: ScriptApp): String? = if (_state.value.project?.let(app::fits) == true) changeActions(app::configure) else null
 
     /** Saves other actions for the open project. What its tabs show about missing Gradle files is then outdated. */
     private fun changeActions(change: (ProjectConfig) -> ProjectConfig): String? {
@@ -1466,7 +1466,10 @@ class PocketDevViewModel(
             it.copy(
                 projects = collection.projects,
                 project = it.project?.takeIf { current -> current.id == project.id }
-                    ?.copy(actionProfileId = changed.actionProfileId, customActions = changed.customActions, apkPath = changed.apkPath) ?: it.project,
+                    ?.copy(
+                        actionProfileId = changed.actionProfileId, customActions = changed.customActions, apkPath = changed.apkPath,
+                        testCommand = changed.testCommand, buildCommand = changed.buildCommand,
+                    ) ?: it.project,
             )
         }
         state.tabSelection.tabs.filter { it.projectId == project.id }.forEach { tab ->

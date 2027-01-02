@@ -13,6 +13,8 @@ If Android would refuse the APK, PocketDev says why and what helps, for example 
 
 Tap **Output** next to a stage to see what it printed. **Stop · Ctrl-C** ends the running stage. The next Get APK continues with what is still valid. The single steps remain available in the **⋮** menu, where **Download existing APK** fetches what is on the server without checking or building.
 
+PocketDev looks for an Android app when a project is added. If the app comes later, for example with a pull, the workspace offers **Set up Get APK**. One tap adds Get APK, Test and Build; nothing runs by itself.
+
 Some projects build their app with a script or in an embedded project and have no Gradle wrapper of their own. Get APK then skips the project tests and Build and fetches the APK that is already on the server. The Build stage says when it was written. To build it as well, tap **Set up Get APK** in the workspace. PocketDev offers this if exactly one shell script in the repository calls `gradlew` with an `assemble` task and names an `.apk` file. The script becomes the Build command, and a `test.sh` in the same folder the Test command. Otherwise enter the script yourself under **Projects → Edit**.
 
 For a Godot game, PocketDev offers the same. The repository needs an export preset for Android and a shell script that calls Godot with `--export-release` or `--export-debug` for an `.apk` file. The script becomes the Build command, and a `test.sh` in the same folder the Test command. The script itself has to bring Godot, its export templates and the signing key.
